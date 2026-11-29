@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  BookOpen,
   Compass,
   FolderKanban,
   Home,
@@ -32,6 +33,7 @@ import { MarketplaceView } from './views/MarketplaceView';
 import { ProjectsEmploymentView } from './views/ProjectsEmploymentView';
 import { PaymentsExchangeView } from './views/PaymentsExchangeView';
 import { GovernancePeopleView } from './views/GovernancePeopleView';
+import { PlatformGuideView } from './views/PlatformGuideView';
 import { AdminConsoleView } from './views/AdminConsoleView';
 
 const NAV_LABELS: Record<AppSection, string> = {
@@ -41,6 +43,7 @@ const NAV_LABELS: Record<AppSection, string> = {
   projects: 'Projects & Jobs',
   payments: 'Payments & Swap',
   governance: 'People & Gov',
+  guide: 'Platform Guide',
   admin: 'Admin Console',
 };
 
@@ -51,6 +54,7 @@ const NAV_ITEMS: { id: AppSection; icon: React.ComponentType<{ className?: strin
   { id: 'projects', icon: FolderKanban },
   { id: 'payments', icon: Repeat },
   { id: 'governance', icon: ShieldCheck },
+  { id: 'guide', icon: BookOpen },
   { id: 'admin', icon: SlidersHorizontal },
 ];
 
@@ -344,6 +348,7 @@ const AliradaWorkspace: React.FC = () => {
           {activeSection === 'projects' && <ProjectsEmploymentView />}
           {activeSection === 'payments' && <PaymentsExchangeView />}
           {activeSection === 'governance' && <GovernancePeopleView />}
+          {activeSection === 'guide' && <PlatformGuideView />}
           {activeSection === 'admin' && <AdminConsoleView />}
         </main>
       </div>
@@ -387,6 +392,7 @@ const AliradaWorkspace: React.FC = () => {
             mobileMenuOpen ||
             activeSection === 'payments' ||
             activeSection === 'governance' ||
+            activeSection === 'guide' ||
             activeSection === 'admin'
               ? 'text-[#B88B1E] dark:text-[#D4AF37]'
               : 'text-stone-500 dark:text-stone-400'
@@ -397,10 +403,12 @@ const AliradaWorkspace: React.FC = () => {
         </button>
       </nav>
 
-      {/* Mobile Collapsible Drawer for Payments, Governance, Admin */}
+      {/* Mobile Collapsible Drawer for Payments, Governance, Guide, Admin */}
       {mobileMenuOpen && (
         <div className="md:hidden fixed left-0 right-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom,0px))] z-40 bg-white dark:bg-[#12151B] border-t border-stone-200 dark:border-stone-800 p-4 space-y-2 shadow-xl">
-          {(['payments', 'governance', ...(isAdmin ? (['admin'] as const) : [])] as AppSection[]).map(
+          {(
+            ['payments', 'governance', 'guide', ...(isAdmin ? (['admin'] as const) : [])] as AppSection[]
+          ).map(
             (id) => (
               <button
                 key={id}

@@ -93,6 +93,7 @@ export type AppSection =
   | 'projects'
   | 'payments'
   | 'governance'
+  | 'guide'
   | 'admin';
 
 interface ToastMessage {

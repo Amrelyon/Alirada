@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { PlayCircle, EyeOff, Eye, ArrowRight, Compass, Layers, ShoppingBag, Repeat } from 'lucide-react';
+import { PlayCircle, EyeOff, Eye, ArrowRight, BookOpen, Compass, Layers, ShoppingBag, Repeat } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
 import { HARDSHIP_MATRIX } from '../data/masterData';
 import { buildPlatformInvestmentSeries } from '../lib/ledgerMath';
@@ -85,6 +85,14 @@ export const HomeOverviewView: React.FC = () => {
               className="px-4 py-2 text-sm font-medium rounded-lg border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800/60 transition-colors whitespace-nowrap"
             >
               Explore Marketplace ({listings.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveSection('guide')}
+              className="px-4 py-2 text-sm font-medium rounded-lg border border-stone-300 dark:border-stone-700 text-stone-800 dark:text-stone-200 hover:border-[#B88B1E] dark:hover:border-[#D4AF37] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <BookOpen className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+              Platform Guide
             </button>
           </div>
         </div>

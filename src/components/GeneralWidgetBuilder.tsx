@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  BookOpen,
   Building2,
   Check,
   Code2,
@@ -23,6 +24,7 @@ import {
   WidgetRequiredField,
   WidgetTargetBusinessConfig,
 } from '../types/alirada';
+import { WidgetGuideCard } from './WidgetGuideCard';
 
 const CLIENT_INFO_PRESETS: WidgetRequiredField[] = [
   {
@@ -359,6 +361,7 @@ export const GeneralWidgetBuilder: React.FC = () => {
 
   // Sub-mode: Platform Owner (add public widget to a site) vs Target UID Business (configure your business for a platform)
   const [builderMode, setBuilderMode] = useState<'platform' | 'business'>('platform');
+  const [showGuide, setShowGuide] = useState(false);
 
   // --- Mode 1: Platform Owner Widget State ---
   const [editingId, setEditingId] = useState<string | undefined>(undefined);
@@ -611,31 +614,51 @@ export const GeneralWidgetBuilder: React.FC = () => {
             Any platform owner embeds a public widget on their site; any Target UID user configures their own business payment setup for that platform, and clients simply enter their UID + Target UID.
           </p>
         </div>
-        <div className="flex items-center gap-1 p-1 rounded-lg bg-stone-100 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
-            onClick={() => setBuilderMode('platform')}
-            className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
-              builderMode === 'platform'
-                ? 'bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950'
-                : 'text-stone-600 dark:text-stone-300'
+            onClick={() => setShowGuide((v) => !v)}
+            className={`px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
+              showGuide
+                ? 'border-[#B88B1E] dark:border-[#D4AF37] bg-[#B88B1E]/10 dark:bg-[#D4AF37]/10 text-[#B88B1E] dark:text-[#D4AF37]'
+                : 'border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:border-[#B88B1E]'
             }`}
           >
-            <Globe className="w-3.5 h-3.5" /> Platform Widget ({visibleWidgets.length})
+            <BookOpen className="w-3.5 h-3.5" />
+            {showGuide ? 'Hide Widget Guide' : 'Widget Guide'}
           </button>
-          <button
-            type="button"
-            onClick={() => setBuilderMode('business')}
-            className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
-              builderMode === 'business'
-                ? 'bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950'
-                : 'text-stone-600 dark:text-stone-300'
-            }`}
-          >
-            <Building2 className="w-3.5 h-3.5" /> My Business Setup ({visibleBizConfigs.length})
-          </button>
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-stone-100 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 shrink-0">
+            <button
+              type="button"
+              onClick={() => setBuilderMode('platform')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
+                builderMode === 'platform'
+                  ? 'bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950'
+                  : 'text-stone-600 dark:text-stone-300'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5" /> Platform Widget ({visibleWidgets.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setBuilderMode('business')}
+              className={`px-3 py-1.5 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap ${
+                builderMode === 'business'
+                  ? 'bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950'
+                  : 'text-stone-600 dark:text-stone-300'
+              }`}
+            >
+              <Building2 className="w-3.5 h-3.5" /> My Business Setup ({visibleBizConfigs.length})
+            </button>
+          </div>
         </div>
       </div>
+
+      {showGuide && (
+        <WidgetGuideCard
+          onTestPublic={() => setActiveGeneralWidgetCode('PUBLIC')}
+        />
+      )}
 
       {builderMode === 'platform' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
