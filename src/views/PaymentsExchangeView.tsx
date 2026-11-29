@@ -3,6 +3,7 @@ import { Check, Code2, Copy, ExternalLink, PauseCircle, Percent, Plus, Save, Sen
 import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaContext';
 import { BatchPayment, BatchRecipient, PaymentModel, TransactionRef, TriggerType } from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
+import { GeneralWidgetBuilder } from '../components/GeneralWidgetBuilder';
 import { buildUidUnifiedTransactions } from '../lib/ledgerMath';
 import { encodeWidgetPreview } from '../lib/widgetPreview';
 
@@ -21,6 +22,7 @@ export const PaymentsExchangeView: React.FC = () => {
     transactionRefs,
     batchPayments,
     pointExchanges,
+    paymentWidgets,
     issueTransactionRef,
     redeemTransactionRef,
     deactivateTransactionRef,
@@ -39,7 +41,7 @@ export const PaymentsExchangeView: React.FC = () => {
     clearPendingPayRef,
   } = useAlirada();
 
-  const [subTab, setSubTab] = useState<'refs' | 'batches' | 'exchange' | 'transactions'>('refs');
+  const [subTab, setSubTab] = useState<'refs' | 'widgets' | 'batches' | 'exchange' | 'transactions'>('refs');
 
   // C2P / P2P Issue Form
   const [refType, setRefType] = useState<'C2P' | 'P2P'>('C2P');
@@ -301,6 +303,7 @@ export const PaymentsExchangeView: React.FC = () => {
           {(
             [
               ['refs', `C2P / P2P Refs (${transactionRefs.length})`],
+              ['widgets', `Quick-Pay Widget (${paymentWidgets.length})`],
               ['batches', `Batches (${batchPayments.length})`],
               ['exchange', `Point Exchange (${pointExchanges.length})`],
               ['transactions', `All Transactions (UID)`],
@@ -1356,6 +1359,8 @@ export const PaymentsExchangeView: React.FC = () => {
           )}
         </div>
       )}
+
+      {subTab === 'widgets' && <GeneralWidgetBuilder />}
     </div>
   );
 };

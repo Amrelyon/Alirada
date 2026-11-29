@@ -556,6 +556,34 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidPaymentWidget(data) {
+      return data.keys().hasAll([
+          'widget_code', 'owner_uid', 'owner_auth_uid', 'title', 'enabled_services',
+          'allowed_platform_urls', 'target_lock_mode', 'status', 'usage_count', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'widget_code', 'owner_uid', 'owner_auth_uid', 'title', 'description',
+          'enabled_services', 'allowed_platform_urls', 'service_platform_map',
+          'target_lock_mode', 'status', 'usage_count', 'last_used_at', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyStr(data.widget_code, 40) &&
+        isNonEmptyStr(data.owner_uid, 32) &&
+        isValidId(data.owner_auth_uid) &&
+        isNonEmptyStr(data.title, 140) &&
+        (!('description' in data) || isOptStr(data.description, 500)) &&
+        data.enabled_services is list && data.enabled_services.size() >= 1 && data.enabled_services.size() <= 6 &&
+        data.enabled_services[0] is string &&
+        data.allowed_platform_urls is list && data.allowed_platform_urls.size() >= 1 && data.allowed_platform_urls.size() <= 30 &&
+        data.allowed_platform_urls[0] is string &&
+        (!('service_platform_map' in data) || data.service_platform_map is map) &&
+        data.target_lock_mode in ['flexible', 'locked_to_owner'] &&
+        data.status in ['Active', 'Deactivated'] &&
+        data.usage_count is int && data.usage_count >= 0 &&
+        (!('last_used_at' in data) || isOptStr(data.last_used_at, 64)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidGovernanceDelegate(data) {
       return data.keys().hasAll([
           'scope', 'principal_uid', 'principal_auth_uid', 'entity_name',
@@ -1027,6 +1055,35 @@ service cloud.firestore {
             ]))
         );
       allow delete: if isVerifiedSignedIn() && isValidId(batchId) && ((existing().creator_auth_uid == request.auth.uid && existing().obligation_status == 'None') || isAdmin());
+    }
+
+    match /payment_widgets/{widgetId} {
+      allow get: if isVerifiedSignedIn() && isValidId(widgetId);
+      allow list: if isVerifiedSignedIn() && (
+        resource.data.status == 'Active' ||
+        resource.data.owner_auth_uid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerifiedSignedIn() && isValidId(widgetId) && isValidPaymentWidget(incoming()) &&
+        incoming().owner_auth_uid == request.auth.uid &&
+        incoming().usage_count == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedSignedIn() && isValidId(widgetId) && isValidPaymentWidget(incoming()) &&
+        incoming().owner_auth_uid == existing().owner_auth_uid &&
+        incoming().owner_uid == existing().owner_uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (existing().owner_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'description', 'enabled_services', 'allowed_platform_urls',
+            'service_platform_map', 'target_lock_mode', 'status', 'updatedAt'
+          ])) ||
+          (existing().status == 'Active' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['usage_count', 'last_used_at', 'updatedAt']) &&
+            incoming().usage_count == existing().usage_count + 1)
+        );
+      allow delete: if isVerifiedSignedIn() && isValidId(widgetId) && (existing().owner_auth_uid == request.auth.uid || isAdmin());
     }
 
     match /governance_delegates/{delId} {

@@ -62,6 +62,8 @@ import {
   Listing,
   Order,
   PaymentModel,
+  PaymentWidgetConfig,
+  PaymentWidgetServiceType,
   PlatformNotification,
   PointExchange,
   Project,
@@ -78,6 +80,7 @@ import {
 } from '../types/alirada';
 import { computeUserLedgerMetrics, sha256Hex } from '../lib/ledgerMath';
 import { sanitizeExternalLink } from '../lib/mediaUtils';
+import { normalizePlatformUrlInput } from '../lib/widgetPreview';
 
 export const ROOT_ADMIN_EMAIL = 'amrelyon@gmail.com';
 
@@ -134,6 +137,7 @@ interface AliradaContextValue {
   pointExchanges: PointExchange[];
   transactionRefs: TransactionRef[];
   batchPayments: BatchPayment[];
+  paymentWidgets: PaymentWidgetConfig[];
   governanceDelegates: GovernanceDelegate[];
   userReports: UserReport[];
   notifications: PlatformNotification[];
@@ -151,6 +155,8 @@ interface AliradaContextValue {
   setReportModalTarget: (t: { type: UserReport['target_type']; id: string } | null) => void;
   activeCheckoutRefCode: string | null;
   setActiveCheckoutRefCode: (code: string | null) => void;
+  activeGeneralWidgetCode: string | null;
+  setActiveGeneralWidgetCode: (code: string | null) => void;
   toasts: ToastMessage[];
   pushToast: (kind: ToastMessage['kind'], text: string) => void;
   dismissToast: (id: string) => void;
@@ -307,6 +313,7 @@ interface AliradaContextValue {
     ref_type: 'P2P' | 'C2P';
     points_amount: number;
     payment_model: PaymentModel;
+    counterparty_uid?: string;
     end_date?: string;
     linked_listing_code?: string;
     widget_name?: string;
@@ -352,6 +359,18 @@ interface AliradaContextValue {
   releasePointExchange: (exchangeId: string) => Promise<boolean>;
   deactivatePointExchange: (exchangeId: string) => Promise<boolean>;
   cancelPointExchange: (exchangeId: string) => Promise<boolean>;
+  savePaymentWidget: (payload: {
+    id?: string;
+    title: string;
+    description?: string;
+    enabled_services: PaymentWidgetServiceType[];
+    allowed_platform_urls: string[];
+    service_platform_map?: Partial<Record<PaymentWidgetServiceType, string[]>>;
+    target_lock_mode: 'flexible' | 'locked_to_owner';
+  }) => Promise<PaymentWidgetConfig | null>;
+  deactivatePaymentWidget: (widgetId: string, deactivated: boolean) => Promise<boolean>;
+  deletePaymentWidget: (widgetId: string) => Promise<boolean>;
+  recordWidgetUsage: (widgetId: string) => Promise<void>;
   // Governance & Reports & Admin
   saveGovernanceDelegate: (payload: {
     scope: 'INSTITUTIONAL' | 'PLATFORM';
@@ -488,12 +507,22 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     return null;
   });
+  const [activeGeneralWidgetCode, setActiveGeneralWidgetCode] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      const param = new URLSearchParams(window.location.search).get('gpw');
+      return param ? param.trim().toUpperCase() : null;
+    }
+    return null;
+  });
 
   const [isEmbedMode, setIsEmbedMode] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       const embedVal = (params.get('embed') || '').trim().toLowerCase();
-      return (embedVal === '1' || embedVal === 'true') && Boolean(params.get('pay_ref'));
+      return (
+        (embedVal === '1' || embedVal === 'true') &&
+        (Boolean(params.get('pay_ref')) || Boolean(params.get('gpw')))
+      );
     }
     return false;
   });
@@ -526,12 +555,15 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const exitEmbedMode = () => {
     setIsEmbedMode(false);
     setActiveCheckoutRefCode(null);
+    setActiveGeneralWidgetCode(null);
     setPendingPayRef('');
     if (typeof window !== 'undefined') {
       const url = new URL(window.location.href);
       url.searchParams.delete('embed');
       url.searchParams.delete('pay_ref');
       url.searchParams.delete('wp');
+      url.searchParams.delete('gpw');
+      url.searchParams.delete('gwp');
       window.history.replaceState({}, '', url.pathname + url.search);
     }
   };
@@ -593,6 +625,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [liveBatches, setLiveBatches] = useState<BatchPayment[]>([]);
   const [localBatches, setLocalBatches] = useState<BatchPayment[]>(SEED_BATCH_PAYMENTS);
+
+  const [liveWidgets, setLiveWidgets] = useState<PaymentWidgetConfig[]>([]);
+  const [localWidgets, setLocalWidgets] = useState<PaymentWidgetConfig[]>([]);
 
   const [liveGov, setLiveGov] = useState<GovernanceDelegate[]>([]);
   const [localGov, setLocalGov] = useState<GovernanceDelegate[]>(SEED_GOVERNANCE);
@@ -1061,6 +1096,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       bindCollection<Delivery>('deliveries', setLiveDeliveries);
       bindCollection<TransactionRef>('transaction_refs', setLiveRefs);
       bindCollection<BatchPayment>('batch_payments', setLiveBatches);
+      bindCollection<PaymentWidgetConfig>('payment_widgets', setLiveWidgets);
       bindCollection<UserReport>('user_reports', setLiveReports);
       bindDualCollection<PlatformNotification>(
         'notifications',
@@ -1098,6 +1134,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           collection(db, 'batch_payments'),
           where('recipient_auth_uids', 'array-contains', firebaseUser.uid)
         )
+      );
+      bindDualCollection<PaymentWidgetConfig>(
+        'payment_widgets',
+        setLiveWidgets,
+        query(collection(db, 'payment_widgets'), where('status', '==', 'Active')),
+        query(collection(db, 'payment_widgets'), where('owner_auth_uid', '==', firebaseUser.uid))
       );
       bindCollection<UserReport>(
         'user_reports',
@@ -1230,6 +1272,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const batchPayments = useMemo(
     () => (isLiveFirestore ? mergeById(liveBatches, localBatches) : localBatches),
     [isLiveFirestore, liveBatches, localBatches]
+  );
+  const paymentWidgets = useMemo(
+    () => (isLiveFirestore ? mergeById(liveWidgets, localWidgets) : localWidgets),
+    [isLiveFirestore, liveWidgets, localWidgets]
   );
   const governanceDelegates = useMemo(
     () => (isLiveFirestore ? mergeById(liveGov, localGov) : localGov),
@@ -3102,13 +3148,30 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const initialStatus: TransactionRef['status'] = payload.ref_type === 'C2P' ? 'Open' : 'Pending';
     const issuerAuthUid = firebaseUser?.uid || currentProfile.uid;
 
+    const cleanTargetUid =
+      payload.ref_type === 'P2P' && payload.counterparty_uid
+        ? payload.counterparty_uid.trim().toUpperCase()
+        : '';
+    if (cleanTargetUid && cleanTargetUid === currentProfile.universal_id.toUpperCase()) {
+      pushToast('error', 'Self-transfer prohibited: Target UID cannot match your own UID.');
+      return null;
+    }
+    const targetProfile = cleanTargetUid
+      ? profiles.find((p) => p.universal_id.toUpperCase() === cleanTargetUid)
+      : undefined;
+    const participantAuthUids = Array.from(
+      new Set([issuerAuthUid, ...(targetProfile?.uid ? [targetProfile.uid] : [])])
+    );
+
     const record: TransactionRef = {
       id: refCode,
       ref_code: refCode,
       ref_type: payload.ref_type,
       issuer_uid: currentProfile.universal_id,
       issuer_auth_uid: issuerAuthUid,
-      participant_auth_uids: [issuerAuthUid],
+      ...(cleanTargetUid ? { counterparty_uid: cleanTargetUid } : {}),
+      ...(targetProfile?.uid ? { counterparty_auth_uid: targetProfile.uid } : {}),
+      participant_auth_uids: participantAuthUids,
       linked_listing_code: payload.linked_listing_code || '',
       widget_name: payload.widget_name || (linkedListing ? linkedListing.title : ''),
       points_amount: lockedAmount,
@@ -3133,7 +3196,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           ref_type: record.ref_type,
           issuer_uid: record.issuer_uid,
           issuer_auth_uid: firebaseUser.uid,
-          participant_auth_uids: [firebaseUser.uid],
+          ...(cleanTargetUid ? { counterparty_uid: cleanTargetUid } : {}),
+          ...(targetProfile?.uid ? { counterparty_auth_uid: targetProfile.uid } : {}),
+          participant_auth_uids: participantAuthUids,
           linked_listing_code: record.linked_listing_code || '',
           widget_name: record.widget_name || '',
           points_amount: record.points_amount,
@@ -3150,6 +3215,19 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         });
+        if (cleanTargetUid && targetProfile?.uid) {
+          const notifId = makeId('ntf');
+          await setDoc(doc(db, 'notifications', notifId), {
+            actor_uid: currentProfile.universal_id,
+            target_uid: cleanTargetUid,
+            target_auth_uid: targetProfile.uid,
+            title: `Pending P2P Transfer (${refCode})`,
+            message: `${currentProfile.universal_id} issued a ${lockedAmount} pts P2P transfer (${refCode}) for your confirmation.`,
+            is_admin_alert: false,
+            read: false,
+            createdAt: serverTimestamp(),
+          });
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `transaction_refs/${refCode}`);
       }
@@ -3158,7 +3236,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       'success',
       payload.ref_type === 'C2P'
         ? `Open C2P Reference ${refCode} (${lockedAmount} pts) issued. Stays open until you cancel or deactivate it.`
-        : `P2P Reference ${refCode} issued.`
+        : cleanTargetUid
+          ? `P2P Reference ${refCode} (${lockedAmount} pts) issued to ${cleanTargetUid} awaiting confirmation.`
+          : `P2P Reference ${refCode} issued.`
     );
     return record;
   };
@@ -3918,6 +3998,191 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return deactivatePointExchange(exchangeId);
   };
 
+  // Embeddable General Quick-Pay Widgets (domain-locked + multi-service)
+  const savePaymentWidget: AliradaContextValue['savePaymentWidget'] = async (payload) => {
+    if (!requireVerifiedAuth()) return null;
+    const cleanTitle = payload.title.trim();
+    if (!cleanTitle) {
+      pushToast('error', 'Widget title is required.');
+      return null;
+    }
+    const cleanServices = Array.from(new Set(payload.enabled_services));
+    if (cleanServices.length === 0) {
+      pushToast('error', 'Select at least one payment service to lock into this widget.');
+      return null;
+    }
+    const cleanUrls = Array.from(
+      new Set(
+        payload.allowed_platform_urls
+          .map((u) => normalizePlatformUrlInput(u))
+          .filter(Boolean)
+      )
+    );
+    if (cleanUrls.length === 0) {
+      pushToast('error', 'Specify at least one authorized platform link (e.g. https://yoursite.com).');
+      return null;
+    }
+
+    const cleanServiceMap: Partial<Record<PaymentWidgetServiceType, string[]>> = {};
+    if (payload.service_platform_map) {
+      cleanServices.forEach((svc) => {
+        const list = (payload.service_platform_map?.[svc] || [])
+          .map((u) => normalizePlatformUrlInput(u))
+          .filter((u) => Boolean(u) && cleanUrls.includes(u));
+        if (list.length > 0) cleanServiceMap[svc] = Array.from(new Set(list));
+      });
+    }
+
+    const existing = payload.id ? paymentWidgets.find((w) => w.id === payload.id) : undefined;
+    if (existing && existing.owner_uid !== currentProfile.universal_id && !isAdmin) {
+      pushToast('error', 'Only the widget owner or admin can update this widget.');
+      return null;
+    }
+
+    const widgetCode =
+      existing?.widget_code ||
+      `GPW-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const record: PaymentWidgetConfig = {
+      id: existing?.id || widgetCode,
+      widget_code: widgetCode,
+      owner_uid: existing?.owner_uid || currentProfile.universal_id,
+      owner_auth_uid: existing?.owner_auth_uid || firebaseUser?.uid || currentProfile.uid,
+      title: cleanTitle.slice(0, 140),
+      description: payload.description?.trim().slice(0, 500) || '',
+      enabled_services: cleanServices,
+      allowed_platform_urls: cleanUrls,
+      service_platform_map: cleanServiceMap,
+      target_lock_mode: payload.target_lock_mode,
+      status: existing?.status || 'Active',
+      usage_count: existing?.usage_count ?? 0,
+      last_used_at: existing?.last_used_at,
+      created_at: existing?.created_at || new Date().toISOString(),
+    };
+
+    setLocalWidgets((prev) =>
+      existing ? prev.map((w) => (w.id === existing.id ? record : w)) : [record, ...prev]
+    );
+
+    if (isLiveFirestore && firebaseUser) {
+      try {
+        if (existing) {
+          await updateDoc(doc(db, 'payment_widgets', existing.id), {
+            title: record.title,
+            description: record.description || '',
+            enabled_services: record.enabled_services,
+            allowed_platform_urls: record.allowed_platform_urls,
+            service_platform_map: cleanServiceMap,
+            target_lock_mode: record.target_lock_mode,
+            status: record.status,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(doc(db, 'payment_widgets', widgetCode), {
+            widget_code: record.widget_code,
+            owner_uid: record.owner_uid,
+            owner_auth_uid: firebaseUser.uid,
+            title: record.title,
+            description: record.description || '',
+            enabled_services: record.enabled_services,
+            allowed_platform_urls: record.allowed_platform_urls,
+            service_platform_map: cleanServiceMap,
+            target_lock_mode: record.target_lock_mode,
+            status: 'Active',
+            usage_count: 0,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          existing ? OperationType.UPDATE : OperationType.CREATE,
+          `payment_widgets/${widgetCode}`
+        );
+      }
+    }
+
+    pushToast(
+      'success',
+      existing
+        ? `Updated Quick-Pay Widget ${widgetCode}.`
+        : `Configured & locked Quick-Pay Widget ${widgetCode} to ${cleanUrls.length} platform link(s).`
+    );
+    return record;
+  };
+
+  const deactivatePaymentWidget: AliradaContextValue['deactivatePaymentWidget'] = async (
+    widgetId,
+    deactivated
+  ) => {
+    if (!requireVerifiedAuth()) return false;
+    const existing = paymentWidgets.find((w) => w.id === widgetId);
+    if (!existing) return false;
+    if (existing.owner_uid !== currentProfile.universal_id && !isAdmin) {
+      pushToast('error', 'Only the widget owner or admin can change widget status.');
+      return false;
+    }
+    const nextStatus: PaymentWidgetConfig['status'] = deactivated ? 'Deactivated' : 'Active';
+    setLocalWidgets((prev) =>
+      prev.map((w) => (w.id === widgetId ? { ...w, status: nextStatus } : w))
+    );
+    if (isLiveFirestore) {
+      try {
+        await updateDoc(doc(db, 'payment_widgets', widgetId), {
+          status: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `payment_widgets/${widgetId}`);
+      }
+    }
+    pushToast('success', `Widget ${existing.widget_code} marked ${nextStatus}.`);
+    return true;
+  };
+
+  const deletePaymentWidget: AliradaContextValue['deletePaymentWidget'] = async (widgetId) => {
+    if (!requireVerifiedAuth()) return false;
+    const existing = paymentWidgets.find((w) => w.id === widgetId);
+    if (!existing) return false;
+    if (existing.owner_uid !== currentProfile.universal_id && !isAdmin) {
+      pushToast('error', 'Only the widget owner or admin can delete this widget.');
+      return false;
+    }
+    setLocalWidgets((prev) => prev.filter((w) => w.id !== widgetId));
+    if (isLiveFirestore) {
+      try {
+        await deleteDoc(doc(db, 'payment_widgets', widgetId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `payment_widgets/${widgetId}`);
+      }
+    }
+    pushToast('success', `Deleted widget ${existing.widget_code}.`);
+    return true;
+  };
+
+  const recordWidgetUsage: AliradaContextValue['recordWidgetUsage'] = async (widgetId) => {
+    const existing = paymentWidgets.find((w) => w.id === widgetId);
+    if (!existing || existing.status !== 'Active') return;
+    const nextCount = (existing.usage_count || 0) + 1;
+    const nowIso = new Date().toISOString();
+    setLocalWidgets((prev) =>
+      prev.map((w) =>
+        w.id === widgetId ? { ...w, usage_count: nextCount, last_used_at: nowIso } : w
+      )
+    );
+    if (isLiveFirestore && firebaseUser) {
+      try {
+        await updateDoc(doc(db, 'payment_widgets', widgetId), {
+          usage_count: nextCount,
+          last_used_at: nowIso,
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // non-blocking telemetry increment
+      }
+    }
+  };
+
   // Governance & Reports & Admin
   const saveGovernanceDelegate: AliradaContextValue['saveGovernanceDelegate'] = async (payload) => {
     if (!requireVerifiedAuth()) return false;
@@ -4452,6 +4717,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         pointExchanges,
         transactionRefs,
         batchPayments,
+        paymentWidgets,
         governanceDelegates,
         userReports,
         notifications,
@@ -4469,6 +4735,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setReportModalTarget,
         activeCheckoutRefCode,
         setActiveCheckoutRefCode,
+        activeGeneralWidgetCode,
+        setActiveGeneralWidgetCode,
         toasts,
         pushToast,
         dismissToast,
@@ -4520,6 +4788,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         releasePointExchange,
         deactivatePointExchange,
         cancelPointExchange,
+        savePaymentWidget,
+        deactivatePaymentWidget,
+        deletePaymentWidget,
+        recordWidgetUsage,
         saveGovernanceDelegate,
         voteForCeo,
         submitUserReport,

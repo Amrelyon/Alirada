@@ -110,3 +110,160 @@ export function decodeWidgetPreviewFromSearch(search: string): WidgetPreviewSnap
     return null;
   }
 }
+
+export interface GeneralWidgetPreviewSnapshot {
+  widget_code: string;
+  owner_uid: string;
+  title: string;
+  description?: string;
+  enabled_services: string[];
+  allowed_platform_urls: string[];
+  service_platform_map?: Record<string, string[]>;
+  target_lock_mode: 'flexible' | 'locked_to_owner';
+}
+
+export function encodeGeneralWidgetPreview(cfg: {
+  widget_code: string;
+  owner_uid: string;
+  title: string;
+  description?: string;
+  enabled_services: string[];
+  allowed_platform_urls: string[];
+  service_platform_map?: Record<string, string[]>;
+  target_lock_mode: 'flexible' | 'locked_to_owner';
+}): string {
+  const payload: GeneralWidgetPreviewSnapshot = {
+    widget_code: cfg.widget_code.trim().toUpperCase(),
+    owner_uid: cfg.owner_uid.trim().toUpperCase(),
+    title: cfg.title.slice(0, 140),
+    description: cfg.description ? cfg.description.slice(0, 260) : undefined,
+    enabled_services: cfg.enabled_services.slice(0, 6),
+    allowed_platform_urls: cfg.allowed_platform_urls.slice(0, 20),
+    service_platform_map: cfg.service_platform_map,
+    target_lock_mode: cfg.target_lock_mode,
+  };
+  return toBase64Url(JSON.stringify(payload));
+}
+
+export function decodeGeneralWidgetPreviewFromSearch(
+  search: string
+): GeneralWidgetPreviewSnapshot | null {
+  try {
+    const params = new URLSearchParams(search);
+    const raw = params.get('gwp');
+    if (!raw) return null;
+    const json = fromBase64Url(raw.trim());
+    if (!json) return null;
+    const parsed = JSON.parse(json) as Partial<GeneralWidgetPreviewSnapshot>;
+    if (!parsed || typeof parsed !== 'object' || !parsed.widget_code) return null;
+    return {
+      widget_code: String(parsed.widget_code).trim().toUpperCase(),
+      owner_uid: String(parsed.owner_uid || '').trim().toUpperCase(),
+      title: String(parsed.title || 'Alirada Quick Payment'),
+      description: parsed.description ? String(parsed.description) : undefined,
+      enabled_services: Array.isArray(parsed.enabled_services)
+        ? parsed.enabled_services.map(String)
+        : [],
+      allowed_platform_urls: Array.isArray(parsed.allowed_platform_urls)
+        ? parsed.allowed_platform_urls.map((u) => normalizePlatformUrlInput(String(u))).filter(Boolean)
+        : [],
+      service_platform_map:
+        parsed.service_platform_map && typeof parsed.service_platform_map === 'object'
+          ? (parsed.service_platform_map as Record<string, string[]>)
+          : undefined,
+      target_lock_mode:
+        parsed.target_lock_mode === 'locked_to_owner' ? 'locked_to_owner' : 'flexible',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function normalizePlatformUrlInput(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const u = new URL(candidate);
+    if (u.protocol !== 'https:' && u.protocol !== 'http:') return '';
+    const path = u.pathname && u.pathname !== '/' ? u.pathname.replace(/\/+$/, '') : '';
+    return `${u.origin.toLowerCase()}${path}`;
+  } catch {
+    return '';
+  }
+}
+
+export function extractHostOriginFromBrowser(): {
+  isFramed: boolean;
+  isSameOrigin: boolean;
+  detectedUrl: string;
+  detectedOrigin: string;
+} {
+  if (typeof window === 'undefined') {
+    return { isFramed: false, isSameOrigin: true, detectedUrl: '', detectedOrigin: '' };
+  }
+  const appOrigin = window.location.origin.toLowerCase();
+  const isFramed = window.self !== window.top;
+  if (!isFramed) {
+    return {
+      isFramed: false,
+      isSameOrigin: true,
+      detectedUrl: window.location.href,
+      detectedOrigin: appOrigin,
+    };
+  }
+
+  let detectedUrl = '';
+  let detectedOrigin = '';
+
+  const loc = window.location as Location & { ancestorOrigins?: DOMStringList };
+  if (loc.ancestorOrigins && loc.ancestorOrigins.length > 0) {
+    detectedOrigin = String(loc.ancestorOrigins[0] || '').toLowerCase();
+    detectedUrl = detectedOrigin;
+  }
+  if (document.referrer) {
+    try {
+      const refUrl = new URL(document.referrer);
+      if (refUrl.protocol === 'https:' || refUrl.protocol === 'http:') {
+        detectedUrl = refUrl.href;
+        if (!detectedOrigin) detectedOrigin = refUrl.origin.toLowerCase();
+      }
+    } catch {
+      // ignore invalid referrer
+    }
+  }
+
+  const isSameOrigin = Boolean(detectedOrigin && detectedOrigin === appOrigin);
+  return { isFramed, isSameOrigin, detectedUrl, detectedOrigin };
+}
+
+export function doesOriginMatchPlatformList(
+  hostUrlOrOrigin: string,
+  allowedUrls: string[]
+): boolean {
+  if (!hostUrlOrOrigin || allowedUrls.length === 0) return false;
+  try {
+    const actual = new URL(
+      /^https?:\/\//i.test(hostUrlOrOrigin) ? hostUrlOrOrigin : `https://${hostUrlOrOrigin}`
+    );
+    const actualHost = actual.hostname.toLowerCase().replace(/^www\./, '');
+    const actualPath = actual.pathname.replace(/\/+$/, '');
+
+    return allowedUrls.some((rawAllowed) => {
+      const norm = normalizePlatformUrlInput(rawAllowed);
+      if (!norm) return false;
+      const allowed = new URL(norm);
+      const allowedHost = allowed.hostname.toLowerCase().replace(/^www\./, '');
+      const allowedPath = allowed.pathname.replace(/\/+$/, '');
+
+      const hostMatches =
+        actualHost === allowedHost || actualHost.endsWith(`.${allowedHost}`);
+      if (!hostMatches) return false;
+      if (allowed.port && actual.port !== allowed.port) return false;
+      if (allowedPath && actualPath && !actualPath.startsWith(allowedPath)) return false;
+      return true;
+    });
+  } catch {
+    return false;
+  }
+}

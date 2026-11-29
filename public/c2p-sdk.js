@@ -290,11 +290,237 @@
     }
   }
 
+  function buildWidgetUrl(options) {
+    var opts = options || {};
+    var widgetCode = cleanStr(opts.widgetCode || opts.widget_code).toUpperCase();
+    if (!widgetCode) {
+      throw new Error('AliradaPayWidget: widgetCode is required.');
+    }
+    var origin = cleanStr(opts.origin) || sdkConfig.origin || 'https://alirada.com';
+    var url = new URL(origin.replace(/\/$/, '') + '/');
+    url.searchParams.set('gpw', widgetCode);
+    if (opts.embed !== false) url.searchParams.set('embed', '1');
+    if (opts.previewToken || opts.gwp) {
+      url.searchParams.set('gwp', cleanStr(opts.previewToken || opts.gwp));
+    }
+    if (opts.targetUid || opts.target_uid) {
+      url.searchParams.set('target_uid', cleanStr(opts.targetUid || opts.target_uid).toUpperCase());
+    }
+    if (opts.theme === 'light' || opts.theme === 'dark') {
+      url.searchParams.set('theme', opts.theme);
+    }
+    return url.toString();
+  }
+
+  function mountWidget(target, options) {
+    var opts = options || {};
+    var container = resolveContainer(target);
+    if (!container) {
+      throw new Error('AliradaPayWidget.mount: Target container element not found.');
+    }
+
+    var widgetCode = cleanStr(opts.widgetCode || opts.widget_code).toUpperCase();
+    var iframeSrc = buildWidgetUrl(Object.assign({}, opts, { embed: true }));
+    var expectedOrigin = new URL(iframeSrc).origin;
+
+    var iframe = document.createElement('iframe');
+    iframe.src = iframeSrc;
+    iframe.title = cleanStr(opts.title) || 'Alirada Quick-Pay Widget (' + widgetCode + ')';
+    iframe.style.width = '100%';
+    iframe.style.maxWidth = opts.maxWidth || '448px';
+    iframe.style.height = String(opts.height || 540) + 'px';
+    iframe.style.border = '0';
+    iframe.style.borderRadius = '12px';
+    iframe.style.display = 'block';
+    iframe.setAttribute('allow', 'clipboard-write');
+
+    container.innerHTML = '';
+    container.appendChild(iframe);
+
+    function sendHostInit() {
+      if (!iframe.contentWindow) return;
+      iframe.contentWindow.postMessage(
+        {
+          type: 'ALIRADA_WIDGET_HOST_INIT',
+          widget_code: widgetCode,
+          target_uid: cleanStr(opts.targetUid || opts.target_uid).toUpperCase() || undefined,
+          service: cleanStr(opts.service) || undefined,
+        },
+        expectedOrigin
+      );
+    }
+
+    function onMessage(event) {
+      if (event.origin !== expectedOrigin) return;
+      if (iframe.contentWindow && event.source !== iframe.contentWindow) return;
+      var data = event.data;
+      if (!data || cleanStr(data.widget_code).toUpperCase() !== widgetCode) return;
+
+      if (data.type === 'ALIRADA_WIDGET_READY') {
+        sendHostInit();
+        if (typeof opts.onReady === 'function') opts.onReady(data);
+      } else if (data.type === 'ALIRADA_WIDGET_HEIGHT' && data.height && opts.autoResize !== false) {
+        iframe.style.height = Math.max(360, Number(data.height)) + 'px';
+      } else if (data.type === 'ALIRADA_WIDGET_TX_RECORDED') {
+        if (typeof opts.onSuccess === 'function') opts.onSuccess(data);
+        if (typeof opts.onTxRecorded === 'function') opts.onTxRecorded(data);
+      } else if (data.type === 'ALIRADA_WIDGET_AUTH_REQUIRED') {
+        if (typeof opts.onAuthRequired === 'function') opts.onAuthRequired(data);
+      } else if (data.type === 'ALIRADA_WIDGET_CLOSED') {
+        if (typeof opts.onClose === 'function') opts.onClose(data);
+      }
+    }
+
+    global.addEventListener('message', onMessage);
+
+    return {
+      widgetCode: widgetCode,
+      iframe: iframe,
+      setTargetUid: function (uid) {
+        if (!iframe.contentWindow) return;
+        iframe.contentWindow.postMessage(
+          {
+            type: 'ALIRADA_WIDGET_HOST_INIT',
+            widget_code: widgetCode,
+            target_uid: cleanStr(uid).toUpperCase(),
+          },
+          expectedOrigin
+        );
+      },
+      destroy: function () {
+        global.removeEventListener('message', onMessage);
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+      },
+    };
+  }
+
+  function openWidget(options) {
+    var opts = options || {};
+    return new Promise(function (resolve, reject) {
+      var settled = false;
+      var overlay = document.createElement('div');
+      overlay.setAttribute('data-alirada-widget-overlay', 'true');
+      overlay.style.cssText =
+        'position:fixed;inset:0;z-index:2147483647;background:rgba(10,12,16,0.72);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;padding:16px;';
+
+      var dialog = document.createElement('div');
+      dialog.style.cssText =
+        'position:relative;width:100%;max-width:460px;max-height:92vh;overflow:auto;border-radius:14px;background:#12151B;box-shadow:0 24px 60px rgba(0,0,0,0.45);';
+
+      var closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.textContent = '\u2715';
+      closeBtn.setAttribute('aria-label', 'Close Alirada quick-pay widget');
+      closeBtn.style.cssText =
+        'position:absolute;top:10px;right:10px;z-index:2;width:30px;height:30px;border-radius:8px;border:1px solid rgba(255,255,255,0.18);background:rgba(18,21,27,0.9);color:#f5f5f4;cursor:pointer;font-size:14px;line-height:1;';
+
+      var mountTarget = document.createElement('div');
+      dialog.appendChild(closeBtn);
+      dialog.appendChild(mountTarget);
+      overlay.appendChild(dialog);
+      document.body.appendChild(overlay);
+
+      var instance;
+      function cleanup() {
+        document.removeEventListener('keydown', onKeyDown);
+        if (instance) instance.destroy();
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      }
+
+      function closeModal(reason) {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (typeof opts.onClose === 'function') opts.onClose(reason);
+        reject(new Error(reason || 'Alirada quick-pay widget closed.'));
+      }
+
+      function onKeyDown(e) {
+        if (e.key === 'Escape') closeModal('Closed with Escape');
+      }
+
+      closeBtn.addEventListener('click', function () {
+        closeModal('Closed by user');
+      });
+      overlay.addEventListener('click', function (e) {
+        if (e.target === overlay) closeModal('Closed by backdrop click');
+      });
+      document.addEventListener('keydown', onKeyDown);
+
+      try {
+        instance = mountWidget(
+          mountTarget,
+          Object.assign({}, opts, {
+            maxWidth: '100%',
+            onSuccess: function (tx) {
+              if (typeof opts.onSuccess === 'function') opts.onSuccess(tx);
+              if (opts.closeOnSuccess) {
+                settled = true;
+                setTimeout(function () {
+                  cleanup();
+                  resolve(tx);
+                }, opts.closeDelayMs != null ? Number(opts.closeDelayMs) : 900);
+              }
+            },
+            onClose: function () {
+              closeModal('Closed from widget');
+            },
+          })
+        );
+      } catch (err) {
+        cleanup();
+        reject(err);
+      }
+    });
+  }
+
+  function bindWidgetButtons() {
+    var nodes = document.querySelectorAll('[data-alirada-widget]');
+    for (var i = 0; i < nodes.length; i++) {
+      (function (el) {
+        if (el.getAttribute('data-alirada-widget-bound') === '1') return;
+        el.setAttribute('data-alirada-widget-bound', '1');
+        el.addEventListener('click', function (e) {
+          e.preventDefault();
+          var widgetCode = el.getAttribute('data-alirada-widget');
+          var gwp = el.getAttribute('data-gwp');
+          var targetUid = el.getAttribute('data-target-uid');
+          var service = el.getAttribute('data-service');
+          var theme = el.getAttribute('data-theme');
+          openWidget({
+            widgetCode: widgetCode,
+            previewToken: gwp || undefined,
+            targetUid: targetUid || undefined,
+            service: service || undefined,
+            theme: theme || undefined,
+            onSuccess: function (tx) {
+              el.dispatchEvent(
+                new CustomEvent('alirada:widget:tx', { bubbles: true, detail: tx })
+              );
+            },
+          }).catch(function (err) {
+            el.dispatchEvent(
+              new CustomEvent('alirada:widget:closed', {
+                bubbles: true,
+                detail: { message: err && err.message ? err.message : 'Closed' },
+              })
+            );
+          });
+        });
+      })(nodes[i]);
+    }
+  }
+
+  function initAll() {
+    bindButtons();
+    bindWidgetButtons();
+  }
+
   if (typeof document !== 'undefined') {
     if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', bindButtons);
+      document.addEventListener('DOMContentLoaded', initAll);
     } else {
-      bindButtons();
+      initAll();
     }
   }
 
@@ -307,5 +533,16 @@
     mount: mount,
     pay: pay,
     bindButtons: bindButtons,
+  };
+
+  global.AliradaPayWidget = {
+    version: '1.0.0',
+    configure: function (cfg) {
+      if (cfg && cfg.origin) sdkConfig.origin = cleanStr(cfg.origin);
+    },
+    buildUrl: buildWidgetUrl,
+    mount: mountWidget,
+    open: openWidget,
+    bindButtons: bindWidgetButtons,
   };
 })(window);

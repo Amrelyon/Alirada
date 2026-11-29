@@ -420,6 +420,31 @@ export interface BatchPayment {
   created_at: string;
 }
 
+export type PaymentWidgetServiceType =
+  | 'service_log'
+  | 'requested_servant'
+  | 'marketplace_order'
+  | 'project_investment'
+  | 'p2p_transfer'
+  | 'c2p_payment';
+
+export interface PaymentWidgetConfig {
+  id: string;
+  widget_code: string;
+  owner_uid: string;
+  owner_auth_uid: string;
+  title: string;
+  description?: string;
+  enabled_services: PaymentWidgetServiceType[];
+  allowed_platform_urls: string[];
+  service_platform_map?: Partial<Record<PaymentWidgetServiceType, string[]>>;
+  target_lock_mode: 'flexible' | 'locked_to_owner';
+  status: 'Active' | 'Deactivated';
+  usage_count: number;
+  last_used_at?: string;
+  created_at: string;
+}
+
 export interface GovernanceDelegate {
   id: string;
   scope: 'INSTITUTIONAL' | 'PLATFORM';

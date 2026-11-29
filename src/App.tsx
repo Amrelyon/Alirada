@@ -24,6 +24,7 @@ import { UserAvatar } from './components/UserAvatar';
 import { UserInspectorModal } from './components/UserInspectorModal';
 import { AuthModal } from './components/AuthModal';
 import { EmbeddedC2PCheckoutModal } from './components/EmbeddedC2PCheckoutModal';
+import { EmbeddedGeneralWidget } from './components/EmbeddedGeneralWidget';
 import { ReportDialog } from './components/ReportDialog';
 import { HomeOverviewView } from './views/HomeOverviewView';
 import { ServiceLedgerView } from './views/ServiceLedgerView';
@@ -70,20 +71,21 @@ const AliradaWorkspace: React.FC = () => {
     isEmbedMode,
     exitEmbedMode,
     activeCheckoutRefCode,
+    activeGeneralWidgetCode,
   } = useAlirada();
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const myBalance = metricsMap[currentProfile.universal_id]?.balance ?? 0;
 
-  if (isEmbedMode && activeCheckoutRefCode) {
+  if (isEmbedMode && (activeCheckoutRefCode || activeGeneralWidgetCode)) {
     return (
       <div className="min-h-screen bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100 flex flex-col">
         <header className="h-12 bg-white/95 dark:bg-[#101318]/95 border-b border-stone-200 dark:border-stone-800/80 px-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <AliradaLogo size={22} />
             <span className="notranslate font-cinzel text-sm font-bold text-stone-900 dark:text-stone-100 truncate">
-              Alirada Checkout
+              {activeGeneralWidgetCode ? 'Alirada Quick-Pay' : 'Alirada Checkout'}
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
@@ -129,7 +131,11 @@ const AliradaWorkspace: React.FC = () => {
         </header>
 
         <main className="flex-1 p-3 sm:p-5 flex items-start justify-center">
-          <EmbeddedC2PCheckoutModal mode="embed" />
+          {activeGeneralWidgetCode ? (
+            <EmbeddedGeneralWidget mode="embed" />
+          ) : (
+            <EmbeddedC2PCheckoutModal mode="embed" />
+          )}
         </main>
 
         {toasts.length > 0 && (
@@ -448,6 +454,7 @@ const AliradaWorkspace: React.FC = () => {
       <UserInspectorModal />
       <AuthModal />
       <EmbeddedC2PCheckoutModal />
+      <EmbeddedGeneralWidget mode="modal" />
       <ReportDialog />
     </div>
   );

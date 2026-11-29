@@ -403,6 +403,27 @@
       },
       "required": ["batch_code", "creator_uid", "creator_auth_uid", "batch_name", "recipients", "recurrence", "send_count", "status", "obligation_status", "created_at"]
     },
+    "PaymentWidget": {
+      "title": "PaymentWidget",
+      "description": "Domain-locked embeddable general quick-access payment widget configuration for external platforms.",
+      "type": "object",
+      "properties": {
+        "widget_code": { "type": "string", "maxLength": 40 },
+        "owner_uid": { "type": "string", "maxLength": 32 },
+        "owner_auth_uid": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 500 },
+        "enabled_services": { "type": "array" },
+        "allowed_platform_urls": { "type": "array" },
+        "service_platform_map": { "type": "object" },
+        "target_lock_mode": { "type": "string", "enum": ["flexible", "locked_to_owner"] },
+        "status": { "type": "string", "enum": ["Active", "Deactivated"] },
+        "usage_count": { "type": "integer" },
+        "last_used_at": { "type": "string", "maxLength": 64 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["widget_code", "owner_uid", "owner_auth_uid", "title", "enabled_services", "allowed_platform_urls", "target_lock_mode", "status", "usage_count", "created_at"]
+    },
     "GovernanceDelegate": {
       "title": "GovernanceDelegate",
       "description": "Institutional and platform delegation, task assignment, CEO votes, and legacy succession.",
@@ -551,6 +572,10 @@
     "/batch_payments/{batchId}": {
       "schema": { "$ref": "#/entities/BatchPayment" },
       "description": "Batch payment schedules."
+    },
+    "/payment_widgets/{widgetId}": {
+      "schema": { "$ref": "#/entities/PaymentWidget" },
+      "description": "Embeddable general quick-access payment widget configurations locked to authorized platform links."
     },
     "/governance_delegates/{delId}": {
       "schema": { "$ref": "#/entities/GovernanceDelegate" },
