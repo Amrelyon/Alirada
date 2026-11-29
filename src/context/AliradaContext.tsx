@@ -4393,7 +4393,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const existing = payload.id
       ? widgetTargetConfigs.find((c) => c.id === payload.id)
-      : undefined;
+      : widgetTargetConfigs.find(
+          (c) =>
+            c.target_uid === currentProfile.universal_id &&
+            c.widget_code.trim().toUpperCase() === cleanWidgetCode &&
+            (c.platform_url || '') === cleanPlatformUrl
+        );
     if (existing && existing.target_uid !== currentProfile.universal_id && !isAdmin) {
       pushToast('error', 'Only the Target UID owner or admin can update this business setup.');
       return null;

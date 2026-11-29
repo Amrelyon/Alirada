@@ -73,6 +73,274 @@ const ALL_SERVICE_OPTIONS: { id: PaymentWidgetServiceType; label: string; hint: 
   { id: 'point_exchange', label: 'Point Exchange', hint: 'Escrowed cash-for-points swap & proof release' },
 ];
 
+interface ServiceSelectorGridProps {
+  title: string;
+  selected: PaymentWidgetServiceType[];
+  onToggle: (svc: PaymentWidgetServiceType) => void;
+  onSelectAll: () => void;
+}
+
+const ServiceSelectorGrid: React.FC<ServiceSelectorGridProps> = ({
+  title,
+  selected,
+  onToggle,
+  onSelectAll,
+}) => (
+  <div className="space-y-2">
+    <div className="flex items-center justify-between">
+      <label className="font-medium">
+        {title} ({selected.length} selected)
+      </label>
+      <button
+        type="button"
+        onClick={onSelectAll}
+        className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+      >
+        Select All 8
+      </button>
+    </div>
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      {ALL_SERVICE_OPTIONS.map((svc) => {
+        const checked = selected.includes(svc.id);
+        return (
+          <button
+            key={svc.id}
+            type="button"
+            onClick={() => onToggle(svc.id)}
+            className={`p-2.5 rounded-lg border text-start transition-colors ${
+              checked
+                ? 'border-[#B88B1E] dark:border-[#D4AF37] bg-[#B88B1E]/10 dark:bg-[#D4AF37]/10'
+                : 'border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] opacity-75'
+            }`}
+          >
+            <span className="font-semibold block text-stone-900 dark:text-stone-100">
+              {checked ? '✓ ' : ''}
+              {svc.label}
+            </span>
+            <span className="text-[11px] text-stone-500 dark:text-stone-400 block">
+              {svc.hint}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  </div>
+);
+
+interface TriggerAndClientFieldsEditorProps {
+  triggerLabel: string;
+  triggerNoneOption: string;
+  payloadLabel: string;
+  payloadPlaceholderBase: string;
+  fieldsHeading: string;
+  fieldsHint: string;
+  triggerType: TriggerType;
+  setTriggerType: (t: TriggerType) => void;
+  triggerPayload: string;
+  setTriggerPayload: (v: string) => void;
+  fields: WidgetRequiredField[];
+  setFields: React.Dispatch<React.SetStateAction<WidgetRequiredField[]>>;
+  onAddField: (field: WidgetRequiredField) => boolean;
+}
+
+const TriggerAndClientFieldsEditor: React.FC<TriggerAndClientFieldsEditorProps> = ({
+  triggerLabel,
+  triggerNoneOption,
+  payloadLabel,
+  payloadPlaceholderBase,
+  fieldsHeading,
+  fieldsHint,
+  triggerType,
+  setTriggerType,
+  triggerPayload,
+  setTriggerPayload,
+  fields,
+  setFields,
+  onAddField,
+}) => {
+  const [draftLabel, setDraftLabel] = useState('');
+  const [draftType, setDraftType] = useState<'text' | 'email' | 'url' | 'number'>('text');
+  const [draftPlaceholder, setDraftPlaceholder] = useState('');
+  const [draftRequired, setDraftRequired] = useState(true);
+
+  return (
+    <>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-stone-200 dark:border-stone-800">
+        <div>
+          <label className="block font-medium mb-1">{triggerLabel}</label>
+          <select
+            value={triggerType}
+            onChange={(e) => setTriggerType(e.target.value as TriggerType)}
+            className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+          >
+            <option value="None">{triggerNoneOption}</option>
+            <option value="Redirect URL">Redirect URL (after payment)</option>
+            <option value="Webhook/Notification">Webhook / Callback URL</option>
+            <option value="Access Grant">Access Grant / Unlock Token</option>
+            <option value="Order Creation">Order Creation Sync</option>
+            <option value="Manual Verification Request">Manual Verification Request</option>
+          </select>
+        </div>
+        <div>
+          <label className="block font-medium mb-1">{payloadLabel}</label>
+          <input
+            type="text"
+            maxLength={512}
+            value={triggerPayload}
+            onChange={(e) => setTriggerPayload(e.target.value)}
+            disabled={triggerType === 'None'}
+            placeholder={
+              triggerType === 'Redirect URL'
+                ? `${payloadPlaceholderBase}/success`
+                : triggerType === 'Webhook/Notification'
+                  ? `${payloadPlaceholderBase}/api/alirada-webhook`
+                  : 'Optional payload...'
+            }
+            className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] disabled:opacity-50"
+          />
+        </div>
+      </div>
+
+      <div className="space-y-2 p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
+        <label className="font-medium block text-stone-900 dark:text-stone-100">
+          {fieldsHeading} ({fields.length}/15)
+        </label>
+        <p className="text-[11px] text-stone-500 dark:text-stone-400">{fieldsHint}</p>
+
+        <div className="flex flex-wrap gap-1.5">
+          {CLIENT_INFO_PRESETS.map((preset) => {
+            const alreadyAdded = fields.some((f) => f.key === preset.key);
+            return (
+              <button
+                key={preset.key}
+                type="button"
+                disabled={alreadyAdded}
+                onClick={() => onAddField(preset)}
+                className="px-2 py-1 rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B] text-[11px] font-medium hover:border-[#B88B1E] disabled:opacity-45"
+              >
+                {alreadyAdded ? '✓ ' : '+ '}
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
+          <input
+            type="text"
+            maxLength={80}
+            value={draftLabel}
+            onChange={(e) => setDraftLabel(e.target.value)}
+            placeholder="Custom field label"
+            className="sm:col-span-5 px-2.5 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+          />
+          <select
+            value={draftType}
+            onChange={(e) => setDraftType(e.target.value as 'text' | 'email' | 'url' | 'number')}
+            className="sm:col-span-3 px-2 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+          >
+            <option value="text">Text</option>
+            <option value="email">Email</option>
+            <option value="url">URL</option>
+            <option value="number">Number</option>
+          </select>
+          <input
+            type="text"
+            maxLength={120}
+            value={draftPlaceholder}
+            onChange={(e) => setDraftPlaceholder(e.target.value)}
+            placeholder="Placeholder"
+            className="sm:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-600 dark:text-stone-300">
+            <input
+              type="checkbox"
+              checked={draftRequired}
+              onChange={(e) => setDraftRequired(e.target.checked)}
+              className="accent-[#B88B1E]"
+            />
+            Mandatory for Client UID
+          </label>
+          <button
+            type="button"
+            onClick={() => {
+              const ok = onAddField({
+                key: '',
+                label: draftLabel,
+                placeholder: draftPlaceholder,
+                field_type: draftType,
+                required: draftRequired,
+              });
+              if (ok) {
+                setDraftLabel('');
+                setDraftPlaceholder('');
+              }
+            }}
+            className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B] text-[11px] font-medium inline-flex items-center gap-1"
+          >
+            <Plus className="w-3 h-3" /> Add Field
+          </button>
+        </div>
+
+        {fields.length > 0 && (
+          <div className="space-y-1.5 pt-1">
+            {fields.map((f) => {
+              const isMandatory = f.required !== false;
+              return (
+                <div
+                  key={f.key}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800"
+                >
+                  <div className="min-w-0">
+                    <span className="font-semibold text-stone-900 dark:text-stone-100">
+                      {f.label}
+                    </span>{' '}
+                    <span className="text-[11px] font-mono-tabular text-stone-500">
+                      ({f.field_type || 'text'})
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFields((prev) =>
+                          prev.map((item) =>
+                            item.key === f.key ? { ...item, required: !isMandatory } : item
+                          )
+                        )
+                      }
+                      className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
+                        isMandatory
+                          ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                          : 'border-stone-300 dark:border-stone-700 text-stone-500'
+                      }`}
+                    >
+                      {isMandatory ? 'Mandatory for Client' : 'Optional for Client'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFields((prev) => prev.filter((item) => item.key !== f.key))
+                      }
+                      className="p-1 text-stone-400 hover:text-rose-600 shrink-0"
+                      aria-label={`Remove ${f.label}`}
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+    </>
+  );
+};
+
 export const GeneralWidgetBuilder: React.FC = () => {
   const {
     currentProfile,
@@ -113,10 +381,6 @@ export const GeneralWidgetBuilder: React.FC = () => {
   const [triggerType, setTriggerType] = useState<TriggerType>('None');
   const [triggerPayload, setTriggerPayload] = useState('');
   const [requiredClientFields, setRequiredClientFields] = useState<WidgetRequiredField[]>([]);
-  const [newFieldLabel, setNewFieldLabel] = useState('');
-  const [newFieldType, setNewFieldType] = useState<'text' | 'email' | 'url' | 'number'>('text');
-  const [newFieldPlaceholder, setNewFieldPlaceholder] = useState('');
-  const [newFieldRequired, setNewFieldRequired] = useState(true);
 
   const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
   const [embedTab, setEmbedTab] = useState<'iframe' | 'sdk' | 'url'>('iframe');
@@ -137,10 +401,6 @@ export const GeneralWidgetBuilder: React.FC = () => {
   const [bizTriggerType, setBizTriggerType] = useState<TriggerType>('None');
   const [bizTriggerPayload, setBizTriggerPayload] = useState('');
   const [bizClientFields, setBizClientFields] = useState<WidgetRequiredField[]>([]);
-  const [bizNewLabel, setBizNewLabel] = useState('');
-  const [bizNewType, setBizNewType] = useState<'text' | 'email' | 'url' | 'number'>('text');
-  const [bizNewPlaceholder, setBizNewPlaceholder] = useState('');
-  const [bizNewRequired, setBizNewRequired] = useState(true);
 
   const visibleWidgets = paymentWidgets.filter(
     (w) => isAdmin || w.owner_uid === currentProfile.universal_id
@@ -460,45 +720,12 @@ export const GeneralWidgetBuilder: React.FC = () => {
             </div>
 
             {/* Platform-Permitted Services */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="font-medium">
-                  Allowed Services on Platform ({enabledServices.length} selected)
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setEnabledServices(ALL_SERVICE_OPTIONS.map((s) => s.id))}
-                  className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
-                >
-                  Select All 8
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {ALL_SERVICE_OPTIONS.map((svc) => {
-                  const checked = enabledServices.includes(svc.id);
-                  return (
-                    <button
-                      key={svc.id}
-                      type="button"
-                      onClick={() => toggleService(svc.id)}
-                      className={`p-2.5 rounded-lg border text-start transition-colors ${
-                        checked
-                          ? 'border-[#B88B1E] dark:border-[#D4AF37] bg-[#B88B1E]/10 dark:bg-[#D4AF37]/10'
-                          : 'border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] opacity-75'
-                      }`}
-                    >
-                      <span className="font-semibold block text-stone-900 dark:text-stone-100">
-                        {checked ? '✓ ' : ''}
-                        {svc.label}
-                      </span>
-                      <span className="text-[11px] text-stone-500 dark:text-stone-400 block">
-                        {svc.hint}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <ServiceSelectorGrid
+              title="Allowed Services on Platform"
+              selected={enabledServices}
+              onToggle={toggleService}
+              onSelectAll={() => setEnabledServices(ALL_SERVICE_OPTIONS.map((s) => s.id))}
+            />
 
             {/* Authorized Platform Links */}
             <div className="space-y-2">
@@ -596,189 +823,23 @@ export const GeneralWidgetBuilder: React.FC = () => {
             </div>
 
             {/* Optional Platform-Default Trigger & Client Info */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-stone-200 dark:border-stone-800">
-              <div>
-                <label className="block font-medium mb-1">
-                  Default Post-Payment Trigger (Optional)
-                </label>
-                <select
-                  value={triggerType}
-                  onChange={(e) => setTriggerType(e.target.value as TriggerType)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                >
-                  <option value="None">None (Target UIDs configure their own)</option>
-                  <option value="Redirect URL">Redirect URL (after payment)</option>
-                  <option value="Webhook/Notification">Webhook / Callback URL</option>
-                  <option value="Access Grant">Access Grant / Unlock Token</option>
-                  <option value="Order Creation">Order Creation Sync</option>
-                  <option value="Manual Verification Request">Manual Verification Request</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium mb-1">Default Trigger Target / Payload (Optional)</label>
-                <input
-                  type="text"
-                  maxLength={512}
-                  value={triggerPayload}
-                  onChange={(e) => setTriggerPayload(e.target.value)}
-                  disabled={triggerType === 'None'}
-                  placeholder={
-                    triggerType === 'Redirect URL'
-                      ? 'https://your-platform.com/success'
-                      : triggerType === 'Webhook/Notification'
-                        ? 'https://your-platform.com/api/alirada-webhook'
-                        : 'Optional default payload...'
-                  }
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] disabled:opacity-50"
-                />
-              </div>
-            </div>
-
-            {/* Optional Default Client Info Fields */}
-            <div className="space-y-2 p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
-              <label className="font-medium block text-stone-900 dark:text-stone-100">
-                Default Client Info Needed (Optional Fallback — {requiredClientFields.length}/15)
-              </label>
-              <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                Used only if a Target UID has not configured their own business setup yet. Marked Required fields are mandatory for Client UIDs.
-              </p>
-
-              <div className="flex flex-wrap gap-1.5">
-                {CLIENT_INFO_PRESETS.map((preset) => {
-                  const alreadyAdded = requiredClientFields.some((f) => f.key === preset.key);
-                  return (
-                    <button
-                      key={preset.key}
-                      type="button"
-                      disabled={alreadyAdded}
-                      onClick={() =>
-                        appendFieldToList(requiredClientFields, setRequiredClientFields, preset)
-                      }
-                      className="px-2 py-1 rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B] text-[11px] font-medium hover:border-[#B88B1E] disabled:opacity-45"
-                    >
-                      {alreadyAdded ? '✓ ' : '+ '}
-                      {preset.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
-                <input
-                  type="text"
-                  maxLength={80}
-                  value={newFieldLabel}
-                  onChange={(e) => setNewFieldLabel(e.target.value)}
-                  placeholder="Custom field label"
-                  className="sm:col-span-5 px-2.5 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
-                />
-                <select
-                  value={newFieldType}
-                  onChange={(e) =>
-                    setNewFieldType(e.target.value as 'text' | 'email' | 'url' | 'number')
-                  }
-                  className="sm:col-span-3 px-2 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
-                >
-                  <option value="text">Text</option>
-                  <option value="email">Email</option>
-                  <option value="url">URL</option>
-                  <option value="number">Number</option>
-                </select>
-                <input
-                  type="text"
-                  maxLength={120}
-                  value={newFieldPlaceholder}
-                  onChange={(e) => setNewFieldPlaceholder(e.target.value)}
-                  placeholder="Placeholder"
-                  className="sm:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-600 dark:text-stone-300">
-                  <input
-                    type="checkbox"
-                    checked={newFieldRequired}
-                    onChange={(e) => setNewFieldRequired(e.target.checked)}
-                    className="accent-[#B88B1E]"
-                  />
-                  Mandatory for Client UID
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const ok = appendFieldToList(requiredClientFields, setRequiredClientFields, {
-                      key: '',
-                      label: newFieldLabel,
-                      placeholder: newFieldPlaceholder,
-                      field_type: newFieldType,
-                      required: newFieldRequired,
-                    });
-                    if (ok) {
-                      setNewFieldLabel('');
-                      setNewFieldPlaceholder('');
-                    }
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B] text-[11px] font-medium inline-flex items-center gap-1"
-                >
-                  <Plus className="w-3 h-3" /> Add Field
-                </button>
-              </div>
-
-              {requiredClientFields.length > 0 && (
-                <div className="space-y-1.5 pt-1">
-                  {requiredClientFields.map((f) => {
-                    const isMandatory = f.required !== false;
-                    return (
-                      <div
-                        key={f.key}
-                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-semibold text-stone-900 dark:text-stone-100">
-                            {f.label}
-                          </span>{' '}
-                          <span className="text-[11px] font-mono-tabular text-stone-500">
-                            ({f.field_type || 'text'})
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setRequiredClientFields((prev) =>
-                                prev.map((item) =>
-                                  item.key === f.key ? { ...item, required: !isMandatory } : item
-                                )
-                              )
-                            }
-                            className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
-                              isMandatory
-                                ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
-                                : 'border-stone-300 dark:border-stone-700 text-stone-500'
-                            }`}
-                          >
-                            {isMandatory ? 'Mandatory for Client' : 'Optional for Client'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setRequiredClientFields((prev) =>
-                                prev.filter((item) => item.key !== f.key)
-                              )
-                            }
-                            className="p-1 text-stone-400 hover:text-rose-600 shrink-0"
-                            aria-label={`Remove ${f.label}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            <TriggerAndClientFieldsEditor
+              triggerLabel="Default Post-Payment Trigger (Optional)"
+              triggerNoneOption="None (Target UIDs configure their own)"
+              payloadLabel="Default Trigger Target / Payload (Optional)"
+              payloadPlaceholderBase="https://your-platform.com"
+              fieldsHeading="Default Client Info Needed (Optional Fallback)"
+              fieldsHint="Used only if a Target UID has not configured their own business setup yet. Marked Required fields are mandatory for Client UIDs."
+              triggerType={triggerType}
+              setTriggerType={setTriggerType}
+              triggerPayload={triggerPayload}
+              setTriggerPayload={setTriggerPayload}
+              fields={requiredClientFields}
+              setFields={setRequiredClientFields}
+              onAddField={(f) =>
+                appendFieldToList(requiredClientFields, setRequiredClientFields, f)
+              }
+            />
 
             <input
               type="text"
@@ -1072,230 +1133,29 @@ export const GeneralWidgetBuilder: React.FC = () => {
             </div>
 
             {/* Services Enabled by This Business */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <label className="font-medium">
-                  Payment Services You Accept ({bizEnabledServices.length} selected)
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setBizEnabledServices(ALL_SERVICE_OPTIONS.map((s) => s.id))}
-                  className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
-                >
-                  Select All 8
-                </button>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {ALL_SERVICE_OPTIONS.map((svc) => {
-                  const checked = bizEnabledServices.includes(svc.id);
-                  return (
-                    <button
-                      key={svc.id}
-                      type="button"
-                      onClick={() => toggleBizService(svc.id)}
-                      className={`p-2.5 rounded-lg border text-start transition-colors ${
-                        checked
-                          ? 'border-[#B88B1E] dark:border-[#D4AF37] bg-[#B88B1E]/10 dark:bg-[#D4AF37]/10'
-                          : 'border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] opacity-75'
-                      }`}
-                    >
-                      <span className="font-semibold block text-stone-900 dark:text-stone-100">
-                        {checked ? '✓ ' : ''}
-                        {svc.label}
-                      </span>
-                      <span className="text-[11px] text-stone-500 dark:text-stone-400 block">
-                        {svc.hint}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+            <ServiceSelectorGrid
+              title="Payment Services You Accept"
+              selected={bizEnabledServices}
+              onToggle={toggleBizService}
+              onSelectAll={() => setBizEnabledServices(ALL_SERVICE_OPTIONS.map((s) => s.id))}
+            />
 
-            {/* Optional External Post-Payment Trigger for Target UID */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-stone-200 dark:border-stone-800">
-              <div>
-                <label className="block font-medium mb-1">
-                  External Post-Payment Trigger (Optional for Target UID)
-                </label>
-                <select
-                  value={bizTriggerType}
-                  onChange={(e) => setBizTriggerType(e.target.value as TriggerType)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                >
-                  <option value="None">None (Optional — Receipt + Notification only)</option>
-                  <option value="Redirect URL">Redirect URL (after payment)</option>
-                  <option value="Webhook/Notification">Webhook / Callback URL</option>
-                  <option value="Access Grant">Access Grant / Unlock Token</option>
-                  <option value="Order Creation">Order Creation Sync</option>
-                  <option value="Manual Verification Request">Manual Verification Request</option>
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium mb-1">Trigger Target / Payload (Optional)</label>
-                <input
-                  type="text"
-                  maxLength={512}
-                  value={bizTriggerPayload}
-                  onChange={(e) => setBizTriggerPayload(e.target.value)}
-                  disabled={bizTriggerType === 'None'}
-                  placeholder={
-                    bizTriggerType === 'Redirect URL'
-                      ? 'https://your-business.com/success'
-                      : bizTriggerType === 'Webhook/Notification'
-                        ? 'https://your-business.com/api/alirada-webhook'
-                        : 'Optional payload...'
-                  }
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] disabled:opacity-50"
-                />
-              </div>
-            </div>
-
-            {/* Optional Client Info Fields Needed by This Target UID */}
-            <div className="space-y-2 p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
-              <label className="font-medium block text-stone-900 dark:text-stone-100">
-                Client Info Needed for Your Trigger — Optional ({bizClientFields.length}/15)
-              </label>
-              <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                Optional for you to configure. Any field marked Mandatory becomes required for clients paying {currentProfile.universal_id} on this platform.
-              </p>
-
-              <div className="flex flex-wrap gap-1.5">
-                {CLIENT_INFO_PRESETS.map((preset) => {
-                  const alreadyAdded = bizClientFields.some((f) => f.key === preset.key);
-                  return (
-                    <button
-                      key={preset.key}
-                      type="button"
-                      disabled={alreadyAdded}
-                      onClick={() =>
-                        appendFieldToList(bizClientFields, setBizClientFields, preset)
-                      }
-                      className="px-2 py-1 rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B] text-[11px] font-medium hover:border-[#B88B1E] disabled:opacity-45"
-                    >
-                      {alreadyAdded ? '✓ ' : '+ '}
-                      {preset.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
-                <input
-                  type="text"
-                  maxLength={80}
-                  value={bizNewLabel}
-                  onChange={(e) => setBizNewLabel(e.target.value)}
-                  placeholder="Custom field label"
-                  className="sm:col-span-5 px-2.5 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
-                />
-                <select
-                  value={bizNewType}
-                  onChange={(e) =>
-                    setBizNewType(e.target.value as 'text' | 'email' | 'url' | 'number')
-                  }
-                  className="sm:col-span-3 px-2 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
-                >
-                  <option value="text">Text</option>
-                  <option value="email">Email</option>
-                  <option value="url">URL</option>
-                  <option value="number">Number</option>
-                </select>
-                <input
-                  type="text"
-                  maxLength={120}
-                  value={bizNewPlaceholder}
-                  onChange={(e) => setBizNewPlaceholder(e.target.value)}
-                  placeholder="Placeholder"
-                  className="sm:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
-                />
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-600 dark:text-stone-300">
-                  <input
-                    type="checkbox"
-                    checked={bizNewRequired}
-                    onChange={(e) => setBizNewRequired(e.target.checked)}
-                    className="accent-[#B88B1E]"
-                  />
-                  Mandatory for Client UID
-                </label>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const ok = appendFieldToList(bizClientFields, setBizClientFields, {
-                      key: '',
-                      label: bizNewLabel,
-                      placeholder: bizNewPlaceholder,
-                      field_type: bizNewType,
-                      required: bizNewRequired,
-                    });
-                    if (ok) {
-                      setBizNewLabel('');
-                      setBizNewPlaceholder('');
-                    }
-                  }}
-                  className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B] text-[11px] font-medium inline-flex items-center gap-1"
-                >
-                  <Plus className="w-3 h-3" /> Add Field
-                </button>
-              </div>
-
-              {bizClientFields.length > 0 && (
-                <div className="space-y-1.5 pt-1">
-                  {bizClientFields.map((f) => {
-                    const isMandatory = f.required !== false;
-                    return (
-                      <div
-                        key={f.key}
-                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800"
-                      >
-                        <div className="min-w-0">
-                          <span className="font-semibold text-stone-900 dark:text-stone-100">
-                            {f.label}
-                          </span>{' '}
-                          <span className="text-[11px] font-mono-tabular text-stone-500">
-                            ({f.field_type || 'text'})
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setBizClientFields((prev) =>
-                                prev.map((item) =>
-                                  item.key === f.key ? { ...item, required: !isMandatory } : item
-                                )
-                              )
-                            }
-                            className={`px-2 py-0.5 rounded border text-[10px] font-semibold ${
-                              isMandatory
-                                ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
-                                : 'border-stone-300 dark:border-stone-700 text-stone-500'
-                            }`}
-                          >
-                            {isMandatory ? 'Mandatory for Client' : 'Optional for Client'}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setBizClientFields((prev) =>
-                                prev.filter((item) => item.key !== f.key)
-                              )
-                            }
-                            className="p-1 text-stone-400 hover:text-rose-600 shrink-0"
-                            aria-label={`Remove ${f.label}`}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
+            {/* Optional External Post-Payment Trigger & Client Info for Target UID */}
+            <TriggerAndClientFieldsEditor
+              triggerLabel="External Post-Payment Trigger (Optional for Target UID)"
+              triggerNoneOption="None (Optional — Receipt + Notification only)"
+              payloadLabel="Trigger Target / Payload (Optional)"
+              payloadPlaceholderBase="https://your-business.com"
+              fieldsHeading="Client Info Needed for Your Trigger — Optional"
+              fieldsHint={`Optional for you to configure. Any field marked Mandatory becomes required for clients paying ${currentProfile.universal_id} on this platform.`}
+              triggerType={bizTriggerType}
+              setTriggerType={setBizTriggerType}
+              triggerPayload={bizTriggerPayload}
+              setTriggerPayload={setBizTriggerPayload}
+              fields={bizClientFields}
+              setFields={setBizClientFields}
+              onAddField={(f) => appendFieldToList(bizClientFields, setBizClientFields, f)}
+            />
 
             <button
               type="submit"
