@@ -77,6 +77,7 @@ import {
   TransactionRef,
   TriggerType,
   UserReport,
+  WidgetRequiredField,
 } from '../types/alirada';
 import { computeUserLedgerMetrics, sha256Hex } from '../lib/ledgerMath';
 import { sanitizeExternalLink } from '../lib/mediaUtils';
@@ -367,10 +368,22 @@ interface AliradaContextValue {
     allowed_platform_urls: string[];
     service_platform_map?: Partial<Record<PaymentWidgetServiceType, string[]>>;
     target_lock_mode: 'flexible' | 'locked_to_owner';
+    trigger_type?: TriggerType;
+    trigger_payload?: string;
+    required_client_fields?: WidgetRequiredField[];
   }) => Promise<PaymentWidgetConfig | null>;
   deactivatePaymentWidget: (widgetId: string, deactivated: boolean) => Promise<boolean>;
   deletePaymentWidget: (widgetId: string) => Promise<boolean>;
   recordWidgetUsage: (widgetId: string) => Promise<void>;
+  notifyWidgetTriggerExecution: (payload: {
+    widget_code: string;
+    target_uid: string;
+    service: string;
+    points: number;
+    trigger_type: string;
+    trigger_payload?: string;
+    client_info?: Record<string, string>;
+  }) => Promise<void>;
   // Governance & Reports & Admin
   saveGovernanceDelegate: (payload: {
     scope: 'INSTITUTIONAL' | 'PLATFORM';
@@ -4039,6 +4052,45 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return null;
     }
 
+    const cleanTriggerType: TriggerType = payload.trigger_type || 'None';
+    const rawTriggerPayload = payload.trigger_payload?.trim() || '';
+    const cleanTriggerPayload =
+      cleanTriggerType === 'Redirect URL' || cleanTriggerType === 'Webhook/Notification'
+        ? sanitizeExternalLink(rawTriggerPayload) || ''
+        : rawTriggerPayload.slice(0, 512);
+    if (
+      (cleanTriggerType === 'Redirect URL' || cleanTriggerType === 'Webhook/Notification') &&
+      rawTriggerPayload &&
+      !cleanTriggerPayload
+    ) {
+      pushToast('error', 'External trigger URL must start with http:// or https://.');
+      return null;
+    }
+
+    const cleanRequiredFields: WidgetRequiredField[] = (payload.required_client_fields || [])
+      .map((f, idx): WidgetRequiredField | null => {
+        const cleanLabel = (f.label || '').trim().slice(0, 80);
+        if (!cleanLabel) return null;
+        const rawKey = (f.key || cleanLabel)
+          .toLowerCase()
+          .replace(/[^a-z0-9_]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 40);
+        const cleanType: WidgetRequiredField['field_type'] =
+          f.field_type === 'email' || f.field_type === 'url' || f.field_type === 'number'
+            ? f.field_type
+            : 'text';
+        return {
+          key: rawKey || `field_${idx + 1}`,
+          label: cleanLabel,
+          placeholder: (f.placeholder || '').trim().slice(0, 120),
+          field_type: cleanType,
+          required: f.required !== false,
+        };
+      })
+      .filter((f): f is WidgetRequiredField => Boolean(f))
+      .slice(0, 15);
+
     const widgetCode =
       existing?.widget_code ||
       `GPW-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
@@ -4053,6 +4105,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       allowed_platform_urls: cleanUrls,
       service_platform_map: cleanServiceMap,
       target_lock_mode: payload.target_lock_mode,
+      trigger_type: cleanTriggerType,
+      trigger_payload: cleanTriggerPayload,
+      required_client_fields: cleanRequiredFields,
       status: existing?.status || 'Active',
       usage_count: existing?.usage_count ?? 0,
       last_used_at: existing?.last_used_at,
@@ -4073,6 +4128,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             allowed_platform_urls: record.allowed_platform_urls,
             service_platform_map: cleanServiceMap,
             target_lock_mode: record.target_lock_mode,
+            trigger_type: cleanTriggerType,
+            trigger_payload: cleanTriggerPayload,
+            required_client_fields: cleanRequiredFields,
             status: record.status,
             updatedAt: serverTimestamp(),
           });
@@ -4087,6 +4145,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             allowed_platform_urls: record.allowed_platform_urls,
             service_platform_map: cleanServiceMap,
             target_lock_mode: record.target_lock_mode,
+            trigger_type: cleanTriggerType,
+            trigger_payload: cleanTriggerPayload,
+            required_client_fields: cleanRequiredFields,
             status: 'Active',
             usage_count: 0,
             createdAt: serverTimestamp(),
@@ -4179,6 +4240,63 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
       } catch {
         // non-blocking telemetry increment
+      }
+    }
+  };
+
+  const notifyWidgetTriggerExecution: AliradaContextValue['notifyWidgetTriggerExecution'] = async (
+    payload
+  ) => {
+    const cleanTargetUid = payload.target_uid.trim().toUpperCase().slice(0, 32);
+    if (!cleanTargetUid || !/^UID-[0-9]+$/i.test(cleanTargetUid)) return;
+    const targetProf = profiles.find(
+      (p) => p.universal_id.toUpperCase() === cleanTargetUid
+    );
+    const clientEntries = Object.entries(payload.client_info || {})
+      .filter(([, val]) => Boolean(val && val.trim()))
+      .map(([k, val]) => `${k}: ${val.trim()}`)
+      .join(' | ');
+    const notifId = makeId('notif');
+    const title = `Widget ${payload.widget_code} Trigger · ${payload.service} (${payload.points} pts)`.slice(
+      0,
+      160
+    );
+    const triggerDetail =
+      payload.trigger_type && payload.trigger_type !== 'None'
+        ? ` Trigger: ${payload.trigger_type}${payload.trigger_payload ? ` (${payload.trigger_payload})` : ''}.`
+        : '';
+    const message =
+      `Client ${currentProfile.universal_id} paid ${cleanTargetUid}.${triggerDetail}${
+        clientEntries ? ` Client Info: ${clientEntries}` : ''
+      }`.slice(0, 500);
+
+    const notifRecord: PlatformNotification = {
+      id: notifId,
+      actor_uid: currentProfile.universal_id.slice(0, 32),
+      target_uid: cleanTargetUid,
+      target_auth_uid: (targetProf?.uid || '').slice(0, 128),
+      title,
+      message,
+      is_admin_alert: false,
+      read: false,
+      created_at: new Date().toISOString(),
+    };
+    setLocalNotifications((prev) => [notifRecord, ...prev]);
+
+    if (isLiveFirestore && firebaseUser) {
+      try {
+        await setDoc(doc(db, 'notifications', notifId), {
+          actor_uid: notifRecord.actor_uid,
+          target_uid: notifRecord.target_uid,
+          target_auth_uid: notifRecord.target_auth_uid,
+          title: notifRecord.title,
+          message: notifRecord.message,
+          is_admin_alert: false,
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        console.warn('Widget trigger notification write warning:', err);
       }
     }
   };
@@ -4792,6 +4910,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         deactivatePaymentWidget,
         deletePaymentWidget,
         recordWidgetUsage,
+        notifyWidgetTriggerExecution,
         saveGovernanceDelegate,
         voteForCeo,
         submitUserReport,

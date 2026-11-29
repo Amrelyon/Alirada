@@ -15,7 +15,50 @@ import {
 } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
 import { encodeGeneralWidgetPreview, normalizePlatformUrlInput } from '../lib/widgetPreview';
-import { PaymentWidgetConfig, PaymentWidgetServiceType } from '../types/alirada';
+import {
+  PaymentWidgetConfig,
+  PaymentWidgetServiceType,
+  TriggerType,
+  WidgetRequiredField,
+} from '../types/alirada';
+
+const CLIENT_INFO_PRESETS: WidgetRequiredField[] = [
+  {
+    key: 'account_email',
+    label: 'Account Email',
+    placeholder: 'email@example.com',
+    field_type: 'email',
+    required: true,
+  },
+  {
+    key: 'platform_username',
+    label: 'Platform Username',
+    placeholder: '@username on target site',
+    field_type: 'text',
+    required: true,
+  },
+  {
+    key: 'external_order_id',
+    label: 'External Order / Invoice ID',
+    placeholder: 'ORD-12345',
+    field_type: 'text',
+    required: true,
+  },
+  {
+    key: 'phone_contact',
+    label: 'Phone / WhatsApp',
+    placeholder: '+1234567890',
+    field_type: 'text',
+    required: false,
+  },
+  {
+    key: 'account_url',
+    label: 'Account / Wallet URL',
+    placeholder: 'https://...',
+    field_type: 'url',
+    required: false,
+  },
+];
 
 const ALL_SERVICE_OPTIONS: { id: PaymentWidgetServiceType; label: string; hint: string }[] = [
   { id: 'service_log', label: 'Service Log', hint: 'Log hours × hardship service for Target UID' },
@@ -24,6 +67,8 @@ const ALL_SERVICE_OPTIONS: { id: PaymentWidgetServiceType; label: string; hint: 
   { id: 'project_investment', label: 'Project Investment', hint: 'Invest points into Target UID open projects' },
   { id: 'p2p_transfer', label: 'P2P Transfer', hint: 'Send P2P points or confirm incoming P2P code' },
   { id: 'c2p_payment', label: 'C2P Checkout', hint: 'Pay open C2P checkout links issued by Target UID' },
+  { id: 'batch_payment', label: 'Batch Payment', hint: 'Send or save multi-UID batch by fixed pts or %' },
+  { id: 'point_exchange', label: 'Point Exchange', hint: 'Escrowed cash-for-points swap & proof release' },
 ];
 
 export const GeneralWidgetBuilder: React.FC = () => {
@@ -58,6 +103,13 @@ export const GeneralWidgetBuilder: React.FC = () => {
   >({});
   const [showPerServiceLocks, setShowPerServiceLocks] = useState(false);
   const [targetLockMode, setTargetLockMode] = useState<'flexible' | 'locked_to_owner'>('flexible');
+  const [triggerType, setTriggerType] = useState<TriggerType>('None');
+  const [triggerPayload, setTriggerPayload] = useState('');
+  const [requiredClientFields, setRequiredClientFields] = useState<WidgetRequiredField[]>([]);
+  const [newFieldLabel, setNewFieldLabel] = useState('');
+  const [newFieldType, setNewFieldType] = useState<'text' | 'email' | 'url' | 'number'>('text');
+  const [newFieldPlaceholder, setNewFieldPlaceholder] = useState('');
+  const [newFieldRequired, setNewFieldRequired] = useState(true);
 
   const [selectedWidgetId, setSelectedWidgetId] = useState<string | null>(null);
   const [embedTab, setEmbedTab] = useState<'iframe' | 'sdk' | 'url'>('iframe');
@@ -105,6 +157,39 @@ export const GeneralWidgetBuilder: React.FC = () => {
     });
   };
 
+  const addRequiredField = (field: WidgetRequiredField) => {
+    const cleanLabel = field.label.trim();
+    if (!cleanLabel) {
+      pushToast('warning', 'Enter a label for the needed client information.');
+      return false;
+    }
+    if (requiredClientFields.length >= 15) {
+      pushToast('warning', 'Maximum 15 client trigger fields per widget.');
+      return false;
+    }
+    const baseKey =
+      (field.key || cleanLabel)
+        .toLowerCase()
+        .replace(/[^a-z0-9_]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 40) || `field_${requiredClientFields.length + 1}`;
+    if (requiredClientFields.some((f) => f.key === baseKey || f.label.toLowerCase() === cleanLabel.toLowerCase())) {
+      pushToast('warning', `"${cleanLabel}" is already added.`);
+      return false;
+    }
+    setRequiredClientFields((prev) => [
+      ...prev,
+      {
+        key: baseKey,
+        label: cleanLabel.slice(0, 80),
+        placeholder: (field.placeholder || '').trim().slice(0, 120),
+        field_type: field.field_type || 'text',
+        required: field.required !== false,
+      },
+    ]);
+    return true;
+  };
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     const saved = await savePaymentWidget({
@@ -115,6 +200,9 @@ export const GeneralWidgetBuilder: React.FC = () => {
       allowed_platform_urls: allowedPlatforms,
       service_platform_map: showPerServiceLocks ? perServiceMap : undefined,
       target_lock_mode: targetLockMode,
+      trigger_type: triggerType,
+      trigger_payload: triggerPayload,
+      required_client_fields: requiredClientFields,
     });
     if (saved) {
       setEditingId(undefined);
@@ -133,6 +221,9 @@ export const GeneralWidgetBuilder: React.FC = () => {
       Boolean(w.service_platform_map && Object.keys(w.service_platform_map).length > 0)
     );
     setTargetLockMode(w.target_lock_mode);
+    setTriggerType(w.trigger_type || 'None');
+    setTriggerPayload(w.trigger_payload || '');
+    setRequiredClientFields(w.required_client_fields || []);
   };
 
   const copyText = async (key: string, val: string) => {
@@ -152,6 +243,9 @@ export const GeneralWidgetBuilder: React.FC = () => {
       allowed_platform_urls: w.allowed_platform_urls,
       service_platform_map: w.service_platform_map as Record<string, string[]> | undefined,
       target_lock_mode: w.target_lock_mode,
+      trigger_type: w.trigger_type,
+      trigger_payload: w.trigger_payload,
+      required_client_fields: w.required_client_fields,
     });
     const gwpSuffix = gwp ? `&gwp=${encodeURIComponent(gwp)}` : '';
     const embedSrc = `https://alirada.com/?gpw=${encodeURIComponent(w.widget_code)}&embed=1${gwpSuffix}`;
@@ -159,9 +253,9 @@ export const GeneralWidgetBuilder: React.FC = () => {
     const directUrl = `https://alirada.com/?gpw=${encodeURIComponent(w.widget_code)}`;
     const iframeId = `alirada-gpw-${w.widget_code.toLowerCase().replace(/[^a-z0-9-]/g, '')}`;
 
-    const iframeSnippet = `<iframe\n  id="${iframeId}"\n  src="${embedSrc}"\n  title="${w.title.replace(/"/g, '&quot;')}"\n  width="100%"\n  height="540"\n  style="border:0;max-width:448px;border-radius:12px;overflow:hidden"\n  allow="clipboard-write"\n></iframe>\n<script>\nwindow.addEventListener('message', function (e) {\n  if (!e.data || e.data.widget_code !== '${w.widget_code}') return;\n  if (e.data.type === 'ALIRADA_WIDGET_READY') {\n    var frame = document.getElementById('${iframeId}');\n    if (frame && frame.contentWindow) {\n      frame.contentWindow.postMessage({ type: 'ALIRADA_WIDGET_HOST_INIT', widget_code: '${w.widget_code}' }, 'https://alirada.com');\n    }\n  }\n  if (e.data.type === 'ALIRADA_WIDGET_HEIGHT' && e.data.height) {\n    var el = document.getElementById('${iframeId}');\n    if (el) el.style.height = e.data.height + 'px';\n  }\n  if (e.data.type === 'ALIRADA_WIDGET_TX_RECORDED') {\n    console.log('Alirada Payment Recorded:', e.data);\n  }\n});\n</script>`;
+    const iframeSnippet = `<iframe\n  id="${iframeId}"\n  src="${embedSrc}"\n  title="${w.title.replace(/"/g, '&quot;')}"\n  width="100%"\n  height="540"\n  style="border:0;max-width:448px;border-radius:12px;overflow:hidden"\n  allow="clipboard-write"\n></iframe>\n<script>\nwindow.addEventListener('message', function (e) {\n  if (!e.data || e.data.widget_code !== '${w.widget_code}') return;\n  if (e.data.type === 'ALIRADA_WIDGET_READY') {\n    var frame = document.getElementById('${iframeId}');\n    if (frame && frame.contentWindow) {\n      frame.contentWindow.postMessage({ type: 'ALIRADA_WIDGET_HOST_INIT', widget_code: '${w.widget_code}' }, 'https://alirada.com');\n    }\n  }\n  if (e.data.type === 'ALIRADA_WIDGET_HEIGHT' && e.data.height) {\n    var el = document.getElementById('${iframeId}');\n    if (el) el.style.height = e.data.height + 'px';\n  }\n  if (e.data.type === 'ALIRADA_WIDGET_TX_RECORDED' || e.data.type === 'ALIRADA_WIDGET_TRIGGER') {\n    console.log('Alirada Payment / Trigger Executed:', e.data);\n  }\n});\n</script>`;
 
-    const sdkSnippet = `<script src="https://alirada.com/c2p-sdk.js"></script>\n<button\n  type="button"\n  data-alirada-widget="${w.widget_code}"\n  data-gwp="${gwp}"\n>Quick Pay with Alirada</button>\n<script>\n// Or open programmatically from any button on your authorized platform:\n// window.AliradaPayWidget.open({ widgetCode: '${w.widget_code}', previewToken: '${gwp}', onSuccess: (tx) => console.log(tx) });\n</script>`;
+    const sdkSnippet = `<script src="https://alirada.com/c2p-sdk.js"></script>\n<button\n  type="button"\n  data-alirada-widget="${w.widget_code}"\n  data-gwp="${gwp}"\n>Quick Pay with Alirada</button>\n<script>\n// Or open programmatically with post-payment trigger callback:\n// window.AliradaPayWidget.open({ widgetCode: '${w.widget_code}', previewToken: '${gwp}', autoRedirect: true, onSuccess: (tx) => console.log(tx), onTrigger: (trg) => console.log(trg) });\n</script>`;
 
     return { embedSrc, localPreviewUrl, directUrl, iframeSnippet, sdkSnippet };
   };
@@ -257,7 +351,7 @@ export const GeneralWidgetBuilder: React.FC = () => {
               onClick={() => setEnabledServices(ALL_SERVICE_OPTIONS.map((s) => s.id))}
               className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
             >
-              Select All 6
+              Select All 8
             </button>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -382,6 +476,191 @@ export const GeneralWidgetBuilder: React.FC = () => {
           )}
         </div>
 
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 border-t border-stone-200 dark:border-stone-800">
+          <div>
+            <label className="block font-medium mb-1">
+              External Post-Payment Trigger (Optional for Target UID)
+            </label>
+            <select
+              value={triggerType}
+              onChange={(e) => setTriggerType(e.target.value as TriggerType)}
+              className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+            >
+              <option value="None">None (Optional — Receipt + SDK postMessage only)</option>
+              <option value="Redirect URL">Redirect URL (after payment)</option>
+              <option value="Webhook/Notification">Webhook / Callback URL</option>
+              <option value="Access Grant">Access Grant / Unlock Token</option>
+              <option value="Order Creation">Order Creation Sync</option>
+              <option value="Manual Verification Request">Manual Verification Request</option>
+            </select>
+          </div>
+          <div>
+            <label className="block font-medium mb-1">Trigger Target / Payload (Optional)</label>
+            <input
+              type="text"
+              maxLength={512}
+              value={triggerPayload}
+              onChange={(e) => setTriggerPayload(e.target.value)}
+              disabled={triggerType === 'None'}
+              placeholder={
+                triggerType === 'Redirect URL'
+                  ? 'https://your-platform.com/success'
+                  : triggerType === 'Webhook/Notification'
+                    ? 'https://your-platform.com/api/alirada-webhook'
+                    : triggerType === 'Access Grant'
+                      ? 'ACCESS-TOKEN-OR-COURSE-KEY'
+                      : 'Optional trigger payload or callback reference...'
+              }
+              className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] disabled:opacity-50"
+            />
+          </div>
+        </div>
+
+        {/* Client UID Info Required by Target UID to Execute External Trigger */}
+        <div className="space-y-2 p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
+          <div className="flex items-center justify-between gap-2">
+            <label className="font-medium text-stone-900 dark:text-stone-100">
+              Client Info Needed for Trigger — Optional for Target UID ({requiredClientFields.length}/15)
+            </label>
+          </div>
+          <p className="text-[11px] text-stone-500 dark:text-stone-400">
+            Optional for the Target UID on linked platforms. If you require any fields below, they become mandatory for the paying Client UID and are delivered with the payment, notification, and external trigger.
+          </p>
+
+          <div className="flex flex-wrap gap-1.5">
+            {CLIENT_INFO_PRESETS.map((preset) => {
+              const alreadyAdded = requiredClientFields.some((f) => f.key === preset.key);
+              return (
+                <button
+                  key={preset.key}
+                  type="button"
+                  disabled={alreadyAdded}
+                  onClick={() => addRequiredField(preset)}
+                  className="px-2 py-1 rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B] text-[11px] font-medium hover:border-[#B88B1E] disabled:opacity-45"
+                >
+                  {alreadyAdded ? '✓ ' : '+ '}
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1">
+            <input
+              type="text"
+              maxLength={80}
+              value={newFieldLabel}
+              onChange={(e) => setNewFieldLabel(e.target.value)}
+              placeholder="Custom field label (e.g. Discord ID)"
+              className="sm:col-span-5 px-2.5 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+            />
+            <select
+              value={newFieldType}
+              onChange={(e) =>
+                setNewFieldType(e.target.value as 'text' | 'email' | 'url' | 'number')
+              }
+              className="sm:col-span-3 px-2 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+            >
+              <option value="text">Text</option>
+              <option value="email">Email</option>
+              <option value="url">URL</option>
+              <option value="number">Number</option>
+            </select>
+            <input
+              type="text"
+              maxLength={120}
+              value={newFieldPlaceholder}
+              onChange={(e) => setNewFieldPlaceholder(e.target.value)}
+              placeholder="Hint / placeholder"
+              className="sm:col-span-4 px-2.5 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-600 dark:text-stone-300">
+              <input
+                type="checkbox"
+                checked={newFieldRequired}
+                onChange={(e) => setNewFieldRequired(e.target.checked)}
+                className="accent-[#B88B1E]"
+              />
+              Mandatory for Client UID before paying
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                const ok = addRequiredField({
+                  key: '',
+                  label: newFieldLabel,
+                  placeholder: newFieldPlaceholder,
+                  field_type: newFieldType,
+                  required: newFieldRequired,
+                });
+                if (ok) {
+                  setNewFieldLabel('');
+                  setNewFieldPlaceholder('');
+                }
+              }}
+              className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B] text-[11px] font-medium inline-flex items-center gap-1 hover:bg-stone-100 dark:hover:bg-stone-800"
+            >
+              <Plus className="w-3 h-3" /> Add Field
+            </button>
+          </div>
+
+          {requiredClientFields.length > 0 && (
+            <div className="space-y-1.5 pt-1">
+              {requiredClientFields.map((f) => {
+                const isMandatory = f.required !== false;
+                return (
+                  <div
+                    key={f.key}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-semibold text-stone-900 dark:text-stone-100">
+                        {f.label}
+                      </span>{' '}
+                      <span className="text-[11px] font-mono-tabular text-stone-500">
+                        ({f.key} · {f.field_type || 'text'})
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRequiredClientFields((prev) =>
+                            prev.map((item) =>
+                              item.key === f.key ? { ...item, required: !isMandatory } : item
+                            )
+                          )
+                        }
+                        className={`px-2 py-0.5 rounded border text-[10px] font-semibold transition-colors ${
+                          isMandatory
+                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+                            : 'border-stone-300 dark:border-stone-700 text-stone-500'
+                        }`}
+                        title="Click to switch between Mandatory and Optional for the paying Client UID"
+                      >
+                        {isMandatory ? 'Mandatory for Client' : 'Optional for Client'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setRequiredClientFields((prev) => prev.filter((item) => item.key !== f.key))
+                        }
+                        className="p-1 text-stone-400 hover:text-rose-600 shrink-0"
+                        aria-label={`Remove ${f.label}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
         <input
           type="text"
           maxLength={500}
@@ -439,7 +718,7 @@ export const GeneralWidgetBuilder: React.FC = () => {
                         {w.target_lock_mode === 'locked_to_owner'
                           ? `Target locked to ${w.owner_uid}`
                           : 'Flexible Target UID'}{' '}
-                        · Used {w.usage_count}× · Status: {w.status}
+                        · Trigger: {w.trigger_type || 'None'} · {w.required_client_fields?.length || 0} client field(s) · Used {w.usage_count}× · Status: {w.status}
                       </p>
                     </div>
                     <div className="flex items-center gap-1.5 flex-wrap shrink-0">

@@ -1,4 +1,4 @@
-import { Listing, TransactionRef } from '../types/alirada';
+import { Listing, TransactionRef, WidgetRequiredField } from '../types/alirada';
 import { getEmbeddableVideoUrl, normalizeMediaImageUrl, sanitizeExternalLink } from './mediaUtils';
 
 export interface WidgetPreviewSnapshot {
@@ -120,6 +120,9 @@ export interface GeneralWidgetPreviewSnapshot {
   allowed_platform_urls: string[];
   service_platform_map?: Record<string, string[]>;
   target_lock_mode: 'flexible' | 'locked_to_owner';
+  trigger_type?: string;
+  trigger_payload?: string;
+  required_client_fields?: WidgetRequiredField[];
 }
 
 export function encodeGeneralWidgetPreview(cfg: {
@@ -131,16 +134,22 @@ export function encodeGeneralWidgetPreview(cfg: {
   allowed_platform_urls: string[];
   service_platform_map?: Record<string, string[]>;
   target_lock_mode: 'flexible' | 'locked_to_owner';
+  trigger_type?: string;
+  trigger_payload?: string;
+  required_client_fields?: WidgetRequiredField[];
 }): string {
   const payload: GeneralWidgetPreviewSnapshot = {
     widget_code: cfg.widget_code.trim().toUpperCase(),
     owner_uid: cfg.owner_uid.trim().toUpperCase(),
     title: cfg.title.slice(0, 140),
     description: cfg.description ? cfg.description.slice(0, 260) : undefined,
-    enabled_services: cfg.enabled_services.slice(0, 6),
+    enabled_services: cfg.enabled_services.slice(0, 8),
     allowed_platform_urls: cfg.allowed_platform_urls.slice(0, 20),
     service_platform_map: cfg.service_platform_map,
     target_lock_mode: cfg.target_lock_mode,
+    trigger_type: cfg.trigger_type || 'None',
+    trigger_payload: cfg.trigger_payload ? cfg.trigger_payload.slice(0, 320) : undefined,
+    required_client_fields: cfg.required_client_fields?.slice(0, 15),
   };
   return toBase64Url(JSON.stringify(payload));
 }
@@ -173,6 +182,13 @@ export function decodeGeneralWidgetPreviewFromSearch(
           : undefined,
       target_lock_mode:
         parsed.target_lock_mode === 'locked_to_owner' ? 'locked_to_owner' : 'flexible',
+      trigger_type: parsed.trigger_type ? String(parsed.trigger_type) : 'None',
+      trigger_payload: parsed.trigger_payload ? String(parsed.trigger_payload) : undefined,
+      required_client_fields: Array.isArray(parsed.required_client_fields)
+        ? parsed.required_client_fields
+            .filter((f): f is WidgetRequiredField => Boolean(f && typeof f === 'object' && f.key && f.label))
+            .slice(0, 15)
+        : undefined,
     };
   } catch {
     return null;

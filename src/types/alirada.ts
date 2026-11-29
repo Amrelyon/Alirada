@@ -426,7 +426,17 @@ export type PaymentWidgetServiceType =
   | 'marketplace_order'
   | 'project_investment'
   | 'p2p_transfer'
-  | 'c2p_payment';
+  | 'c2p_payment'
+  | 'batch_payment'
+  | 'point_exchange';
+
+export interface WidgetRequiredField {
+  key: string;
+  label: string;
+  placeholder?: string;
+  field_type?: 'text' | 'email' | 'url' | 'number';
+  required?: boolean;
+}
 
 export interface PaymentWidgetConfig {
   id: string;
@@ -439,6 +449,9 @@ export interface PaymentWidgetConfig {
   allowed_platform_urls: string[];
   service_platform_map?: Partial<Record<PaymentWidgetServiceType, string[]>>;
   target_lock_mode: 'flexible' | 'locked_to_owner';
+  trigger_type?: TriggerType;
+  trigger_payload?: string;
+  required_client_fields?: WidgetRequiredField[];
   status: 'Active' | 'Deactivated';
   usage_count: number;
   last_used_at?: string;

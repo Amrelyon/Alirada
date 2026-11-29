@@ -8,10 +8,14 @@ import {
   ExternalLink,
   Globe,
   HandCoins,
+  Layers,
   Lock,
+  Plus,
   RefreshCw,
+  Repeat,
   ShieldCheck,
   ShoppingBag,
+  Trash2,
   TrendingUp,
   UserCheck,
   X,
@@ -26,7 +30,12 @@ import {
   doesOriginMatchPlatformList,
   extractHostOriginFromBrowser,
 } from '../lib/widgetPreview';
-import { PaymentModel, PaymentWidgetConfig, PaymentWidgetServiceType } from '../types/alirada';
+import {
+  PaymentModel,
+  PaymentWidgetConfig,
+  PaymentWidgetServiceType,
+  TriggerType,
+} from '../types/alirada';
 import { UserAvatar } from './UserAvatar';
 
 interface EmbeddedGeneralWidgetProps {
@@ -43,6 +52,8 @@ const SERVICE_META: Record<
   project_investment: { label: 'Project Investment', shortLabel: 'Invest', icon: TrendingUp },
   p2p_transfer: { label: 'P2P Transfer', shortLabel: 'P2P Pay', icon: ArrowLeftRight },
   c2p_payment: { label: 'C2P Checkout', shortLabel: 'C2P Pay', icon: ShieldCheck },
+  batch_payment: { label: 'Batch Payment', shortLabel: 'Batch Pay', icon: Layers },
+  point_exchange: { label: 'Point Exchange', shortLabel: 'Swap / Exc', icon: Repeat },
 };
 
 export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
@@ -58,6 +69,8 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     projects,
     orders,
     transactionRefs,
+    batchPayments,
+    pointExchanges,
     metricsMap,
     systemConfig,
     isLiveFirestore,
@@ -71,7 +84,13 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     investInProject,
     issueTransactionRef,
     redeemTransactionRef,
+    saveBatchPayment,
+    sendBatchPayment,
+    createPointExchange,
+    submitExchangeProof,
+    releasePointExchange,
     recordWidgetUsage,
+    notifyWidgetTriggerExecution,
     pushToast,
   } = useAlirada();
 
@@ -128,8 +147,31 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
   const [c2pQty, setC2pQty] = useState(1);
   const [c2pNote, setC2pNote] = useState('');
 
+  // Batch Payment inputs
+  const [batchSubMode, setBatchSubMode] = useState<'new' | 'saved'>('new');
+  const [batchName, setBatchName] = useState('Widget Batch Payout');
+  const [batchDistMode, setBatchDistMode] = useState<'points' | 'percentage'>('points');
+  const [batchPoolPts, setBatchPoolPts] = useState(100);
+  const [batchRows, setBatchRows] = useState<{ uid: string; points: number; percentage: number }[]>([
+    { uid: '', points: 25, percentage: 100 },
+  ]);
+
+  // Point Exchange inputs
+  const [excSubMode, setExcSubMode] = useState<'buy' | 'sell'>('buy');
+  const [selectedExcId, setSelectedExcId] = useState('');
+  const [excProofInput, setExcProofInput] = useState('');
+  const [excPointsOffer, setExcPointsOffer] = useState(100);
+  const [excCashOffer, setExcCashOffer] = useState(50);
+  const [excCurrency, setExcCurrency] = useState('USD');
+  const [excNotes, setExcNotes] = useState('');
+
+  // Client UID trigger fields requested by Target UID
+  const [clientFieldValues, setClientFieldValues] = useState<Record<string, string>>({});
+
   // Delivery Confirmation inputs
   const [deliveryEvidenceMap, setDeliveryEvidenceMap] = useState<Record<string, string>>({});
+  const [hostReturnUrl, setHostReturnUrl] = useState('');
+  const [hostExternalRef, setHostExternalRef] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
   const [txReceipt, setTxReceipt] = useState<{
@@ -139,6 +181,11 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     status: string;
     detail: string;
     recordedAt: string;
+    triggerType?: TriggerType | string;
+    triggerPayload?: string;
+    redirectUrl?: string;
+    returnUrl?: string;
+    clientInfo?: Record<string, string>;
   } | null>(null);
 
   const urlPreview = useMemo(() => {
@@ -162,6 +209,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
   useEffect(() => {
     setTxReceipt(null);
     setFetchedWidget(null);
+    setClientFieldValues({});
     if (!normalizedCode) return;
     const existsLocally = paymentWidgets.some(
       (w) => w.widget_code.trim().toUpperCase() === normalizedCode
@@ -197,6 +245,9 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
           Record<PaymentWidgetServiceType, string[]>
         >,
         target_lock_mode: urlPreview.target_lock_mode,
+        trigger_type: (urlPreview.trigger_type as TriggerType) || 'None',
+        trigger_payload: urlPreview.trigger_payload || '',
+        required_client_fields: urlPreview.required_client_fields || [],
         status: 'Active' as const,
         usage_count: 0,
         created_at: new Date().toISOString(),
@@ -204,6 +255,13 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     }
     return undefined;
   }, [widgetRecord, urlPreview]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    setHostReturnUrl(sanitizeExternalLink(params.get('return_url') || undefined) || '');
+    setHostExternalRef((params.get('ext_ref') || '').trim());
+  }, [normalizedCode]);
 
   // Listen for browser-verified SDK host handshake & target presets
   useEffect(() => {
@@ -224,6 +282,12 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
         }
         if (typeof data.service === 'string' && data.service in SERVICE_META) {
           setActiveService(data.service as PaymentWidgetServiceType);
+        }
+        if (typeof data.return_url === 'string') {
+          setHostReturnUrl(sanitizeExternalLink(data.return_url) || '');
+        }
+        if (typeof data.external_ref === 'string') {
+          setHostExternalRef(data.external_ref.trim());
         }
       }
     };
@@ -328,8 +392,6 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     return () => ro.disconnect();
   }, [isEmbed, normalizedCode, activeService, txReceipt, isLiveFirestore, loadingWidget]);
 
-  if (!activeGeneralWidgetCode) return null;
-
   const myUid = currentProfile.universal_id;
   const myBalance = metricsMap[myUid]?.balance ?? 0;
   const targetUid = (
@@ -410,7 +472,41 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     [transactionRefs, myUid]
   );
 
-  const pendingConfirmCount = pendingConfirmOrders.length + pendingIncomingP2p.length;
+  const openPointExchanges = useMemo(() => {
+    const available = pointExchanges.filter(
+      (e) =>
+        e.status === 'Escrow Locked' &&
+        !e.is_deactivated &&
+        e.seller_uid.toUpperCase() !== myUid.toUpperCase()
+    );
+    const matchingTarget = available.filter(
+      (e) => e.seller_uid.toUpperCase() === targetUid
+    );
+    return matchingTarget.length > 0 ? matchingTarget : available;
+  }, [pointExchanges, myUid, targetUid]);
+
+  const pendingReleaseExchanges = useMemo(
+    () =>
+      pointExchanges.filter(
+        (e) =>
+          e.seller_uid.toUpperCase() === myUid.toUpperCase() &&
+          e.status === 'Proof Submitted'
+      ),
+    [pointExchanges, myUid]
+  );
+
+  const mySavedBatches = useMemo(
+    () =>
+      batchPayments.filter(
+        (b) =>
+          b.creator_uid.toUpperCase() === myUid.toUpperCase() &&
+          b.funding_source !== 'PLATFORM_FEES'
+      ),
+    [batchPayments, myUid]
+  );
+
+  const pendingConfirmCount =
+    pendingConfirmOrders.length + pendingIncomingP2p.length + pendingReleaseExchanges.length;
 
   useEffect(() => {
     if (targetListings.length > 0 && !targetListings.some((l) => l.id === selectedListingId)) {
@@ -434,10 +530,26 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     }
   }, [targetOpenC2pRefs, c2pRefInput]);
 
+  useEffect(() => {
+    if (openPointExchanges.length > 0 && !openPointExchanges.some((e) => e.id === selectedExcId)) {
+      setSelectedExcId(openPointExchanges[0].id);
+    } else if (openPointExchanges.length === 0) {
+      setSelectedExcId('');
+    }
+  }, [openPointExchanges, selectedExcId]);
+
+  useEffect(() => {
+    if (targetUid && batchRows.length === 1 && !batchRows[0].uid) {
+      setBatchRows([{ ...batchRows[0], uid: targetUid }]);
+    }
+  }, [targetUid]);
+
   const allServicesList = useMemo(() => {
     const custom = systemConfig.custom_services.map((name) => ({ name }));
     return [...UNIVERSAL_SERVICES_MASTER_LIST, ...custom];
   }, [systemConfig.custom_services]);
+
+  if (!activeGeneralWidgetCode) return null;
 
   const notifyHost = (payload: Record<string, unknown>) => {
     if (typeof window === 'undefined') return;
@@ -460,6 +572,51 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
       return;
     }
     setActiveGeneralWidgetCode(null);
+  };
+
+  const configuredClientFields = effectiveConfig?.required_client_fields || [];
+
+  const getCollectedClientInfo = () => {
+    const byKey: Record<string, string> = {};
+    const byLabel: Record<string, string> = {};
+    configuredClientFields.forEach((f) => {
+      const val = (clientFieldValues[f.key] || '').trim();
+      if (val) {
+        byKey[f.key] = val;
+        byLabel[f.label] = val;
+      }
+    });
+    return { byKey, byLabel };
+  };
+
+  const appendClientInfoNote = (rawNote: string, fallbackText: string): string => {
+    const { byLabel } = getCollectedClientInfo();
+    const pairs = Object.entries(byLabel).map(([lbl, val]) => `${lbl}: ${val}`);
+    const base = rawNote.trim() ? `[Widget ${normalizedCode}] ${rawNote.trim()}` : fallbackText;
+    if (pairs.length === 0) return base;
+    return `${base} · [Client Info: ${pairs.join(' | ')}]`;
+  };
+
+  const validateClientFields = (): boolean => {
+    for (const field of configuredClientFields) {
+      const val = (clientFieldValues[field.key] || '').trim();
+      if (field.required !== false && !val) {
+        pushToast(
+          'error',
+          `Mandatory field: please enter "${field.label}" as required by Target UID.`
+        );
+        return false;
+      }
+      if (val && field.field_type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) {
+        pushToast('error', `Enter a valid email address for "${field.label}".`);
+        return false;
+      }
+      if (val && field.field_type === 'url' && !sanitizeExternalLink(val)) {
+        pushToast('error', `Enter a valid http:// or https:// URL for "${field.label}".`);
+        return false;
+      }
+    }
+    return true;
   };
 
   const validateReadyToTransact = (requireDistinctTarget = true): boolean => {
@@ -489,7 +646,34 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
       pushToast('error', 'Self-transaction prohibited: Target UID must differ from your UID.');
       return false;
     }
-    return true;
+    return validateClientFields();
+  };
+
+  const buildTriggerUrl = (
+    rawUrl: string | undefined,
+    serviceKey: string,
+    txTargetUid: string,
+    pts: number,
+    clientInfoByKey: Record<string, string>
+  ): string => {
+    const clean = sanitizeExternalLink(rawUrl);
+    if (!clean) return '';
+    try {
+      const u = new URL(clean);
+      u.searchParams.set('alirada_paid', '1');
+      u.searchParams.set('widget_code', normalizedCode);
+      u.searchParams.set('service', serviceKey);
+      u.searchParams.set('points', String(pts));
+      u.searchParams.set('payer_uid', myUid);
+      u.searchParams.set('target_uid', txTargetUid);
+      if (hostExternalRef) u.searchParams.set('ext_ref', hostExternalRef);
+      Object.entries(clientInfoByKey).forEach(([k, v]) => {
+        u.searchParams.set(`ci_${k}`, v);
+      });
+      return u.toString();
+    } catch {
+      return clean;
+    }
   };
 
   const emitRecordedSuccess = async (receipt: {
@@ -501,6 +685,31 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     detail: string;
   }) => {
     const now = new Date().toISOString();
+    const cfgTriggerType = effectiveConfig?.trigger_type || 'None';
+    const cfgTriggerPayload = effectiveConfig?.trigger_payload || '';
+    const { byKey: clientInfoByKey, byLabel: clientInfoLabeled } = getCollectedClientInfo();
+
+    const redirectUrl =
+      cfgTriggerType === 'Redirect URL' && cfgTriggerPayload
+        ? buildTriggerUrl(
+            cfgTriggerPayload,
+            receipt.service,
+            receipt.targetUid,
+            receipt.points,
+            clientInfoByKey
+          )
+        : '';
+    const returnUrl =
+      hostReturnUrl && hostReturnUrl !== cfgTriggerPayload
+        ? buildTriggerUrl(
+            hostReturnUrl,
+            receipt.service,
+            receipt.targetUid,
+            receipt.points,
+            clientInfoByKey
+          )
+        : '';
+
     setTxReceipt({
       serviceLabel: receipt.serviceLabel,
       targetUid: receipt.targetUid,
@@ -508,21 +717,69 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
       status: receipt.status,
       detail: receipt.detail,
       recordedAt: now,
+      triggerType: cfgTriggerType,
+      triggerPayload: cfgTriggerPayload,
+      redirectUrl: redirectUrl || undefined,
+      returnUrl: returnUrl || undefined,
+      clientInfo: Object.keys(clientInfoLabeled).length > 0 ? clientInfoLabeled : undefined,
     });
     if (widgetRecord) {
       await recordWidgetUsage(widgetRecord.id);
     }
-    notifyHost({
-      type: 'ALIRADA_WIDGET_TX_RECORDED',
+
+    if (cfgTriggerType !== 'None' || Object.keys(clientInfoLabeled).length > 0) {
+      await notifyWidgetTriggerExecution({
+        widget_code: normalizedCode,
+        target_uid: receipt.targetUid,
+        service: receipt.serviceLabel,
+        points: receipt.points,
+        trigger_type: String(cfgTriggerType),
+        trigger_payload: cfgTriggerPayload || undefined,
+        client_info: clientInfoLabeled,
+      });
+    }
+
+    const eventBody = {
       widget_code: normalizedCode,
+      owner_uid: effectiveConfig?.owner_uid || '',
       service: receipt.service,
       payer_uid: myUid,
       target_uid: receipt.targetUid,
       points: receipt.points,
       status: receipt.status,
       detail: receipt.detail,
+      trigger_type: cfgTriggerType,
+      trigger_payload: cfgTriggerPayload || undefined,
+      client_info: clientInfoByKey,
+      client_info_labeled: clientInfoLabeled,
+      redirect_url: redirectUrl || returnUrl || undefined,
+      external_ref: hostExternalRef || undefined,
       recorded_at: now,
+    };
+
+    notifyHost({
+      type: 'ALIRADA_WIDGET_TX_RECORDED',
+      ...eventBody,
     });
+
+    if (cfgTriggerType !== 'None' || returnUrl || Object.keys(clientInfoByKey).length > 0) {
+      notifyHost({
+        type: 'ALIRADA_WIDGET_TRIGGER',
+        ...eventBody,
+      });
+    }
+
+    if (cfgTriggerType === 'Webhook/Notification' && cfgTriggerPayload) {
+      const cleanHook = sanitizeExternalLink(cfgTriggerPayload);
+      if (cleanHook) {
+        fetch(cleanHook, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'text/plain' },
+          body: JSON.stringify({ type: 'ALIRADA_WIDGET_TRIGGER', ...eventBody }),
+        }).catch(() => {});
+      }
+    }
   };
 
   const handleServiceLogSubmit = async (e: React.FormEvent) => {
@@ -537,9 +794,10 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
         hardship: Number(srvHardship),
         logged_date: srvDate,
         evidence_link: srvEvidence,
-        notes: srvNotes
-          ? `[Widget ${normalizedCode}] ${srvNotes}`
-          : `Recorded via Quick-Pay Widget ${normalizedCode}`,
+        notes: appendClientInfoNote(
+          srvNotes,
+          `Recorded via Quick-Pay Widget ${normalizedCode}`
+        ),
       });
       if (ok) {
         const pts = Number((Number(srvHours) * Number(srvHardship)).toFixed(2));
@@ -568,9 +826,10 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
         related_service_log_id: reqRelatedLog,
         deducted_score: Number(reqScore),
         logged_date: reqDate,
-        notes: reqNotes
-          ? `[Widget ${normalizedCode}] ${reqNotes}`
-          : `Requested Servant via Quick-Pay Widget ${normalizedCode}`,
+        notes: appendClientInfoNote(
+          reqNotes,
+          `Requested Servant via Quick-Pay Widget ${normalizedCode}`
+        ),
       });
       if (ok) {
         await emitRecordedSuccess({
@@ -600,9 +859,10 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
         listing: selectedListing,
         quantity: Number(orderQty),
         google_map_link: orderMapLink,
-        notes: orderNotes
-          ? `[Widget ${normalizedCode}] ${orderNotes}`
-          : `Ordered via Quick-Pay Widget ${normalizedCode}`,
+        notes: appendClientInfoNote(
+          orderNotes,
+          `Ordered via Quick-Pay Widget ${normalizedCode}`
+        ),
       });
       if (ord) {
         await emitRecordedSuccess({
@@ -683,7 +943,10 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
         points_amount: Number(p2pAmount),
         payment_model: p2pModel,
         counterparty_uid: targetUid,
-        description: p2pDesc.trim() || `P2P transfer to ${targetUid} via Widget ${normalizedCode}`,
+        description: appendClientInfoNote(
+          p2pDesc,
+          `P2P transfer to ${targetUid} via Widget ${normalizedCode}`
+        ),
         trigger_type: 'None',
       });
       if (created) {
@@ -708,9 +971,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     setSubmitting(true);
     try {
       const res = await redeemTransactionRef(c2pRefInput.trim().toUpperCase(), Number(c2pQty), {
-        notes: c2pNote
-          ? `[Widget ${normalizedCode}] ${c2pNote}`
-          : `Paid via Quick-Pay Widget ${normalizedCode}`,
+        notes: appendClientInfoNote(c2pNote, `Paid via Quick-Pay Widget ${normalizedCode}`),
       });
       if (!res.ok) {
         pushToast('error', res.message);
@@ -724,6 +985,124 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
           detail: res.message,
         });
         setC2pNote('');
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleBatchSubmit = async (e: React.FormEvent, saveOnly: boolean) => {
+    e.preventDefault();
+    if (!validateReadyToTransact(false) || submitting) return;
+    const preparedRecipients = batchRows
+      .map((r) => ({
+        uid: (r.uid || targetUid).trim().toUpperCase(),
+        points:
+          batchDistMode === 'percentage'
+            ? Number(((batchPoolPts * (Number(r.percentage) || 0)) / 100).toFixed(2))
+            : Number((Number(r.points) || 0).toFixed(2)),
+        ...(batchDistMode === 'percentage' ? { percentage: Number(r.percentage) || 0 } : {}),
+        note: `Via Quick-Pay Widget ${normalizedCode}`,
+      }))
+      .filter((r) => /^UID-[0-9]+$/i.test(r.uid) && r.points > 0);
+
+    if (preparedRecipients.length === 0) {
+      pushToast('error', 'Enter at least one valid recipient UID and positive amount.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const saved = await saveBatchPayment({
+        batch_name: batchName.trim() || `Widget Batch (${normalizedCode})`,
+        recipients: preparedRecipients,
+        distribution_mode: batchDistMode,
+        pool_points: batchDistMode === 'percentage' ? Number(batchPoolPts) : undefined,
+        funding_source: 'PERSONAL',
+        recurrence: 'Once',
+        notes: appendClientInfoNote('', `Created via Quick-Pay Widget ${normalizedCode}`),
+      });
+      if (!saved) return;
+
+      if (saveOnly) {
+        await emitRecordedSuccess({
+          service: 'batch_payment',
+          serviceLabel: 'Batch Saved',
+          targetUid: preparedRecipients.map((r) => r.uid).join(', '),
+          points: saved.pool_points || 0,
+          status: 'Saved Draft',
+          detail: `${saved.batch_name} (${saved.batch_code}) saved for future transfers.`,
+        });
+        return;
+      }
+
+      const sent = await sendBatchPayment(saved.id, saved);
+      if (sent) {
+        const totalSent = Number(
+          saved.recipients.reduce((s, r) => s + (Number(r.points) || 0), 0).toFixed(2)
+        );
+        await emitRecordedSuccess({
+          service: 'batch_payment',
+          serviceLabel: 'Batch Disbursed',
+          targetUid: preparedRecipients.map((r) => r.uid).join(', '),
+          points: totalSent,
+          status: 'Sent',
+          detail: `${saved.batch_name} (${saved.batch_code}) sent ${totalSent} pts across ${saved.recipients.length} UID(s).`,
+        });
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleExchangeSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    if (excSubMode === 'buy') {
+      const chosen = openPointExchanges.find((x) => x.id === selectedExcId);
+      if (!validateReadyToTransact(false) || !chosen || !excProofInput.trim()) {
+        if (!excProofInput.trim()) pushToast('error', 'Enter cash payment proof or reference.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const ok = await submitExchangeProof(chosen.id, excProofInput.trim());
+        if (ok) {
+          await emitRecordedSuccess({
+            service: 'point_exchange',
+            serviceLabel: 'Exchange Proof Submitted',
+            targetUid: chosen.seller_uid,
+            points: chosen.points_requested,
+            status: 'Proof Submitted',
+            detail: `${chosen.exchange_code} (${chosen.points_requested} pts for ${chosen.cash_amount} ${chosen.currency}) awaiting seller release.`,
+          });
+          setExcProofInput('');
+        }
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (!validateReadyToTransact(false)) return;
+    setSubmitting(true);
+    try {
+      const ok = await createPointExchange(
+        Number(excPointsOffer),
+        Number(excCashOffer),
+        excCurrency,
+        appendClientInfoNote(excNotes, `Via Widget ${normalizedCode}`)
+      );
+      if (ok) {
+        await emitRecordedSuccess({
+          service: 'point_exchange',
+          serviceLabel: 'Exchange Escrow Locked',
+          targetUid: myUid,
+          points: Number(excPointsOffer),
+          status: 'Escrow Locked',
+          detail: `Locked ${excPointsOffer} pts for ${excCashOffer} ${excCurrency}.`,
+        });
+        setExcNotes('');
       }
     } finally {
       setSubmitting(false);
@@ -827,12 +1206,17 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
           </div>
         ) : (
           <>
-            {/* Authorized Platform Lock Line */}
-            <div className="flex items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400">
-              <span className="inline-flex items-center gap-1 truncate">
+            {/* Authorized Platform Lock & Target UID Trigger Summary */}
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400">
+              <span className="inline-flex items-center gap-1 truncate max-w-full">
                 <Globe className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
                 Locked Platforms: {effectiveConfig.allowed_platform_urls.join(', ')}
               </span>
+              {effectiveConfig.trigger_type && effectiveConfig.trigger_type !== 'None' && (
+                <span className="font-medium text-[#B88B1E] dark:text-[#D4AF37]">
+                  Post-Pay Trigger: {effectiveConfig.trigger_type}
+                </span>
+              )}
             </div>
 
             {/* Mandatory Alirada Login Gate OR Verified Payer + Target UID Pair */}
@@ -925,6 +1309,59 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               </div>
             )}
 
+            {/* Client UID Information Needed by Target UID for External Trigger Execution */}
+            {isLiveFirestore && myUid !== 'GUEST' && configuredClientFields.length > 0 && !txReceipt && (
+              <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-[#B88B1E]/35 dark:border-[#D4AF37]/35 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-stone-900 dark:text-stone-100">
+                    Client Info for Target UID Trigger
+                  </span>
+                  <span
+                    className={`text-[10px] font-mono-tabular font-semibold ${
+                      configuredClientFields.some((f) => f.required !== false)
+                        ? 'text-amber-700 dark:text-amber-400'
+                        : 'text-stone-500'
+                    }`}
+                  >
+                    {configuredClientFields.some((f) => f.required !== false)
+                      ? 'Mandatory where marked *'
+                      : 'Optional'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {configuredClientFields.map((field) => (
+                    <div
+                      key={field.key}
+                      className={configuredClientFields.length === 1 ? 'sm:col-span-2' : ''}
+                    >
+                      <label className="block text-[11px] font-medium text-stone-600 dark:text-stone-300 mb-1">
+                        {field.label}{' '}
+                        {field.required !== false ? (
+                          <span className="text-rose-600 dark:text-rose-400 font-semibold">
+                            * Mandatory
+                          </span>
+                        ) : (
+                          <span className="text-stone-400">(optional)</span>
+                        )}
+                      </label>
+                      <input
+                        type={field.field_type || 'text'}
+                        value={clientFieldValues[field.key] || ''}
+                        onChange={(e) =>
+                          setClientFieldValues((prev) => ({
+                            ...prev,
+                            [field.key]: e.target.value,
+                          }))
+                        }
+                        placeholder={field.placeholder || `Enter ${field.label.toLowerCase()}...`}
+                        className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Quick Access Payment Service Buttons */}
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
@@ -1009,9 +1446,46 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                     <p className="text-[11px] font-mono-tabular text-emerald-700 dark:text-emerald-300">
                       Recorded: {myUid} → {txReceipt.targetUid} · Balance: {myBalance.toFixed(2)} pts
                     </p>
+                    <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
+                      External Event: <span className="font-mono font-semibold">ALIRADA_WIDGET_TX_RECORDED</span>
+                      {txReceipt.triggerType && txReceipt.triggerType !== 'None'
+                        ? ` · Trigger Executed: ${txReceipt.triggerType}`
+                        : ''}
+                      {txReceipt.triggerType === 'Access Grant' && txReceipt.triggerPayload
+                        ? ` · Grant Key: ${txReceipt.triggerPayload}`
+                        : ''}
+                    </p>
+                    {txReceipt.clientInfo && Object.keys(txReceipt.clientInfo).length > 0 && (
+                      <div className="text-[11px] text-emerald-800 dark:text-emerald-200 pt-0.5">
+                        <span className="font-semibold">Sent to Target UID Trigger:</span>{' '}
+                        {Object.entries(txReceipt.clientInfo)
+                          .map(([k, v]) => `${k}: ${v}`)
+                          .join(' · ')}
+                      </div>
+                    )}
                   </div>
                 </div>
-                <div className="flex justify-end pt-1">
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                  {txReceipt.redirectUrl && (
+                    <a
+                      href={txReceipt.redirectUrl}
+                      target={isEmbed ? '_top' : '_blank'}
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-emerald-700"
+                    >
+                      Continue to External Website <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                  {txReceipt.returnUrl && (
+                    <a
+                      href={txReceipt.returnUrl}
+                      target="_top"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 rounded bg-emerald-600 text-white text-[11px] font-semibold inline-flex items-center gap-1 hover:bg-emerald-700"
+                    >
+                      Return to Service <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
                   <button
                     type="button"
                     onClick={() => setTxReceipt(null)}
@@ -1445,11 +1919,339 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               </form>
             )}
 
+            {!txReceipt && activeService === 'batch_payment' && (
+              <div className="space-y-2.5 pt-1">
+                <div className="flex items-center gap-1 p-0.5 rounded-lg bg-stone-100 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
+                  <button
+                    type="button"
+                    onClick={() => setBatchSubMode('new')}
+                    className={`flex-1 py-1.5 text-[11px] font-medium rounded-md ${
+                      batchSubMode === 'new'
+                        ? 'bg-white dark:bg-[#1D222C] text-stone-900 dark:text-stone-100 shadow-sm'
+                        : 'text-stone-500'
+                    }`}
+                  >
+                    New / Save Batch
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBatchSubMode('saved')}
+                    className={`flex-1 py-1.5 text-[11px] font-medium rounded-md ${
+                      batchSubMode === 'saved'
+                        ? 'bg-white dark:bg-[#1D222C] text-stone-900 dark:text-stone-100 shadow-sm'
+                        : 'text-stone-500'
+                    }`}
+                  >
+                    Saved Batches ({mySavedBatches.length})
+                  </button>
+                </div>
+
+                {batchSubMode === 'new' ? (
+                  <form onSubmit={(e) => handleBatchSubmit(e, false)} className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        required
+                        value={batchName}
+                        onChange={(e) => setBatchName(e.target.value)}
+                        placeholder="Batch title"
+                        className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                      />
+                      <select
+                        value={batchDistMode}
+                        onChange={(e) => setBatchDistMode(e.target.value as 'points' | 'percentage')}
+                        className="px-2 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                      >
+                        <option value="points">Fixed Points</option>
+                        <option value="percentage">% of Added Points</option>
+                      </select>
+                    </div>
+
+                    {batchDistMode === 'percentage' && (
+                      <div>
+                        <label className="block text-[11px] font-medium mb-1">
+                          Total Added Pool Points to Divide (%)
+                        </label>
+                        <input
+                          type="number"
+                          min={1}
+                          step="0.5"
+                          value={batchPoolPts}
+                          onChange={(e) => setBatchPoolPts(Number(e.target.value))}
+                          className="w-full px-2.5 py-1.5 font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                        />
+                      </div>
+                    )}
+
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                      {batchRows.map((row, idx) => (
+                        <div key={idx} className="flex items-center gap-1.5">
+                          <input
+                            type="text"
+                            value={row.uid}
+                            onChange={(e) =>
+                              setBatchRows((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx ? { ...r, uid: e.target.value.toUpperCase() } : r
+                                )
+                              )
+                            }
+                            placeholder={targetUid || 'UID-2'}
+                            className="flex-1 px-2 py-1.5 font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                          />
+                          <input
+                            type="number"
+                            min={0.1}
+                            step="0.5"
+                            value={batchDistMode === 'percentage' ? row.percentage : row.points}
+                            onChange={(e) => {
+                              const val = Number(e.target.value);
+                              setBatchRows((prev) =>
+                                prev.map((r, i) =>
+                                  i === idx
+                                    ? batchDistMode === 'percentage'
+                                      ? { ...r, percentage: val }
+                                      : { ...r, points: val }
+                                    : r
+                                )
+                              );
+                            }}
+                            className="w-24 px-2 py-1.5 font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                          />
+                          <span className="text-[11px] font-mono-tabular text-stone-500 w-8">
+                            {batchDistMode === 'percentage' ? '%' : 'pts'}
+                          </span>
+                          {batchRows.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setBatchRows((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="p-1 text-stone-400 hover:text-rose-600"
+                              aria-label="Remove recipient"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setBatchRows((prev) => [
+                          ...prev,
+                          { uid: '', points: 10, percentage: 0 },
+                        ])
+                      }
+                      className="text-[11px] font-medium text-[#B88B1E] dark:text-[#D4AF37] inline-flex items-center gap-1 hover:underline"
+                    >
+                      <Plus className="w-3 h-3" /> Add Recipient UID
+                    </button>
+
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={submitting}
+                        onClick={(e) => handleBatchSubmit(e as unknown as React.FormEvent, true)}
+                        className="py-2 px-3 rounded-lg border border-stone-300 dark:border-stone-700 font-semibold disabled:opacity-40"
+                      >
+                        Save Batch
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={submitting}
+                        className="py-2 px-3 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold disabled:opacity-40"
+                      >
+                        {submitting ? 'Sending...' : 'Save & Send'}
+                      </button>
+                    </div>
+                  </form>
+                ) : mySavedBatches.length === 0 ? (
+                  <p className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-stone-500 text-center">
+                    No saved personal batches yet.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-48 overflow-y-auto">
+                    {mySavedBatches.map((b) => {
+                      const tot = b.recipients.reduce((s, r) => s + (Number(r.points) || 0), 0);
+                      return (
+                        <div
+                          key={b.id}
+                          className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-semibold truncate">{b.batch_name}</p>
+                            <p className="text-[11px] font-mono-tabular text-stone-500 truncate">
+                              {b.recipients.length} UID(s) · {tot.toFixed(2)} pts · Sent {b.send_count}×
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={async () => {
+                              if (!validateReadyToTransact(false)) return;
+                              setSubmitting(true);
+                              try {
+                                const ok = await sendBatchPayment(b.id, b);
+                                if (ok) {
+                                  await emitRecordedSuccess({
+                                    service: 'batch_payment',
+                                    serviceLabel: 'Saved Batch Sent',
+                                    targetUid: b.recipients.map((r) => r.uid).join(', '),
+                                    points: tot,
+                                    status: 'Sent',
+                                    detail: `${b.batch_name} disbursed ${tot.toFixed(2)} pts.`,
+                                  });
+                                }
+                              } finally {
+                                setSubmitting(false);
+                              }
+                            }}
+                            className="px-3 py-1.5 rounded bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold whitespace-nowrap shrink-0"
+                          >
+                            Send Now
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {!txReceipt && activeService === 'point_exchange' && (
+              <form onSubmit={handleExchangeSubmit} className="space-y-2.5 pt-1">
+                <div className="flex items-center gap-1 p-0.5 rounded-lg bg-stone-100 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
+                  <button
+                    type="button"
+                    onClick={() => setExcSubMode('buy')}
+                    className={`flex-1 py-1.5 text-[11px] font-medium rounded-md ${
+                      excSubMode === 'buy'
+                        ? 'bg-white dark:bg-[#1D222C] text-stone-900 dark:text-stone-100 shadow-sm'
+                        : 'text-stone-500'
+                    }`}
+                  >
+                    Submit Proof ({openPointExchanges.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setExcSubMode('sell')}
+                    className={`flex-1 py-1.5 text-[11px] font-medium rounded-md ${
+                      excSubMode === 'sell'
+                        ? 'bg-white dark:bg-[#1D222C] text-stone-900 dark:text-stone-100 shadow-sm'
+                        : 'text-stone-500'
+                    }`}
+                  >
+                    Lock Escrow Offer
+                  </button>
+                </div>
+
+                {excSubMode === 'buy' ? (
+                  openPointExchanges.length === 0 ? (
+                    <p className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-stone-500">
+                      No open escrowed Point Exchange offers available right now.
+                    </p>
+                  ) : (
+                    <>
+                      <div>
+                        <label className="block font-medium mb-1">Select Escrow Offer</label>
+                        <select
+                          value={selectedExcId}
+                          onChange={(e) => setSelectedExcId(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                        >
+                          {openPointExchanges.map((ex) => (
+                            <option key={ex.id} value={ex.id}>
+                              {ex.exchange_code} ({ex.seller_uid}) — {ex.points_requested} pts for{' '}
+                              {ex.cash_amount} {ex.currency}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <input
+                        type="text"
+                        required
+                        value={excProofInput}
+                        onChange={(e) => setExcProofInput(e.target.value)}
+                        placeholder="Cash transfer receipt / proof link..."
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                      />
+                      <button
+                        type="submit"
+                        disabled={submitting || !selectedExcId}
+                        className="w-full py-2.5 px-4 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold disabled:opacity-40"
+                      >
+                        {submitting ? 'Submitting...' : 'Submit Cash Proof for Swap'}
+                      </button>
+                    </>
+                  )
+                ) : (
+                  <>
+                    <div className="grid grid-cols-3 gap-2">
+                      <div>
+                        <label className="block font-medium mb-1">Points</label>
+                        <input
+                          type="number"
+                          min={1}
+                          required
+                          value={excPointsOffer}
+                          onChange={(e) => setExcPointsOffer(Number(e.target.value))}
+                          className="w-full px-2 py-1.5 font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">Cash</label>
+                        <input
+                          type="number"
+                          min={1}
+                          step="0.5"
+                          required
+                          value={excCashOffer}
+                          onChange={(e) => setExcCashOffer(Number(e.target.value))}
+                          className="w-full px-2 py-1.5 font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">Currency</label>
+                        <select
+                          value={excCurrency}
+                          onChange={(e) => setExcCurrency(e.target.value)}
+                          className="w-full px-2 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                        >
+                          {['USD', 'EUR', 'GBP', 'SAR', 'AED', 'EGP'].map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                    <input
+                      type="text"
+                      value={excNotes}
+                      onChange={(e) => setExcNotes(e.target.value)}
+                      placeholder="Cash payment method / bank details..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="w-full py-2.5 px-4 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold disabled:opacity-40"
+                    >
+                      {submitting ? 'Locking Escrow...' : `Lock ${excPointsOffer} pts in Escrow`}
+                    </button>
+                  </>
+                )}
+              </form>
+            )}
+
             {!txReceipt && activeService === 'confirmations' && (
               <div className="space-y-3 pt-1 max-h-64 overflow-y-auto">
                 {pendingConfirmCount === 0 ? (
                   <p className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-stone-500 text-center">
-                    No pending order deliveries or incoming P2P transfers to confirm.
+                    No pending order deliveries, incoming P2P transfers, or escrow releases to confirm.
                   </p>
                 ) : (
                   <>
@@ -1480,12 +2282,14 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                             type="button"
                             disabled={submitting}
                             onClick={async () => {
+                              if (!validateClientFields()) return;
                               setSubmitting(true);
                               try {
                                 const ok = await confirmOrderDelivery({
                                   order: ord,
                                   status: 'Delivered',
                                   evidence: sanitizeExternalLink(deliveryEvidenceMap[ord.id]),
+                                  notes: appendClientInfoNote('', `Delivery confirmed via Widget ${normalizedCode}`),
                                 });
                                 if (ok) {
                                   await emitRecordedSuccess({
@@ -1509,12 +2313,14 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                             type="button"
                             disabled={submitting}
                             onClick={async () => {
+                              if (!validateClientFields()) return;
                               setSubmitting(true);
                               try {
                                 const ok = await confirmOrderDelivery({
                                   order: ord,
                                   status: 'Partially Delivered',
                                   evidence: sanitizeExternalLink(deliveryEvidenceMap[ord.id]),
+                                  notes: appendClientInfoNote('', `Partial delivery confirmed via Widget ${normalizedCode}`),
                                 });
                                 if (ok) {
                                   await emitRecordedSuccess({
@@ -1555,6 +2361,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                           type="button"
                           disabled={submitting}
                           onClick={async () => {
+                            if (!validateClientFields()) return;
                             setSubmitting(true);
                             try {
                               const res = await redeemTransactionRef(ref.ref_code);
@@ -1577,6 +2384,49 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                           className="px-3 py-1.5 rounded bg-emerald-600 text-white font-semibold whitespace-nowrap shrink-0"
                         >
                           Confirm +{ref.points_amount}
+                        </button>
+                      </div>
+                    ))}
+
+                    {pendingReleaseExchanges.map((ex) => (
+                      <div
+                        key={ex.id}
+                        className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-mono-tabular font-semibold truncate">
+                            {ex.exchange_code} · Buyer {ex.buyer_uid || '—'}
+                          </p>
+                          <p className="text-[11px] text-stone-500 truncate">
+                            {ex.points_requested} pts ({ex.cash_amount} {ex.currency}) · Proof:{' '}
+                            {ex.payment_proof || 'Provided'}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={submitting}
+                          onClick={async () => {
+                            if (!validateClientFields()) return;
+                            setSubmitting(true);
+                            try {
+                              const ok = await releasePointExchange(ex.id);
+                              if (ok) {
+                                await emitRecordedSuccess({
+                                  service: 'point_exchange',
+                                  serviceLabel: 'Escrow Released',
+                                  targetUid: ex.buyer_uid || myUid,
+                                  points: ex.points_requested,
+                                  status: 'Released',
+                                  detail: `Released ${ex.points_requested} pts from ${ex.exchange_code} to ${ex.buyer_uid}.`,
+                                });
+                              }
+                            } finally {
+                              setSubmitting(false);
+                            }
+                          }}
+                          className="px-3 py-1.5 rounded bg-emerald-600 text-white font-semibold whitespace-nowrap shrink-0"
+                        >
+                          Release Escrow
                         </button>
                       </div>
                     ))}
