@@ -427,6 +427,27 @@
       },
       "required": ["widget_code", "owner_uid", "owner_auth_uid", "title", "enabled_services", "allowed_platform_urls", "target_lock_mode", "status", "usage_count", "created_at"]
     },
+    "WidgetTargetBusinessConfig": {
+      "title": "WidgetTargetBusinessConfig",
+      "description": "Per-business Target UID payment, external trigger, and client field configuration for a public general platform widget.",
+      "type": "object",
+      "properties": {
+        "config_code": { "type": "string", "maxLength": 40 },
+        "target_uid": { "type": "string", "maxLength": 32 },
+        "target_auth_uid": { "type": "string", "maxLength": 128 },
+        "widget_code": { "type": "string", "maxLength": 40 },
+        "platform_url": { "type": "string", "maxLength": 300 },
+        "business_title": { "type": "string", "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 500 },
+        "enabled_services": { "type": "array" },
+        "trigger_type": { "type": "string", "enum": ["None", "Redirect URL", "Webhook/Notification", "Access Grant", "Order Creation", "Manual Verification Request"] },
+        "trigger_payload": { "type": "string", "maxLength": 512 },
+        "required_client_fields": { "type": "array" },
+        "status": { "type": "string", "enum": ["Active", "Deactivated"] },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["config_code", "target_uid", "target_auth_uid", "widget_code", "enabled_services", "status", "created_at"]
+    },
     "GovernanceDelegate": {
       "title": "GovernanceDelegate",
       "description": "Institutional and platform delegation, task assignment, CEO votes, and legacy succession.",
@@ -579,6 +600,10 @@
     "/payment_widgets/{widgetId}": {
       "schema": { "$ref": "#/entities/PaymentWidget" },
       "description": "Embeddable general quick-access payment widget configurations locked to authorized platform links."
+    },
+    "/widget_target_configs/{configId}": {
+      "schema": { "$ref": "#/entities/WidgetTargetBusinessConfig" },
+      "description": "Business-specific Target UID configurations (accepted services, optional triggers, client info) for public general platform widgets."
     },
     "/governance_delegates/{delId}": {
       "schema": { "$ref": "#/entities/GovernanceDelegate" },

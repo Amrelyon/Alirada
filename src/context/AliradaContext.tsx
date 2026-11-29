@@ -78,6 +78,7 @@ import {
   TriggerType,
   UserReport,
   WidgetRequiredField,
+  WidgetTargetBusinessConfig,
 } from '../types/alirada';
 import { computeUserLedgerMetrics, sha256Hex } from '../lib/ledgerMath';
 import { sanitizeExternalLink } from '../lib/mediaUtils';
@@ -139,6 +140,7 @@ interface AliradaContextValue {
   transactionRefs: TransactionRef[];
   batchPayments: BatchPayment[];
   paymentWidgets: PaymentWidgetConfig[];
+  widgetTargetConfigs: WidgetTargetBusinessConfig[];
   governanceDelegates: GovernanceDelegate[];
   userReports: UserReport[];
   notifications: PlatformNotification[];
@@ -384,6 +386,19 @@ interface AliradaContextValue {
     trigger_payload?: string;
     client_info?: Record<string, string>;
   }) => Promise<void>;
+  saveWidgetTargetConfig: (payload: {
+    id?: string;
+    widget_code: string;
+    platform_url?: string;
+    business_title?: string;
+    description?: string;
+    enabled_services: PaymentWidgetServiceType[];
+    trigger_type?: TriggerType;
+    trigger_payload?: string;
+    required_client_fields?: WidgetRequiredField[];
+  }) => Promise<WidgetTargetBusinessConfig | null>;
+  deactivateWidgetTargetConfig: (configId: string, deactivated: boolean) => Promise<boolean>;
+  deleteWidgetTargetConfig: (configId: string) => Promise<boolean>;
   // Governance & Reports & Admin
   saveGovernanceDelegate: (payload: {
     scope: 'INSTITUTIONAL' | 'PLATFORM';
@@ -641,6 +656,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [liveWidgets, setLiveWidgets] = useState<PaymentWidgetConfig[]>([]);
   const [localWidgets, setLocalWidgets] = useState<PaymentWidgetConfig[]>([]);
+
+  const [liveTargetConfigs, setLiveTargetConfigs] = useState<WidgetTargetBusinessConfig[]>([]);
+  const [localTargetConfigs, setLocalTargetConfigs] = useState<WidgetTargetBusinessConfig[]>([]);
 
   const [liveGov, setLiveGov] = useState<GovernanceDelegate[]>([]);
   const [localGov, setLocalGov] = useState<GovernanceDelegate[]>(SEED_GOVERNANCE);
@@ -1110,6 +1128,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       bindCollection<TransactionRef>('transaction_refs', setLiveRefs);
       bindCollection<BatchPayment>('batch_payments', setLiveBatches);
       bindCollection<PaymentWidgetConfig>('payment_widgets', setLiveWidgets);
+      bindCollection<WidgetTargetBusinessConfig>('widget_target_configs', setLiveTargetConfigs);
       bindCollection<UserReport>('user_reports', setLiveReports);
       bindDualCollection<PlatformNotification>(
         'notifications',
@@ -1153,6 +1172,15 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setLiveWidgets,
         query(collection(db, 'payment_widgets'), where('status', '==', 'Active')),
         query(collection(db, 'payment_widgets'), where('owner_auth_uid', '==', firebaseUser.uid))
+      );
+      bindDualCollection<WidgetTargetBusinessConfig>(
+        'widget_target_configs',
+        setLiveTargetConfigs,
+        query(collection(db, 'widget_target_configs'), where('status', '==', 'Active')),
+        query(
+          collection(db, 'widget_target_configs'),
+          where('target_auth_uid', '==', firebaseUser.uid)
+        )
       );
       bindCollection<UserReport>(
         'user_reports',
@@ -1289,6 +1317,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const paymentWidgets = useMemo(
     () => (isLiveFirestore ? mergeById(liveWidgets, localWidgets) : localWidgets),
     [isLiveFirestore, liveWidgets, localWidgets]
+  );
+  const widgetTargetConfigs = useMemo(
+    () => (isLiveFirestore ? mergeById(liveTargetConfigs, localTargetConfigs) : localTargetConfigs),
+    [isLiveFirestore, liveTargetConfigs, localTargetConfigs]
   );
   const governanceDelegates = useMemo(
     () => (isLiveFirestore ? mergeById(liveGov, localGov) : localGov),
@@ -4301,6 +4333,202 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const saveWidgetTargetConfig: AliradaContextValue['saveWidgetTargetConfig'] = async (
+    payload
+  ) => {
+    if (!requireVerifiedAuth()) return null;
+    const cleanWidgetCode = (payload.widget_code || '*').trim().toUpperCase().slice(0, 40) || '*';
+    const cleanPlatformUrl = payload.platform_url?.trim()
+      ? normalizePlatformUrlInput(payload.platform_url)
+      : '';
+    if (payload.platform_url?.trim() && !cleanPlatformUrl) {
+      pushToast('error', 'Enter a valid http:// or https:// platform link or leave blank.');
+      return null;
+    }
+
+    const cleanServices = Array.from(new Set(payload.enabled_services));
+    if (cleanServices.length === 0) {
+      pushToast('error', 'Select at least one payment service for your business.');
+      return null;
+    }
+
+    const cleanTriggerType: TriggerType = payload.trigger_type || 'None';
+    const rawTriggerPayload = payload.trigger_payload?.trim() || '';
+    const cleanTriggerPayload =
+      cleanTriggerType === 'Redirect URL' || cleanTriggerType === 'Webhook/Notification'
+        ? sanitizeExternalLink(rawTriggerPayload) || ''
+        : rawTriggerPayload.slice(0, 512);
+    if (
+      (cleanTriggerType === 'Redirect URL' || cleanTriggerType === 'Webhook/Notification') &&
+      rawTriggerPayload &&
+      !cleanTriggerPayload
+    ) {
+      pushToast('error', 'External trigger URL must start with http:// or https://.');
+      return null;
+    }
+
+    const cleanRequiredFields: WidgetRequiredField[] = (payload.required_client_fields || [])
+      .map((f, idx): WidgetRequiredField | null => {
+        const cleanLabel = (f.label || '').trim().slice(0, 80);
+        if (!cleanLabel) return null;
+        const rawKey = (f.key || cleanLabel)
+          .toLowerCase()
+          .replace(/[^a-z0-9_]+/g, '_')
+          .replace(/^_+|_+$/g, '')
+          .slice(0, 40);
+        const cleanType: WidgetRequiredField['field_type'] =
+          f.field_type === 'email' || f.field_type === 'url' || f.field_type === 'number'
+            ? f.field_type
+            : 'text';
+        return {
+          key: rawKey || `field_${idx + 1}`,
+          label: cleanLabel,
+          placeholder: (f.placeholder || '').trim().slice(0, 120),
+          field_type: cleanType,
+          required: f.required !== false,
+        };
+      })
+      .filter((f): f is WidgetRequiredField => Boolean(f))
+      .slice(0, 15);
+
+    const existing = payload.id
+      ? widgetTargetConfigs.find((c) => c.id === payload.id)
+      : undefined;
+    if (existing && existing.target_uid !== currentProfile.universal_id && !isAdmin) {
+      pushToast('error', 'Only the Target UID owner or admin can update this business setup.');
+      return null;
+    }
+
+    const configCode =
+      existing?.config_code ||
+      `WTC-${Math.random().toString(36).slice(2, 6).toUpperCase()}-${Math.floor(1000 + Math.random() * 9000)}`;
+    const nowIso = new Date().toISOString();
+    const record: WidgetTargetBusinessConfig = {
+      id: existing?.id || configCode,
+      config_code: configCode,
+      target_uid: existing?.target_uid || currentProfile.universal_id,
+      target_auth_uid: existing?.target_auth_uid || firebaseUser?.uid || currentProfile.uid,
+      widget_code: cleanWidgetCode,
+      platform_url: cleanPlatformUrl,
+      business_title: (payload.business_title || '').trim().slice(0, 140),
+      description: (payload.description || '').trim().slice(0, 500),
+      enabled_services: cleanServices,
+      trigger_type: cleanTriggerType,
+      trigger_payload: cleanTriggerPayload,
+      required_client_fields: cleanRequiredFields,
+      status: existing?.status || 'Active',
+      created_at: existing?.created_at || nowIso,
+      updated_at: nowIso,
+    };
+
+    setLocalTargetConfigs((prev) =>
+      existing ? prev.map((c) => (c.id === existing.id ? record : c)) : [record, ...prev]
+    );
+
+    if (isLiveFirestore && firebaseUser) {
+      try {
+        if (existing) {
+          await updateDoc(doc(db, 'widget_target_configs', existing.id), {
+            widget_code: record.widget_code,
+            platform_url: record.platform_url || '',
+            business_title: record.business_title || '',
+            description: record.description || '',
+            enabled_services: record.enabled_services,
+            trigger_type: cleanTriggerType,
+            trigger_payload: cleanTriggerPayload,
+            required_client_fields: cleanRequiredFields,
+            status: record.status,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(doc(db, 'widget_target_configs', configCode), {
+            config_code: record.config_code,
+            target_uid: record.target_uid,
+            target_auth_uid: firebaseUser.uid,
+            widget_code: record.widget_code,
+            platform_url: record.platform_url || '',
+            business_title: record.business_title || '',
+            description: record.description || '',
+            enabled_services: record.enabled_services,
+            trigger_type: cleanTriggerType,
+            trigger_payload: cleanTriggerPayload,
+            required_client_fields: cleanRequiredFields,
+            status: 'Active',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          existing ? OperationType.UPDATE : OperationType.CREATE,
+          `widget_target_configs/${configCode}`
+        );
+      }
+    }
+
+    pushToast(
+      'success',
+      existing
+        ? `Updated your Target UID business setup (${configCode}).`
+        : `Saved your Target UID business setup (${configCode}) for ${
+            cleanWidgetCode === '*' ? 'all public platform widgets' : cleanWidgetCode
+          }.`
+    );
+    return record;
+  };
+
+  const deactivateWidgetTargetConfig: AliradaContextValue['deactivateWidgetTargetConfig'] = async (
+    configId,
+    deactivated
+  ) => {
+    if (!requireVerifiedAuth()) return false;
+    const existing = widgetTargetConfigs.find((c) => c.id === configId);
+    if (!existing) return false;
+    if (existing.target_uid !== currentProfile.universal_id && !isAdmin) {
+      pushToast('error', 'Only the Target UID owner or admin can change this configuration.');
+      return false;
+    }
+    const nextStatus: WidgetTargetBusinessConfig['status'] = deactivated ? 'Deactivated' : 'Active';
+    setLocalTargetConfigs((prev) =>
+      prev.map((c) => (c.id === configId ? { ...c, status: nextStatus } : c))
+    );
+    if (isLiveFirestore) {
+      try {
+        await updateDoc(doc(db, 'widget_target_configs', configId), {
+          status: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `widget_target_configs/${configId}`);
+      }
+    }
+    pushToast('success', `Business setup ${existing.config_code} marked ${nextStatus}.`);
+    return true;
+  };
+
+  const deleteWidgetTargetConfig: AliradaContextValue['deleteWidgetTargetConfig'] = async (
+    configId
+  ) => {
+    if (!requireVerifiedAuth()) return false;
+    const existing = widgetTargetConfigs.find((c) => c.id === configId);
+    if (!existing) return false;
+    if (existing.target_uid !== currentProfile.universal_id && !isAdmin) {
+      pushToast('error', 'Only the Target UID owner or admin can delete this configuration.');
+      return false;
+    }
+    setLocalTargetConfigs((prev) => prev.filter((c) => c.id !== configId));
+    if (isLiveFirestore) {
+      try {
+        await deleteDoc(doc(db, 'widget_target_configs', configId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `widget_target_configs/${configId}`);
+      }
+    }
+    pushToast('success', `Deleted business setup ${existing.config_code}.`);
+    return true;
+  };
+
   // Governance & Reports & Admin
   const saveGovernanceDelegate: AliradaContextValue['saveGovernanceDelegate'] = async (payload) => {
     if (!requireVerifiedAuth()) return false;
@@ -4836,6 +5064,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         transactionRefs,
         batchPayments,
         paymentWidgets,
+        widgetTargetConfigs,
         governanceDelegates,
         userReports,
         notifications,
@@ -4911,6 +5140,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         deletePaymentWidget,
         recordWidgetUsage,
         notifyWidgetTriggerExecution,
+        saveWidgetTargetConfig,
+        deactivateWidgetTargetConfig,
+        deleteWidgetTargetConfig,
         saveGovernanceDelegate,
         voteForCeo,
         submitUserReport,

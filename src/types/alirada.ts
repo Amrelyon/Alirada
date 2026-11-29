@@ -458,6 +458,24 @@ export interface PaymentWidgetConfig {
   created_at: string;
 }
 
+export interface WidgetTargetBusinessConfig {
+  id: string;
+  config_code: string;
+  target_uid: string;
+  target_auth_uid: string;
+  widget_code: string; // GPW-XXXX-YYYY or '*' for any public widget
+  platform_url?: string;
+  business_title?: string;
+  description?: string;
+  enabled_services: PaymentWidgetServiceType[];
+  trigger_type?: TriggerType;
+  trigger_payload?: string;
+  required_client_fields?: WidgetRequiredField[];
+  status: 'Active' | 'Deactivated';
+  created_at: string;
+  updated_at?: string;
+}
+
 export interface GovernanceDelegate {
   id: string;
   scope: 'INSTITUTIONAL' | 'PLATFORM';

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
+  Building2,
   CheckCircle2,
   ClipboardCheck,
   Clock,
@@ -35,6 +36,7 @@ import {
   PaymentWidgetConfig,
   PaymentWidgetServiceType,
   TriggerType,
+  WidgetTargetBusinessConfig,
 } from '../types/alirada';
 import { UserAvatar } from './UserAvatar';
 
@@ -64,6 +66,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     setActiveGeneralWidgetCode,
     exitEmbedMode,
     paymentWidgets,
+    widgetTargetConfigs,
     profiles,
     listings,
     projects,
@@ -210,7 +213,13 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     setTxReceipt(null);
     setFetchedWidget(null);
     setClientFieldValues({});
-    if (!normalizedCode) return;
+    if (typeof window !== 'undefined') {
+      const urlTarget = new URLSearchParams(window.location.search).get('target_uid');
+      setTargetUidInput(urlTarget ? urlTarget.trim().toUpperCase() : '');
+    } else {
+      setTargetUidInput('');
+    }
+    if (!normalizedCode || normalizedCode === 'PUBLIC') return;
     const existsLocally = paymentWidgets.some(
       (w) => w.widget_code.trim().toUpperCase() === normalizedCode
     );
@@ -229,7 +238,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     }
   }, [normalizedCode, isLiveFirestore]);
 
-  const effectiveConfig = useMemo(() => {
+  const effectiveConfig = useMemo<PaymentWidgetConfig | undefined>(() => {
     if (widgetRecord) return widgetRecord;
     if (urlPreview) {
       return {
@@ -253,8 +262,28 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
         created_at: new Date().toISOString(),
       };
     }
+    if (normalizedCode === 'PUBLIC') {
+      return {
+        id: 'PUBLIC',
+        widget_code: 'PUBLIC',
+        owner_uid: 'PUBLIC',
+        owner_auth_uid: '',
+        title: 'Alirada Public Quick-Pay Widget',
+        description:
+          'Public platform widget: sign in with Alirada, enter your UID and the Target UID you are paying, and complete any enabled service.',
+        enabled_services: Object.keys(SERVICE_META) as PaymentWidgetServiceType[],
+        allowed_platform_urls: [],
+        target_lock_mode: 'flexible',
+        trigger_type: 'None',
+        trigger_payload: '',
+        required_client_fields: [],
+        status: 'Active' as const,
+        usage_count: 0,
+        created_at: new Date().toISOString(),
+      };
+    }
     return undefined;
-  }, [widgetRecord, urlPreview]);
+  }, [widgetRecord, urlPreview, normalizedCode]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -308,17 +337,6 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     if (!effectiveConfig) return;
     if (effectiveConfig.target_lock_mode === 'locked_to_owner') {
       setTargetUidInput(effectiveConfig.owner_uid);
-      return;
-    }
-    if (typeof window !== 'undefined') {
-      const urlTarget = new URLSearchParams(window.location.search).get('target_uid');
-      if (urlTarget && urlTarget.trim()) {
-        setTargetUidInput(urlTarget.trim().toUpperCase());
-        return;
-      }
-    }
-    if (!targetUidInput && effectiveConfig.owner_uid) {
-      setTargetUidInput(effectiveConfig.owner_uid);
     }
   }, [effectiveConfig?.widget_code, effectiveConfig?.owner_uid, effectiveConfig?.target_lock_mode]);
 
@@ -331,32 +349,117 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
   const isExternalIframe = browserHost.isFramed && !browserHost.isSameOrigin;
   const platformLockVerified = useMemo(() => {
     if (!effectiveConfig) return true;
+    if (normalizedCode === 'PUBLIC') return true;
     if (!isExternalIframe) return true; // Direct Alirada preview or same-origin host allowed
     return doesOriginMatchPlatformList(
       verifiedExternalOrigin,
       effectiveConfig.allowed_platform_urls
     );
-  }, [effectiveConfig, isExternalIframe, verifiedExternalOrigin]);
+  }, [effectiveConfig, normalizedCode, isExternalIframe, verifiedExternalOrigin]);
 
   const unlockedServicesForCurrentPlatform = useMemo(() => {
     if (!effectiveConfig) return [] as PaymentWidgetServiceType[];
     return effectiveConfig.enabled_services.filter((svc) => {
-      if (!isExternalIframe) return true;
+      if (!isExternalIframe || normalizedCode === 'PUBLIC') return true;
       const scopedUrls = effectiveConfig.service_platform_map?.[svc];
       if (!scopedUrls || scopedUrls.length === 0) return platformLockVerified;
       return doesOriginMatchPlatformList(verifiedExternalOrigin, scopedUrls);
     });
-  }, [effectiveConfig, isExternalIframe, platformLockVerified, verifiedExternalOrigin]);
+  }, [effectiveConfig, normalizedCode, isExternalIframe, platformLockVerified, verifiedExternalOrigin]);
+
+  const myUid = currentProfile.universal_id;
+  const myBalance = metricsMap[myUid]?.balance ?? 0;
+  const targetUid = (
+    effectiveConfig?.target_lock_mode === 'locked_to_owner'
+      ? effectiveConfig.owner_uid
+      : targetUidInput
+  )
+    .trim()
+    .toUpperCase();
+
+  const matchesConfigPlatform = useMemo(() => {
+    return (cfg: WidgetTargetBusinessConfig): boolean => {
+      if (!cfg.platform_url) return false;
+      if (isExternalIframe && verifiedExternalOrigin) {
+        return doesOriginMatchPlatformList(verifiedExternalOrigin, [cfg.platform_url]);
+      }
+      if (effectiveConfig?.allowed_platform_urls?.length) {
+        return effectiveConfig.allowed_platform_urls.some(
+          (allowed) =>
+            doesOriginMatchPlatformList(allowed, [cfg.platform_url || '']) ||
+            doesOriginMatchPlatformList(cfg.platform_url || '', [allowed])
+        );
+      }
+      return false;
+    };
+  }, [isExternalIframe, verifiedExternalOrigin, effectiveConfig]);
+
+  const activeBusinessConfig = useMemo<WidgetTargetBusinessConfig | undefined>(() => {
+    if (!targetUid || !/^UID-[0-9]+$/i.test(targetUid)) return undefined;
+    const candidates = widgetTargetConfigs.filter(
+      (c) => c.status === 'Active' && c.target_uid.trim().toUpperCase() === targetUid
+    );
+    if (candidates.length === 0) return undefined;
+
+    const exactWidgetMatch = candidates.find(
+      (c) => c.widget_code.trim().toUpperCase() === normalizedCode
+    );
+    if (exactWidgetMatch) return exactWidgetMatch;
+
+    const platformMatch = candidates.find((c) => matchesConfigPlatform(c));
+    if (platformMatch) return platformMatch;
+
+    return candidates.find(
+      (c) =>
+        c.widget_code.trim() === '*' || c.widget_code.trim().toUpperCase() === 'PUBLIC'
+    );
+  }, [widgetTargetConfigs, targetUid, normalizedCode, matchesConfigPlatform]);
+
+  const configuredBusinessesForWidget = useMemo<WidgetTargetBusinessConfig[]>(() => {
+    if (effectiveConfig?.target_lock_mode === 'locked_to_owner') return [];
+    const active = widgetTargetConfigs.filter((c) => c.status === 'Active');
+    const score = (c: WidgetTargetBusinessConfig): number => {
+      const code = c.widget_code.trim().toUpperCase();
+      if (code === normalizedCode && normalizedCode !== 'PUBLIC') return 3;
+      if (matchesConfigPlatform(c)) return 2;
+      if (code === '*' || code === 'PUBLIC') return 1;
+      return 0;
+    };
+    const byTarget = new Map<string, { cfg: WidgetTargetBusinessConfig; rank: number }>();
+    active.forEach((cfg) => {
+      const rank = score(cfg);
+      if (rank === 0) return;
+      const uid = cfg.target_uid.trim().toUpperCase();
+      const existing = byTarget.get(uid);
+      if (!existing || rank > existing.rank) {
+        byTarget.set(uid, { cfg, rank });
+      }
+    });
+    return Array.from(byTarget.values())
+      .sort((a, b) => b.rank - a.rank)
+      .slice(0, 8)
+      .map((entry) => entry.cfg);
+  }, [widgetTargetConfigs, normalizedCode, effectiveConfig?.target_lock_mode, matchesConfigPlatform]);
+
+  const visibleServicesForTarget = useMemo(() => {
+    if (!activeBusinessConfig) return unlockedServicesForCurrentPlatform;
+    const bizSet = new Set(activeBusinessConfig.enabled_services);
+    return unlockedServicesForCurrentPlatform.filter((svc) => bizSet.has(svc));
+  }, [unlockedServicesForCurrentPlatform, activeBusinessConfig]);
 
   useEffect(() => {
-    if (unlockedServicesForCurrentPlatform.length === 0) return;
+    setClientFieldValues({});
+  }, [targetUid, activeBusinessConfig?.id]);
+
+  useEffect(() => {
+    if (visibleServicesForTarget.length === 0) return;
     if (
       activeService !== 'confirmations' &&
-      !unlockedServicesForCurrentPlatform.includes(activeService)
+      !visibleServicesForTarget.includes(activeService)
     ) {
-      setActiveService(unlockedServicesForCurrentPlatform[0]);
+      setActiveService(visibleServicesForTarget[0]);
     }
-  }, [unlockedServicesForCurrentPlatform, activeService]);
+  }, [visibleServicesForTarget, activeService]);
 
   // Emit parent iframe ready + auto-height
   useEffect(() => {
@@ -392,15 +495,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     return () => ro.disconnect();
   }, [isEmbed, normalizedCode, activeService, txReceipt, isLiveFirestore, loadingWidget]);
 
-  const myUid = currentProfile.universal_id;
-  const myBalance = metricsMap[myUid]?.balance ?? 0;
-  const targetUid = (
-    effectiveConfig?.target_lock_mode === 'locked_to_owner'
-      ? effectiveConfig.owner_uid
-      : targetUidInput
-  )
-    .trim()
-    .toUpperCase();
+  // targetUid & myUid computed above before hooks completion
 
   const targetProfile = targetUid
     ? profiles.find((p) => p.universal_id.toUpperCase() === targetUid)
@@ -574,7 +669,15 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     setActiveGeneralWidgetCode(null);
   };
 
-  const configuredClientFields = effectiveConfig?.required_client_fields || [];
+  const resolvedTriggerType: TriggerType = activeBusinessConfig
+    ? activeBusinessConfig.trigger_type || 'None'
+    : effectiveConfig?.trigger_type || 'None';
+  const resolvedTriggerPayload = activeBusinessConfig
+    ? activeBusinessConfig.trigger_payload || ''
+    : effectiveConfig?.trigger_payload || '';
+  const configuredClientFields = activeBusinessConfig
+    ? activeBusinessConfig.required_client_fields || []
+    : effectiveConfig?.required_client_fields || [];
 
   const getCollectedClientInfo = () => {
     const byKey: Record<string, string> = {};
@@ -685,8 +788,8 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     detail: string;
   }) => {
     const now = new Date().toISOString();
-    const cfgTriggerType = effectiveConfig?.trigger_type || 'None';
-    const cfgTriggerPayload = effectiveConfig?.trigger_payload || '';
+    const cfgTriggerType = resolvedTriggerType;
+    const cfgTriggerPayload = resolvedTriggerPayload;
     const { byKey: clientInfoByKey, byLabel: clientInfoLabeled } = getCollectedClientInfo();
 
     const redirectUrl =
@@ -742,6 +845,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     const eventBody = {
       widget_code: normalizedCode,
       owner_uid: effectiveConfig?.owner_uid || '',
+      business_config_code: activeBusinessConfig?.config_code || undefined,
       service: receipt.service,
       payer_uid: myUid,
       target_uid: receipt.targetUid,
@@ -1130,8 +1234,11 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
             {effectiveConfig?.title || `Alirada Quick-Pay (${normalizedCode})`}
           </h2>
           <p className="text-[11px] font-mono-tabular text-stone-500 dark:text-stone-400 truncate">
-            {normalizedCode} · Owner {effectiveConfig?.owner_uid || '—'} ·{' '}
-            {effectiveConfig?.allowed_platform_urls.length || 0} platform(s)
+            {normalizedCode === 'PUBLIC'
+              ? 'PUBLIC · Universal Platform Widget · Multi-Business Target UID'
+              : `${normalizedCode} · Owner ${effectiveConfig?.owner_uid || '—'} · ${
+                  effectiveConfig?.allowed_platform_urls.length || 0
+                } platform(s)`}
           </p>
         </div>
         <div className="flex items-center gap-1 shrink-0">
@@ -1210,11 +1317,14 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-stone-400">
               <span className="inline-flex items-center gap-1 truncate max-w-full">
                 <Globe className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                Locked Platforms: {effectiveConfig.allowed_platform_urls.join(', ')}
+                {effectiveConfig.allowed_platform_urls.length > 0
+                  ? `Locked Platforms: ${effectiveConfig.allowed_platform_urls.join(', ')}`
+                  : 'Public General Widget · Multi-Platform Enabled'}
               </span>
-              {effectiveConfig.trigger_type && effectiveConfig.trigger_type !== 'None' && (
+              {resolvedTriggerType !== 'None' && (
                 <span className="font-medium text-[#B88B1E] dark:text-[#D4AF37]">
-                  Post-Pay Trigger: {effectiveConfig.trigger_type}
+                  Post-Pay Trigger: {resolvedTriggerType}
+                  {activeBusinessConfig ? ` (${targetUid})` : ''}
                 </span>
               )}
             </div>
@@ -1306,6 +1416,68 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                     Must match signed-in account ({myUid}).
                   </p>
                 )}
+
+                {/* Dynamic Business Setup Status & Configured Target Quick-Pick Chips */}
+                {effectiveConfig.target_lock_mode === 'flexible' && (
+                  <div className="pt-1.5 border-t border-stone-200 dark:border-stone-800 space-y-1.5">
+                    {activeBusinessConfig ? (
+                      <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/30 space-y-0.5">
+                        <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300 flex items-center gap-1.5">
+                          <Building2 className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            Business Configured:{' '}
+                            {activeBusinessConfig.business_title || targetUid} (
+                            {activeBusinessConfig.config_code}) ·{' '}
+                            {visibleServicesForTarget.length} service(s)
+                          </span>
+                        </p>
+                        {activeBusinessConfig.description && (
+                          <p className="text-[11px] text-emerald-700 dark:text-emerald-200/90">
+                            {activeBusinessConfig.description}
+                          </p>
+                        )}
+                      </div>
+                    ) : targetUid && /^UID-[0-9]+$/i.test(targetUid) ? (
+                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                        Using platform default payment services for{' '}
+                        <span className="font-mono-tabular font-semibold">{targetUid}</span>.
+                      </p>
+                    ) : (
+                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                        Enter a Target UID above to load their business payment configuration.
+                      </p>
+                    )}
+
+                    {configuredBusinessesForWidget.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span className="text-[10px] font-medium text-stone-500 dark:text-stone-400 mr-0.5">
+                          Configured Businesses:
+                        </span>
+                        {configuredBusinessesForWidget.map((biz) => {
+                          const selected = targetUid === biz.target_uid.toUpperCase();
+                          return (
+                            <button
+                              key={biz.id}
+                              type="button"
+                              onClick={() => {
+                                setTxReceipt(null);
+                                setTargetUidInput(biz.target_uid.toUpperCase());
+                              }}
+                              className={`px-2 py-0.5 rounded border text-[10px] font-mono-tabular transition-colors ${
+                                selected
+                                  ? 'bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 border-transparent font-semibold'
+                                  : 'bg-white dark:bg-[#12151B] border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:border-[#B88B1E]'
+                              }`}
+                            >
+                              {biz.target_uid}
+                              {biz.business_title ? ` · ${biz.business_title}` : ''}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
@@ -1388,7 +1560,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                {unlockedServicesForCurrentPlatform.map((svc) => {
+                {visibleServicesForTarget.map((svc) => {
                   const meta = SERVICE_META[svc];
                   const Icon = meta.icon;
                   const active = activeService === svc;
@@ -1429,6 +1601,12 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                   </button>
                 )}
               </div>
+              {visibleServicesForTarget.length === 0 && (
+                <p className="p-2.5 rounded-lg bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-100 text-[11px]">
+                  No overlapping payment services enabled between this platform widget and{' '}
+                  {targetUid || 'this Target UID'}&apos;s business configuration.
+                </p>
+              )}
             </div>
 
             {/* Transaction Confirmation Receipt */}
@@ -1498,7 +1676,9 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
             )}
 
             {/* Service Forms */}
-            {!txReceipt && activeService === 'service_log' && (
+            {!txReceipt &&
+              visibleServicesForTarget.includes('service_log') &&
+              activeService === 'service_log' && (
               <form onSubmit={handleServiceLogSubmit} className="space-y-2.5 pt-1">
                 <div>
                   <label className="block font-medium mb-1">Service Performed for {targetUid || 'Target UID'}</label>
@@ -1579,7 +1759,9 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               </form>
             )}
 
-            {!txReceipt && activeService === 'requested_servant' && (
+            {!txReceipt &&
+              visibleServicesForTarget.includes('requested_servant') &&
+              activeService === 'requested_servant' && (
               <form onSubmit={handleReqServantSubmit} className="space-y-2.5 pt-1">
                 <div className="grid grid-cols-2 gap-2">
                   <div>
@@ -1634,7 +1816,9 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               </form>
             )}
 
-            {!txReceipt && activeService === 'marketplace_order' && (
+            {!txReceipt &&
+              visibleServicesForTarget.includes('marketplace_order') &&
+              activeService === 'marketplace_order' && (
               <form onSubmit={handleMarketOrderSubmit} className="space-y-2.5 pt-1">
                 {targetListings.length === 0 ? (
                   <p className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-stone-500">
@@ -1702,7 +1886,9 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               </form>
             )}
 
-            {!txReceipt && activeService === 'project_investment' && (
+            {!txReceipt &&
+              visibleServicesForTarget.includes('project_investment') &&
+              activeService === 'project_investment' && (
               <form onSubmit={handleProjectInvestSubmit} className="space-y-2.5 pt-1">
                 {targetProjects.length === 0 ? (
                   <p className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-stone-500">
@@ -1764,7 +1950,9 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               </form>
             )}
 
-            {!txReceipt && activeService === 'p2p_transfer' && (
+            {!txReceipt &&
+              visibleServicesForTarget.includes('p2p_transfer') &&
+              activeService === 'p2p_transfer' && (
               <form onSubmit={handleP2pSubmit} className="space-y-2.5 pt-1">
                 <div className="flex items-center gap-1 p-0.5 rounded-lg bg-stone-100 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
                   <button
@@ -1858,7 +2046,9 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               </form>
             )}
 
-            {!txReceipt && activeService === 'c2p_payment' && (
+            {!txReceipt &&
+              visibleServicesForTarget.includes('c2p_payment') &&
+              activeService === 'c2p_payment' && (
               <form onSubmit={handleC2pSubmit} className="space-y-2.5 pt-1">
                 {targetOpenC2pRefs.length > 0 && (
                   <div>
@@ -1919,7 +2109,9 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               </form>
             )}
 
-            {!txReceipt && activeService === 'batch_payment' && (
+            {!txReceipt &&
+              visibleServicesForTarget.includes('batch_payment') &&
+              activeService === 'batch_payment' && (
               <div className="space-y-2.5 pt-1">
                 <div className="flex items-center gap-1 p-0.5 rounded-lg bg-stone-100 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
                   <button
@@ -2121,7 +2313,9 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               </div>
             )}
 
-            {!txReceipt && activeService === 'point_exchange' && (
+            {!txReceipt &&
+              visibleServicesForTarget.includes('point_exchange') &&
+              activeService === 'point_exchange' && (
               <form onSubmit={handleExchangeSubmit} className="space-y-2.5 pt-1">
                 <div className="flex items-center gap-1 p-0.5 rounded-lg bg-stone-100 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
                   <button

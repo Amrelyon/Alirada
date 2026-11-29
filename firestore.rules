@@ -588,6 +588,33 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidWidgetTargetConfig(data) {
+      return data.keys().hasAll([
+          'config_code', 'target_uid', 'target_auth_uid', 'widget_code',
+          'enabled_services', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'config_code', 'target_uid', 'target_auth_uid', 'widget_code', 'platform_url',
+          'business_title', 'description', 'enabled_services', 'trigger_type',
+          'trigger_payload', 'required_client_fields', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyStr(data.config_code, 40) &&
+        isNonEmptyStr(data.target_uid, 32) &&
+        isValidId(data.target_auth_uid) &&
+        isNonEmptyStr(data.widget_code, 40) &&
+        (!('platform_url' in data) || isOptStr(data.platform_url, 300)) &&
+        (!('business_title' in data) || isOptStr(data.business_title, 140)) &&
+        (!('description' in data) || isOptStr(data.description, 500)) &&
+        data.enabled_services is list && data.enabled_services.size() >= 1 && data.enabled_services.size() <= 8 &&
+        data.enabled_services[0] is string &&
+        (!('trigger_type' in data) || data.trigger_type in ['None', 'Redirect URL', 'Webhook/Notification', 'Access Grant', 'Order Creation', 'Manual Verification Request']) &&
+        (!('trigger_payload' in data) || isOptStr(data.trigger_payload, 512)) &&
+        (!('required_client_fields' in data) || (data.required_client_fields is list && data.required_client_fields.size() <= 15 && (data.required_client_fields.size() == 0 || data.required_client_fields[0] is map))) &&
+        data.status in ['Active', 'Deactivated'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidGovernanceDelegate(data) {
       return data.keys().hasAll([
           'scope', 'principal_uid', 'principal_auth_uid', 'entity_name',
@@ -1089,6 +1116,32 @@ service cloud.firestore {
             incoming().usage_count == existing().usage_count + 1)
         );
       allow delete: if isVerifiedSignedIn() && isValidId(widgetId) && (existing().owner_auth_uid == request.auth.uid || isAdmin());
+    }
+
+    match /widget_target_configs/{configId} {
+      allow get: if isVerifiedSignedIn() && isValidId(configId);
+      allow list: if isVerifiedSignedIn() && (
+        resource.data.status == 'Active' ||
+        resource.data.target_auth_uid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerifiedSignedIn() && isValidId(configId) && isValidWidgetTargetConfig(incoming()) &&
+        incoming().target_auth_uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedSignedIn() && isValidId(configId) && isValidWidgetTargetConfig(incoming()) &&
+        incoming().target_auth_uid == existing().target_auth_uid &&
+        incoming().target_uid == existing().target_uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (existing().target_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'widget_code', 'platform_url', 'business_title', 'description',
+            'enabled_services', 'trigger_type', 'trigger_payload',
+            'required_client_fields', 'status', 'updatedAt'
+          ]))
+        );
+      allow delete: if isVerifiedSignedIn() && isValidId(configId) && (existing().target_auth_uid == request.auth.uid || isAdmin());
     }
 
     match /governance_delegates/{delId} {
