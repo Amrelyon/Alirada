@@ -21,9 +21,42 @@
         "video_verified_at": { "type": "string", "maxLength": 64 },
         "video_verified_by_uid": { "type": "string", "maxLength": 32 },
         "video_call_room_url": { "type": "string", "maxLength": 512 },
+        "contact_visibility": { "type": "string", "enum": ["hidden", "public", "recognizers"] },
+        "messaging_visibility": { "type": "string", "enum": ["hidden", "public", "recognizers"] },
         "created_at": { "type": "string", "maxLength": 64 }
       },
       "required": ["uid", "universal_id", "full_name", "entity_type", "profile_image_url", "image_verified_status", "user_status", "penalty_score", "carried_balance", "absent_period_days", "created_at"]
+    },
+    "ProfileContact": {
+      "title": "ProfileContact",
+      "description": "Privacy-filtered contact projection honoring hidden/public/recognizers visibility rules; admins and owner always see authoritative PII in profiles_private.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "universal_id": { "type": "string", "maxLength": 32 },
+        "contact_visibility": { "type": "string", "enum": ["hidden", "public", "recognizers"] },
+        "contact_info": { "type": "string", "maxLength": 240 },
+        "authorized_viewer_auth_uids": { "type": "array" },
+        "updated_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "universal_id", "contact_visibility", "contact_info"]
+    },
+    "DirectMessage": {
+      "title": "DirectMessage",
+      "description": "In-platform cooperative direct message gated by recipient messaging_visibility and admin oversight.",
+      "type": "object",
+      "properties": {
+        "message_code": { "type": "string", "maxLength": 40 },
+        "sender_uid": { "type": "string", "maxLength": 32 },
+        "sender_auth_uid": { "type": "string", "maxLength": 128 },
+        "recipient_uid": { "type": "string", "maxLength": 32 },
+        "recipient_auth_uid": { "type": "string", "maxLength": 128 },
+        "subject": { "type": "string", "maxLength": 160 },
+        "body": { "type": "string", "maxLength": 2000 },
+        "read": { "type": "boolean" },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["message_code", "sender_uid", "sender_auth_uid", "recipient_uid", "recipient_auth_uid", "subject", "body", "read", "created_at"]
     },
     "ProfilePictureLog": {
       "title": "ProfilePictureLog",
@@ -50,6 +83,8 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "email": { "type": "string", "maxLength": 180 },
         "contact_info": { "type": "string", "maxLength": 240 },
+        "contact_visibility": { "type": "string", "enum": ["hidden", "public", "recognizers"] },
+        "messaging_visibility": { "type": "string", "enum": ["hidden", "public", "recognizers"] },
         "registration_evidence": { "type": "string", "maxLength": 512 },
         "evidence_approved": { "type": "boolean" },
         "security_question": { "type": "string", "maxLength": 240 },
@@ -69,6 +104,7 @@
       "type": "object",
       "properties": {
         "log_number": { "type": "string", "maxLength": 40 },
+        "receipt_number": { "type": "string", "maxLength": 64 },
         "logged_date": { "type": "string", "maxLength": 32 },
         "provider_uid": { "type": "string", "maxLength": 32 },
         "provider_auth_uid": { "type": "string", "maxLength": 128 },
@@ -77,6 +113,9 @@
         "hours": { "type": "number" },
         "hardship": { "type": "integer" },
         "final_score": { "type": "number" },
+        "confirmation_status": { "type": "string", "enum": ["Pending Confirmation", "Confirmed", "Disputed"] },
+        "confirmed_by_uid": { "type": "string", "maxLength": 32 },
+        "confirmed_at": { "type": "string", "maxLength": 64 },
         "evidence_link": { "type": "string", "maxLength": 512 },
         "google_map_link": { "type": "string", "maxLength": 512 },
         "notes": { "type": "string", "maxLength": 1000 },
@@ -94,6 +133,7 @@
       "type": "object",
       "properties": {
         "request_number": { "type": "string", "maxLength": 40 },
+        "receipt_number": { "type": "string", "maxLength": 64 },
         "logged_date": { "type": "string", "maxLength": 32 },
         "requested_servant_uid": { "type": "string", "maxLength": 32 },
         "requester_uid": { "type": "string", "maxLength": 32 },
@@ -273,6 +313,7 @@
       "type": "object",
       "properties": {
         "order_number": { "type": "string", "maxLength": 40 },
+        "receipt_number": { "type": "string", "maxLength": 64 },
         "order_date": { "type": "string", "maxLength": 32 },
         "buyer_uid": { "type": "string", "maxLength": 32 },
         "buyer_auth_uid": { "type": "string", "maxLength": 128 },
@@ -305,6 +346,7 @@
       "type": "object",
       "properties": {
         "delivery_number": { "type": "string", "maxLength": 40 },
+        "receipt_number": { "type": "string", "maxLength": 64 },
         "order_id": { "type": "string", "maxLength": 128 },
         "receiver_uid": { "type": "string", "maxLength": 32 },
         "receiver_auth_uid": { "type": "string", "maxLength": 128 },
@@ -324,6 +366,7 @@
       "type": "object",
       "properties": {
         "investment_code": { "type": "string", "maxLength": 40 },
+        "receipt_number": { "type": "string", "maxLength": 64 },
         "investor_uid": { "type": "string", "maxLength": 32 },
         "investor_auth_uid": { "type": "string", "maxLength": 128 },
         "project_id": { "type": "string", "maxLength": 128 },
@@ -348,6 +391,7 @@
       "type": "object",
       "properties": {
         "exchange_code": { "type": "string", "maxLength": 40 },
+        "receipt_number": { "type": "string", "maxLength": 64 },
         "buyer_uid": { "type": "string", "maxLength": 32 },
         "buyer_auth_uid": { "type": "string", "maxLength": 128 },
         "seller_uid": { "type": "string", "maxLength": 32 },
@@ -370,6 +414,7 @@
       "type": "object",
       "properties": {
         "ref_code": { "type": "string", "maxLength": 64 },
+        "receipt_number": { "type": "string", "maxLength": 64 },
         "ref_type": { "type": "string", "enum": ["P2P", "C2P"] },
         "issuer_uid": { "type": "string", "maxLength": 32 },
         "issuer_auth_uid": { "type": "string", "maxLength": 128 },
@@ -403,6 +448,7 @@
       "type": "object",
       "properties": {
         "batch_code": { "type": "string", "maxLength": 40 },
+        "receipt_number": { "type": "string", "maxLength": 64 },
         "creator_uid": { "type": "string", "maxLength": 32 },
         "creator_auth_uid": { "type": "string", "maxLength": 128 },
         "batch_name": { "type": "string", "maxLength": 160 },
@@ -564,6 +610,14 @@
     "/profiles_private/{uid}": {
       "schema": { "$ref": "#/entities/ProfilePrivate" },
       "description": "Owner/Admin-restricted PII and legacy protocol settings."
+    },
+    "/profile_contacts/{uid}": {
+      "schema": { "$ref": "#/entities/ProfileContact" },
+      "description": "Privacy-filtered contact details projection (hidden/public/recognizers)."
+    },
+    "/direct_messages/{msgId}": {
+      "schema": { "$ref": "#/entities/DirectMessage" },
+      "description": "In-platform cooperative direct messages gated by recipient messaging_visibility and admin oversight."
     },
     "/service_logs/{logId}": {
       "schema": { "$ref": "#/entities/ServiceLog" },

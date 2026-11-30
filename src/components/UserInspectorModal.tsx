@@ -15,6 +15,9 @@ import {
   Video,
   CheckCircle2,
   ExternalLink,
+  Mail,
+  Send,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
 import { normalizeMediaImageUrl, sanitizeExternalLink } from '../lib/mediaUtils';
@@ -22,8 +25,9 @@ import {
   buildUidUnifiedTransactions,
   computeRecognitionIntegrity,
   hasDealtWithUid,
+  resolveReceiptNumber,
 } from '../lib/ledgerMath';
-import { EntityType } from '../types/alirada';
+import { EntityType, VisibilityScope } from '../types/alirada';
 import { UserAvatar } from './UserAvatar';
 import { LiveCameraCapture } from './LiveCameraCapture';
 
@@ -38,6 +42,7 @@ export const UserInspectorModal: React.FC = () => {
     serviceLogs,
     deductionLogs,
     orders,
+    deliveries,
     investments,
     transactionRefs,
     batchPayments,
@@ -49,6 +54,10 @@ export const UserInspectorModal: React.FC = () => {
     replyToRecognition,
     updateOwnProfile,
     addCameraProfilePicture,
+    confirmServiceLogReceipt,
+    canViewContact,
+    canMessageUser,
+    sendDirectMessage,
     setReportModalTarget,
     setActiveSection,
   } = useAlirada();
@@ -71,6 +80,11 @@ export const UserInspectorModal: React.FC = () => {
   const [editCountry, setEditCountry] = useState('');
   const [editCity, setEditCity] = useState('');
   const [editContact, setEditContact] = useState('');
+  const [editContactVisibility, setEditContactVisibility] = useState<VisibilityScope>('hidden');
+  const [editMessagingVisibility, setEditMessagingVisibility] = useState<VisibilityScope>('hidden');
+  const [dmSubject, setDmSubject] = useState('');
+  const [dmBody, setDmBody] = useState('');
+  const [sendingDm, setSendingDm] = useState(false);
 
   const myExistingVote = recognitionVotes.find(
     (v) =>
@@ -82,12 +96,16 @@ export const UserInspectorModal: React.FC = () => {
     setEditingSelf(false);
     setShowLiveCamera(false);
     setCameraNote('');
+    setDmSubject('');
+    setDmBody('');
     if (profile) {
       setEditName(profile.full_name || '');
       setEditEntity(profile.entity_type || 'Individual');
       setEditCountry(profile.country || '');
       setEditCity(profile.city || '');
       setEditContact(profile.contact_info || '');
+      setEditContactVisibility(profile.contact_visibility || 'hidden');
+      setEditMessagingVisibility(profile.messaging_visibility || 'hidden');
     }
     if (myExistingVote) {
       setDirection(myExistingVote.direction);
@@ -96,7 +114,15 @@ export const UserInspectorModal: React.FC = () => {
       setDirection('UPWARD');
       setComment('');
     }
-  }, [inspectedUid, profile?.uid, myExistingVote?.id, myExistingVote?.direction, myExistingVote?.comment]);
+  }, [
+    inspectedUid,
+    profile?.uid,
+    profile?.contact_visibility,
+    profile?.messaging_visibility,
+    myExistingVote?.id,
+    myExistingVote?.direction,
+    myExistingVote?.comment,
+  ]);
 
   if (!inspectedUid) return null;
 
@@ -175,11 +201,12 @@ export const UserInspectorModal: React.FC = () => {
     serviceLogs,
     deductionLogs,
     orders,
+    deliveries,
     investments,
     transactionRefs,
     batchPayments,
     pointExchanges,
-  }).slice(0, 8);
+  }).slice(0, 10);
   const isSelf = Boolean(firebaseUser && currentProfile.universal_id === profile.universal_id);
   const canRecognizeTarget =
     !isSelf &&
@@ -192,6 +219,20 @@ export const UserInspectorModal: React.FC = () => {
       pointExchanges,
     });
   const canViewPrivate = isSelf || isAdmin;
+  const allowViewContact = canViewContact(profile);
+  const allowMessageTarget = canMessageUser(profile);
+  const contactVisibilityLabel =
+    profile.contact_visibility === 'public'
+      ? 'Public'
+      : profile.contact_visibility === 'recognizers'
+        ? 'Recognizers & Recognized'
+        : 'Hidden (Admin Only)';
+  const messagingVisibilityLabel =
+    profile.messaging_visibility === 'public'
+      ? 'Public'
+      : profile.messaging_visibility === 'recognizers'
+        ? 'Recognizers & Recognized'
+        : 'Hidden (Admin Only)';
   const avatarSrc = normalizeMediaImageUrl(profile.profile_image_url);
   const userPictureHistory = pictureLogs.filter(
     (pic) => pic.user_uid.toUpperCase() === profile.universal_id.toUpperCase()
@@ -220,10 +261,27 @@ export const UserInspectorModal: React.FC = () => {
         country: editCountry.trim(),
         city: editCity.trim(),
         contact_info: editContact.trim(),
+        contact_visibility: editContactVisibility,
+        messaging_visibility: editMessagingVisibility,
       });
       if (ok) setEditingSelf(false);
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleSendDirectMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (sendingDm || !dmBody.trim()) return;
+    setSendingDm(true);
+    try {
+      const ok = await sendDirectMessage(profile.universal_id, dmSubject, dmBody);
+      if (ok) {
+        setDmSubject('');
+        setDmBody('');
+      }
+    } finally {
+      setSendingDm(false);
     }
   };
 
@@ -431,17 +489,42 @@ export const UserInspectorModal: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block font-medium mb-1">Contact Info (Private)</label>
+                <label className="block font-medium mb-1">Contact Details</label>
                 <input
                   type="text"
                   value={editContact}
                   onChange={(e) => setEditContact(e.target.value)}
+                  placeholder="Phone, Telegram, WhatsApp, or Email"
                   className="w-full px-3 py-1.5 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
                 />
               </div>
-              <div className="flex items-end">
+              <div>
+                <label className="block font-medium mb-1">Contact Details Visibility</label>
+                <select
+                  value={editContactVisibility}
+                  onChange={(e) => setEditContactVisibility(e.target.value as VisibilityScope)}
+                  className="w-full px-3 py-1.5 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+                >
+                  <option value="hidden">Hidden (Owner & Admin Only)</option>
+                  <option value="recognizers">Recognizers & Recognized (+ Admin)</option>
+                  <option value="public">Public (All Signed-In Members + Admin)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Direct Messaging Privacy</label>
+                <select
+                  value={editMessagingVisibility}
+                  onChange={(e) => setEditMessagingVisibility(e.target.value as VisibilityScope)}
+                  className="w-full px-3 py-1.5 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+                >
+                  <option value="hidden">Hidden (Receive from Admin Only)</option>
+                  <option value="recognizers">Recognizers & Recognized (+ Admin)</option>
+                  <option value="public">Public (Any Signed-In Member + Admin)</option>
+                </select>
+              </div>
+              <div className="sm:col-span-2">
                 <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                  Anti-fraud policy: profile portraits must be taken via real-time camera (Add Live Camera Photo).
+                  Privacy & anti-fraud policy: Administrators always retain visibility over contact details and messages for dispute resolution and safety. Profile portraits must be captured via live camera.
                 </p>
               </div>
             </div>
@@ -569,12 +652,105 @@ export const UserInspectorModal: React.FC = () => {
           </div>
         </div>
 
+        {/* Contact Details Privacy & Direct Messaging */}
+        <div className="space-y-3 border-b border-stone-200 dark:border-stone-800 pb-4 text-xs">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+              <Mail className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+              Contact Details &amp; Direct Messaging
+            </h3>
+            <div className="flex items-center gap-2 flex-wrap text-[11px] font-mono-tabular">
+              <span className="px-2 py-0.5 rounded border border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300">
+                Contact: {contactVisibilityLabel}
+              </span>
+              <span className="px-2 py-0.5 rounded border border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300">
+                Messaging: {messagingVisibilityLabel}
+              </span>
+            </div>
+          </div>
+
+          {allowViewContact ? (
+            <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-stone-800 dark:text-stone-200">
+                  Contact Info
+                </span>
+                {!isSelf && isAdmin && profile.contact_visibility !== 'public' && (
+                  <span className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] inline-flex items-center gap-1">
+                    <ShieldCheck className="w-3 h-3" />
+                    Admin Oversight Access
+                  </span>
+                )}
+              </div>
+              <p className="text-stone-700 dark:text-stone-200 break-words">
+                {profile.contact_info || 'No contact details added yet.'}
+              </p>
+            </div>
+          ) : (
+            <p className="text-stone-500 dark:text-stone-400">
+              Contact details are set to <span className="font-semibold">{contactVisibilityLabel}</span>. Only authorized viewers and platform admins can view them.
+            </p>
+          )}
+
+          {!isSelf && (
+            allowMessageTarget ? (
+              <form
+                onSubmit={handleSendDirectMessage}
+                className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-stone-800 dark:text-stone-200">
+                    Send Direct Message to {profile.universal_id}
+                  </span>
+                  {isAdmin && profile.messaging_visibility !== 'public' && (
+                    <span className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] inline-flex items-center gap-1">
+                      <ShieldCheck className="w-3 h-3" /> Admin Permitted
+                    </span>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={dmSubject}
+                  onChange={(e) => setDmSubject(e.target.value)}
+                  placeholder="Subject (optional)..."
+                  className="w-full px-2.5 py-1.5 text-xs rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    required
+                    value={dmBody}
+                    onChange={(e) => setDmBody(e.target.value)}
+                    placeholder={`Write a message to ${profile.universal_id}...`}
+                    className="flex-1 px-2.5 py-1.5 text-xs rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={sendingDm || !dmBody.trim()}
+                    className="px-3 py-1.5 text-xs font-semibold rounded bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-50 inline-flex items-center gap-1 shrink-0"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    {sendingDm ? 'Sending...' : 'Send'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <p className="text-stone-500 dark:text-stone-400">
+                Direct messaging is set to <span className="font-semibold">{messagingVisibilityLabel}</span>.
+                {profile.messaging_visibility === 'recognizers'
+                  ? ' Mutual or peer recognition unlocks direct messaging (Admins always permitted).'
+                  : ' Only platform administrators can message this member directly.'}
+              </p>
+            )
+          )}
+        </div>
+
         {/* Authorized / Private Details */}
         {canViewPrivate ? (
           <div className="space-y-2 border-b border-stone-200 dark:border-stone-800 pb-4 text-xs text-stone-600 dark:text-stone-300">
             <div className="flex items-center gap-1.5 font-semibold text-stone-800 dark:text-stone-200">
               <Lock className="w-3.5 h-3.5 text-[#B88B1E] dark:text-[#D4AF37]" />
-              <span>Authorized Account & Legacy Metadata</span>
+              <span>Authorized Account &amp; Legacy Metadata</span>
             </div>
             <p>Email: {profile.email || 'Verified Session Account'}</p>
             <p>
@@ -587,7 +763,7 @@ export const UserInspectorModal: React.FC = () => {
           </div>
         ) : (
           <p className="text-xs text-stone-500 dark:text-stone-400 border-b border-stone-200 dark:border-stone-800 pb-4">
-            Private contact details, reference codes, and legacy succession settings are visible only to the account holder and administrators.
+            Legacy succession metadata and private email records are visible only to the account holder and administrators.
           </p>
         )}
 
@@ -602,32 +778,80 @@ export const UserInspectorModal: React.FC = () => {
               No recent service ledger entries for {profile.universal_id}.
             </p>
           ) : (
-            <div className="divide-y divide-stone-200 dark:divide-stone-800 max-h-36 overflow-y-auto text-xs">
+            <div className="divide-y divide-stone-200 dark:divide-stone-800 max-h-48 overflow-y-auto text-xs">
               {recentLogsForUser.map((l) => {
                 const isProvider = l.provider_uid === profile.universal_id;
                 const counterpartyUid = isProvider ? l.recipient_uid : l.provider_uid;
+                const confStatus = l.confirmation_status || 'Confirmed';
+                const rcp = resolveReceiptNumber(l.receipt_number, l.log_number);
+                const canReceiverConfirm =
+                  firebaseUser &&
+                  l.recipient_uid.toUpperCase() === currentProfile.universal_id.toUpperCase() &&
+                  l.provider_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase() &&
+                  confStatus === 'Pending Confirmation';
                 return (
                   <div key={l.id} className="py-2 flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex items-center gap-2 flex-wrap">
-                      <span className="font-mono-tabular text-stone-500">{l.logged_date}</span>
-                      <span className="font-medium text-stone-900 dark:text-stone-100 truncate">
-                        {l.service_type}
-                      </span>
-                      <span className="text-stone-500">
-                        ({isProvider ? 'Served' : 'Received from'}
-                      </span>
-                      <UserAvatar universalId={counterpartyUid} showUid />
-                      <span className="text-stone-500">)</span>
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono-tabular text-stone-500">{l.logged_date}</span>
+                        <span className="font-mono-tabular text-[11px] text-[#B88B1E] dark:text-[#D4AF37]">
+                          {rcp}
+                        </span>
+                        <span className="font-medium text-stone-900 dark:text-stone-100 truncate">
+                          {l.service_type}
+                        </span>
+                        <span className="text-stone-500">
+                          ({isProvider ? 'Served' : 'Received from'}
+                        </span>
+                        <UserAvatar universalId={counterpartyUid} showUid />
+                        <span className="text-stone-500">)</span>
+                      </div>
+                      <p className="text-[11px] text-stone-500">
+                        Status:{' '}
+                        <span
+                          className={
+                            confStatus === 'Confirmed'
+                              ? 'text-emerald-700 dark:text-emerald-400 font-medium'
+                              : confStatus === 'Disputed'
+                                ? 'text-rose-700 dark:text-rose-400 font-medium'
+                                : 'text-amber-700 dark:text-amber-400 font-medium'
+                          }
+                        >
+                          {confStatus}
+                        </span>
+                      </p>
                     </div>
-                    <span
-                      className={`font-mono-tabular font-semibold shrink-0 ${
-                        isProvider
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-stone-600 dark:text-stone-300'
-                      }`}
-                    >
-                      {isProvider ? `+${l.final_score}` : `${l.hours}h × H${l.hardship}`}
-                    </span>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {canReceiverConfirm && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => confirmServiceLogReceipt(l.id, 'Confirmed')}
+                            className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold"
+                          >
+                            Confirm Received
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => confirmServiceLogReceipt(l.id, 'Disputed')}
+                            className="px-2 py-1 rounded border border-rose-400 text-rose-700 dark:text-rose-400 text-[11px]"
+                          >
+                            Dispute
+                          </button>
+                        </>
+                      )}
+                      <span
+                        className={`font-mono-tabular font-semibold shrink-0 ${
+                          isProvider
+                            ? confStatus === 'Confirmed'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : 'text-amber-700 dark:text-amber-400'
+                            : 'text-stone-600 dark:text-stone-300'
+                        }`}
+                      >
+                        {isProvider ? `+${l.final_score}` : `${l.hours}h × H${l.hardship}`}
+                      </span>
+                    </div>
                   </div>
                 );
               })}
@@ -639,24 +863,31 @@ export const UserInspectorModal: React.FC = () => {
         <div className="space-y-2 border-b border-stone-200 dark:border-stone-800 pb-4">
           <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
             <Activity className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
-            All UID Transactions — Issuer & Receiver ({unifiedTxsForUser.length})
+            All UID Transactions — Issuer &amp; Receiver ({unifiedTxsForUser.length})
           </h3>
           {unifiedTxsForUser.length === 0 ? (
             <p className="text-xs text-stone-500 dark:text-stone-400">
               No transactions recorded yet under {profile.universal_id}.
             </p>
           ) : (
-            <div className="divide-y divide-stone-200 dark:divide-stone-800 max-h-40 overflow-y-auto text-xs">
+            <div className="divide-y divide-stone-200 dark:divide-stone-800 max-h-48 overflow-y-auto text-xs">
               {unifiedTxsForUser.map((tx) => (
                 <div key={tx.id} className="py-2 flex items-center justify-between gap-3">
-                  <div className="min-w-0">
+                  <div className="min-w-0 space-y-0.5">
                     <p className="font-medium text-stone-900 dark:text-stone-100 truncate">
+                      <span className="font-mono-tabular text-emerald-700 dark:text-emerald-400">
+                        {tx.receipt_number}
+                      </span>{' '}
+                      ·{' '}
                       <span className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37]">
                         {tx.code}
                       </span>{' '}
-                      · {tx.category} ({tx.role}) · vs {tx.counterpartyUid}
+                      · {tx.category} ({tx.issuerUid} → {tx.receiverUid})
                     </p>
-                    <p className="text-[11px] text-stone-500 truncate">{tx.summary}</p>
+                    <p className="text-[11px] text-stone-500 truncate">
+                      {tx.summary}
+                      {tx.confirmation_status ? ` · ${tx.confirmation_status}` : ''}
+                    </p>
                   </div>
                   <span
                     className={`font-mono-tabular font-semibold shrink-0 ${
@@ -719,11 +950,11 @@ export const UserInspectorModal: React.FC = () => {
             </div>
           </div>
 
-          {/* Recognizer UID Uniqueness & Similarity Audit Box */}
-          <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-xs space-y-1.5">
+          {/* Recognizer & Recognized UID Uniqueness & Similarity Audit Box */}
+          <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-xs space-y-2">
             <div className="flex items-center justify-between flex-wrap gap-2">
               <span className="font-semibold text-stone-800 dark:text-stone-200">
-                Recognizer UID Uniqueness:{' '}
+                Recognition UID Uniqueness (Incoming &amp; Outgoing):{' '}
                 <span
                   className={`font-mono-tabular ${
                     recognitionIntegrity.uniquenessPct < 50
@@ -735,12 +966,35 @@ export const UserInspectorModal: React.FC = () => {
                 </span>
               </span>
               <span className="font-mono-tabular text-stone-500">
-                {recognitionIntegrity.uniqueExclusiveCount} exclusive / {recognitionIntegrity.recognizerUids.length} distinct recognizers
+                {recognitionIntegrity.uniqueExclusiveCount} exclusive / {recognitionIntegrity.combinedPeerUids.length} combined peers
               </span>
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px] text-stone-600 dark:text-stone-300">
+              <p>
+                <span className="font-medium">Incoming Recognizers ({recognitionIntegrity.recognizerUids.length}):</span>{' '}
+                <span className="font-mono-tabular">
+                  {recognitionIntegrity.recognizerUids.join(', ') || 'None'}
+                </span>
+              </p>
+              <p>
+                <span className="font-medium">Outgoing Recognized ({recognitionIntegrity.recognizedUids.length}):</span>{' '}
+                <span className="font-mono-tabular">
+                  {recognitionIntegrity.recognizedUids.join(', ') || 'None'}
+                </span>
+              </p>
+            </div>
+            {recognitionIntegrity.mutualUids.length > 0 && (
+              <p className="text-[11px] text-amber-700 dark:text-amber-400 font-medium">
+                Same-UID Mutual Reciprocal Pairs ({recognitionIntegrity.mutualUids.length}):{' '}
+                <span className="font-mono-tabular">
+                  {recognitionIntegrity.mutualUids.join(', ')}
+                </span>{' '}
+                (counted as non-exclusive in UID uniqueness)
+              </p>
+            )}
             {recognitionIntegrity.topMatches.length > 0 ? (
-              <div className="space-y-1 text-[11px] text-stone-600 dark:text-stone-300">
-                {recognitionIntegrity.topMatches.slice(0, 2).map((m) => (
+              <div className="space-y-1 text-[11px] text-stone-600 dark:text-stone-300 border-t border-stone-200 dark:border-stone-800 pt-1.5">
+                {recognitionIntegrity.topMatches.slice(0, 3).map((m) => (
                   <p key={m.otherUid}>
                     Overlap with{' '}
                     <button
@@ -750,13 +1004,16 @@ export const UserInspectorModal: React.FC = () => {
                     >
                       {m.otherUid}
                     </button>
-                    : <span className="font-mono-tabular font-semibold">{m.identicalPct}% identical</span> ({m.overlapOfTargetPct}% of {profile.universal_id}&apos;s recognizers · shared: {m.sharedUids.join(', ')})
+                    : <span className="font-mono-tabular font-semibold">{m.identicalPct}% identical</span> ({m.overlapOfTargetPct}% of peers · shared: {m.sharedUids.join(', ')})
+                    {m.mutualReciprocal ? ' · Mutual A↔B' : ''}
+                    {m.sharedIncomingUids.length > 0 ? ` · Same recognizers: ${m.sharedIncomingUids.join(', ')}` : ''}
+                    {m.sharedOutgoingUids.length > 0 ? ` · Same recognized: ${m.sharedOutgoingUids.join(', ')}` : ''}
                   </p>
                 ))}
               </div>
             ) : (
               <p className="text-[11px] text-stone-500">
-                No cross-UID recognizer overlap detected against other members.
+                No cross-UID recognizer or recognized overlap detected against other members.
               </p>
             )}
           </div>

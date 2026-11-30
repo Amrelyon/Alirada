@@ -1,10 +1,31 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Code2, Copy, ExternalLink, PauseCircle, Percent, Plus, Save, Send, Trash2, X } from 'lucide-react';
+import {
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Code2,
+  Copy,
+  ExternalLink,
+  PauseCircle,
+  Percent,
+  Plus,
+  Receipt,
+  Save,
+  Search,
+  Send,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaContext';
 import { BatchPayment, BatchRecipient, PaymentModel, TransactionRef, TriggerType } from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
 import { GeneralWidgetBuilder } from '../components/GeneralWidgetBuilder';
-import { buildUidUnifiedTransactions } from '../lib/ledgerMath';
+import {
+  buildUidUnifiedTransactions,
+  resolveReceiptNumber,
+  trackTransactionsByCodeOrReceipt,
+} from '../lib/ledgerMath';
+import { sanitizeExternalLink } from '../lib/mediaUtils';
 import { encodeWidgetPreview } from '../lib/widgetPreview';
 
 export const PaymentsExchangeView: React.FC = () => {
@@ -18,6 +39,7 @@ export const PaymentsExchangeView: React.FC = () => {
     serviceLogs,
     deductionLogs,
     orders,
+    deliveries,
     investments,
     transactionRefs,
     batchPayments,
@@ -59,10 +81,14 @@ export const PaymentsExchangeView: React.FC = () => {
   const [selectedApiRefCode, setSelectedApiRefCode] = useState<string | null>(null);
   const [apiTab, setApiTab] = useState<'sdk' | 'embed' | 'url'>('sdk');
 
-  // Redeem Ref Form
+  // Redeem Ref Form & Tracking
   const [redeemCode, setRedeemCode] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [txLookupUid, setTxLookupUid] = useState(currentProfile.universal_id || 'UID-1');
+  const [trackCodeQuery, setTrackCodeQuery] = useState('');
+  const [txFilterQuery, setTxFilterQuery] = useState('');
+  const [txCategoryFilter, setTxCategoryFilter] = useState<string>('ALL');
+  const [expandedTxId, setExpandedTxId] = useState<string | null>(null);
 
   useEffect(() => {
     if (currentProfile.universal_id && currentProfile.universal_id !== 'GUEST') {
@@ -100,6 +126,7 @@ export const PaymentsExchangeView: React.FC = () => {
         serviceLogs,
         deductionLogs,
         orders,
+        deliveries,
         investments,
         transactionRefs,
         batchPayments,
@@ -110,6 +137,50 @@ export const PaymentsExchangeView: React.FC = () => {
       serviceLogs,
       deductionLogs,
       orders,
+      deliveries,
+      investments,
+      transactionRefs,
+      batchPayments,
+      pointExchanges,
+    ]
+  );
+
+  const filteredUnifiedTransactions = useMemo(() => {
+    const q = txFilterQuery.trim().toLowerCase();
+    return unifiedTransactions.filter((tx) => {
+      if (txCategoryFilter !== 'ALL' && tx.category !== txCategoryFilter) return false;
+      if (!q) return true;
+      return (
+        tx.receipt_number.toLowerCase().includes(q) ||
+        tx.code.toLowerCase().includes(q) ||
+        tx.issuerUid.toLowerCase().includes(q) ||
+        tx.receiverUid.toLowerCase().includes(q) ||
+        tx.summary.toLowerCase().includes(q) ||
+        (tx.linked_order_number || '').toLowerCase().includes(q) ||
+        (tx.linked_listing_code || '').toLowerCase().includes(q) ||
+        (tx.linked_project_code || '').toLowerCase().includes(q)
+      );
+    });
+  }, [unifiedTransactions, txFilterQuery, txCategoryFilter]);
+
+  const trackedRecords = useMemo(
+    () =>
+      trackTransactionsByCodeOrReceipt(trackCodeQuery, {
+        serviceLogs,
+        deductionLogs,
+        orders,
+        deliveries,
+        investments,
+        transactionRefs,
+        batchPayments,
+        pointExchanges,
+      }),
+    [
+      trackCodeQuery,
+      serviceLogs,
+      deductionLogs,
+      orders,
+      deliveries,
       investments,
       transactionRefs,
       batchPayments,
@@ -614,15 +685,22 @@ export const PaymentsExchangeView: React.FC = () => {
                   const isOwnerOrAdmin = ref.issuer_uid === currentProfile.universal_id || isAdmin;
                   const canPay =
                     (ref.status === 'Open' || ref.status === 'Pending') &&
-                    ref.issuer_uid !== currentProfile.universal_id;
+                    ref.issuer_uid !== currentProfile.universal_id &&
+                    (ref.ref_type === 'C2P' ||
+                      !ref.counterparty_uid ||
+                      ref.counterparty_uid.toUpperCase() === currentProfile.universal_id.toUpperCase());
                   const canDeactivateOrCancel =
                     isOwnerOrAdmin && (ref.status === 'Open' || ref.status === 'Pending');
+                  const refReceipt = resolveReceiptNumber(ref.receipt_number, ref.ref_code);
                   return (
                     <div key={ref.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
                       <div className="space-y-0.5">
                         <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
                           {ref.ref_code} · {ref.ref_type} · {ref.points_amount} pts
                           {ref.linked_listing_code ? ` · ${ref.linked_listing_code}` : ''}
+                        </p>
+                        <p className="text-[11px] font-mono-tabular text-emerald-700 dark:text-emerald-400">
+                          Receipt: {refReceipt}
                         </p>
                         <p className="text-stone-500 dark:text-stone-400">
                           Issuer:{' '}
@@ -634,6 +712,7 @@ export const PaymentsExchangeView: React.FC = () => {
                           >
                             {ref.issuer_uid}
                           </button>{' '}
+                          {ref.counterparty_uid ? `→ Receiver: ${ref.counterparty_uid} ` : ''}
                           · Trigger: {ref.trigger_type} · Status:{' '}
                           <span className="font-semibold text-stone-800 dark:text-stone-200">
                             {ref.status}
@@ -682,7 +761,7 @@ export const PaymentsExchangeView: React.FC = () => {
                             onClick={() => redeemTransactionRef(ref.ref_code)}
                             className="px-2.5 py-1 rounded-md bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-medium"
                           >
-                            Redeem (+{ref.points_amount} pts)
+                            Confirm Received (+{ref.points_amount} pts)
                           </button>
                         )}
                         {canDeactivateOrCancel && (
@@ -1180,8 +1259,8 @@ export const PaymentsExchangeView: React.FC = () => {
                           <p className="font-mono-tabular font-semibold text-sm text-stone-900 dark:text-stone-100">
                             {exc.points_requested} pts ↔ {exc.cash_amount} {exc.currency}
                           </p>
-                          <p className="text-stone-500">
-                            {exc.exchange_code} · Status: {exc.status}
+                          <p className="text-stone-500 font-mono-tabular">
+                            {exc.exchange_code} · Receipt: {resolveReceiptNumber(exc.receipt_number, exc.exchange_code)} · Status: {exc.status}
                           </p>
                         </div>
                       </div>
@@ -1202,14 +1281,14 @@ export const PaymentsExchangeView: React.FC = () => {
                             onClick={() => releasePointExchange(exc.id)}
                             className="px-3 py-1.5 rounded-md bg-emerald-600 text-white font-semibold"
                           >
-                            Release Points
+                            Confirm Cash &amp; Release
                           </button>
                         )}
                       </div>
                     </div>
                     {exc.status === 'Proof Submitted' && (
                       <p className="text-[11px] text-amber-700 dark:text-amber-400">
-                        Active settlement: cash proof submitted ({exc.payment_proof || 'Attached'}). Must be fulfilled by seller.
+                        Active settlement: cash proof submitted ({exc.payment_proof || 'Attached'}). Receiver-only confirmation: only cash receiver ({exc.seller_uid}) confirms &amp; releases points.
                       </p>
                     )}
                     {!isSeller && exc.status === 'Escrow Locked' && (
@@ -1241,122 +1320,353 @@ export const PaymentsExchangeView: React.FC = () => {
       )}
 
       {subTab === 'transactions' && (
-        <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
-                Unified UID Transaction Ledger ({unifiedTransactions.length})
-              </h2>
-              <p className="text-xs text-stone-500 dark:text-stone-400">
-                Every service log, deduction, order, C2P/P2P payment, batch payout, exchange, and investment recorded under both issuer and receiver UID.
-              </p>
+        <div className="space-y-6">
+          {/* Track Payment by Reference Code or Receipt Number */}
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+                  <Receipt className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                  Track Payment by Reference Code or Receipt Number
+                </h2>
+                <p className="text-xs text-stone-500 dark:text-stone-400">
+                  Enter any Receipt # (RCP-...), Reference Code (C2P-..., P2P-..., ORD-..., SRV-..., EXC-..., INV-..., BAT-...), or UID across the entire ledger.
+                </p>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <select
-                value={txLookupUid}
-                onChange={(e) => setTxLookupUid(e.target.value)}
-                className="px-3 py-2 text-xs font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-              >
-                {profiles.map((p) => (
-                  <option key={p.universal_id} value={p.universal_id}>
-                    {p.universal_id} — {p.full_name}
-                  </option>
-                ))}
-              </select>
+            <div className="relative">
+              <Search className="w-4 h-4 text-stone-400 absolute start-3 top-2.5" />
+              <input
+                type="text"
+                value={trackCodeQuery}
+                onChange={(e) => setTrackCodeQuery(e.target.value)}
+                placeholder="Track by RCP-..., C2P-..., P2P-..., ORD-..., SRV-..., REQ-..., EXC-..., or UID..."
+                className="w-full ps-9 pe-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
+              />
             </div>
+
+            {trackCodeQuery.trim() && (
+              trackedRecords.length === 0 ? (
+                <p className="text-xs text-stone-500 dark:text-stone-400">
+                  No ledger payment or receipt matches &ldquo;{trackCodeQuery}&rdquo;.
+                </p>
+              ) : (
+                <div className="divide-y divide-stone-100 dark:divide-stone-800 border border-stone-200 dark:border-stone-800 rounded-lg bg-stone-50 dark:bg-[#0B0D10] p-3 max-h-80 overflow-y-auto space-y-2">
+                  {trackedRecords.map((rec) => {
+                    const safeEvidence = sanitizeExternalLink(rec.evidence_link);
+                    const safeMap = sanitizeExternalLink(rec.google_map_link);
+                    return (
+                      <div key={rec.id} className="pt-2 first:pt-0 text-xs space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono-tabular font-semibold text-emerald-700 dark:text-emerald-400">
+                              {rec.receipt_number}
+                            </span>
+                            <span className="font-mono-tabular font-semibold text-[#B88B1E] dark:text-[#D4AF37]">
+                              {rec.code}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded border border-stone-300 dark:border-stone-700 text-[11px]">
+                              {rec.category}
+                            </span>
+                            {rec.payment_model && (
+                              <span className="text-stone-500">{rec.payment_model}</span>
+                            )}
+                          </div>
+                          <span className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
+                            {rec.direction === 'Escrow' ? `${rec.amount} (Escrow)` : `${rec.direction}${rec.amount} pts`}
+                          </span>
+                        </div>
+                        <p className="text-stone-600 dark:text-stone-300">
+                          Issuer: <span className="font-mono-tabular font-semibold">{rec.issuerUid}</span> → Receiver:{' '}
+                          <span className="font-mono-tabular font-semibold">{rec.receiverUid}</span> · Status:{' '}
+                          <span className="font-semibold">{rec.status}</span>
+                          {rec.confirmation_status ? ` · Confirmation: ${rec.confirmation_status}` : ''}
+                          {rec.confirmed_by_uid ? ` (By ${rec.confirmed_by_uid})` : ''}
+                        </p>
+                        <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                          {rec.summary}
+                          {rec.linked_order_number ? ` · Order ${rec.linked_order_number}` : ''}
+                          {rec.delivery_number ? ` · Delivery ${rec.delivery_number}` : ''}
+                          {rec.linked_listing_code ? ` · Listing ${rec.linked_listing_code}` : ''}
+                          {rec.linked_project_code ? ` · Project ${rec.linked_project_code}` : ''}
+                          {rec.widget_name ? ` · Widget ${rec.widget_name}` : ''}
+                          {rec.trigger_type && rec.trigger_type !== 'None' ? ` · Trigger: ${rec.trigger_type}` : ''}
+                          {safeEvidence && (
+                            <a
+                              href={safeEvidence}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="ms-2 text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+                            >
+                              Evidence
+                            </a>
+                          )}
+                          {safeMap && (
+                            <a
+                              href={safeMap}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="ms-2 text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+                            >
+                              Map
+                            </a>
+                          )}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              )
+            )}
           </div>
 
-          {txLookupMetrics && (
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-xs font-mono-tabular">
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
               <div>
-                <span className="block text-[11px] text-stone-500">Carried Balance</span>
-                <span className="font-semibold text-stone-900 dark:text-stone-100">
-                  {txLookupMetrics.carried_balance} pts
-                </span>
+                <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
+                  Detailed Unified UID Transaction Ledger ({filteredUnifiedTransactions.length})
+                </h2>
+                <p className="text-xs text-stone-500 dark:text-stone-400">
+                  Every service log, deduction, order, delivery, C2P/P2P payment, batch payout, exchange, and investment with Receipt #, confirmation party, triggers, and linked entities.
+                </p>
               </div>
-              <div>
-                <span className="block text-[11px] text-stone-500">Total Earned</span>
-                <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                  +{txLookupMetrics.total_earned} pts
-                </span>
-              </div>
-              <div>
-                <span className="block text-[11px] text-stone-500">Total Deductions</span>
-                <span className="font-semibold text-rose-700 dark:text-rose-400">
-                  -{txLookupMetrics.total_deductions} pts
-                </span>
-              </div>
-              <div>
-                <span className="block text-[11px] text-stone-500">Net Balance</span>
-                <span className="font-semibold text-stone-900 dark:text-stone-100">
-                  {txLookupMetrics.balance} pts
-                </span>
-              </div>
-            </div>
-          )}
-
-          {unifiedTransactions.length === 0 ? (
-            <p className="text-xs text-stone-500 py-8 text-center">
-              No transactions recorded yet for {txLookupUid}.
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-start text-xs">
-                <thead>
-                  <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500 dark:text-stone-400">
-                    <th className="py-2 pe-3 font-medium">Date</th>
-                    <th className="py-2 pe-3 font-medium">Ref / Code</th>
-                    <th className="py-2 pe-3 font-medium">Type</th>
-                    <th className="py-2 pe-3 font-medium">UID Role</th>
-                    <th className="py-2 pe-3 font-medium">Counterparty</th>
-                    <th className="py-2 pe-3 font-medium">Details</th>
-                    <th className="py-2 pe-3 font-medium">Status</th>
-                    <th className="py-2 text-end font-medium">Points</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
-                  {unifiedTransactions.map((tx) => (
-                    <tr key={tx.id}>
-                      <td className="py-2.5 pe-3 font-mono-tabular text-stone-500 whitespace-nowrap">
-                        {tx.created_at.slice(0, 10)}
-                      </td>
-                      <td className="py-2.5 pe-3 font-mono-tabular font-semibold text-stone-900 dark:text-stone-100 whitespace-nowrap">
-                        {tx.code}
-                      </td>
-                      <td className="py-2.5 pe-3 font-medium">{tx.category}</td>
-                      <td className="py-2.5 pe-3 text-stone-600 dark:text-stone-300">{tx.role}</td>
-                      <td className="py-2.5 pe-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            tx.counterpartyUid.startsWith('UID-') && setInspectedUid(tx.counterpartyUid)
-                          }
-                          className="notranslate font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
-                        >
-                          {tx.counterpartyUid}
-                        </button>
-                      </td>
-                      <td className="py-2.5 pe-3 text-stone-600 dark:text-stone-300 max-w-xs truncate">
-                        {tx.summary}
-                      </td>
-                      <td className="py-2.5 pe-3 text-stone-500 whitespace-nowrap">{tx.status}</td>
-                      <td
-                        className={`py-2.5 text-end font-mono-tabular font-semibold whitespace-nowrap ${
-                          tx.direction === '+'
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : tx.direction === '-'
-                              ? 'text-rose-700 dark:text-rose-400'
-                              : 'text-stone-600 dark:text-stone-300'
-                        }`}
-                      >
-                        {tx.direction === 'Escrow' ? `${tx.amount} (Escrow)` : `${tx.direction}${tx.amount}`}
-                      </td>
-                    </tr>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={txFilterQuery}
+                  onChange={(e) => setTxFilterQuery(e.target.value)}
+                  placeholder="Filter receipt #, code, UID..."
+                  className="px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+                <select
+                  value={txCategoryFilter}
+                  onChange={(e) => setTxCategoryFilter(e.target.value)}
+                  className="px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                >
+                  <option value="ALL">All Categories</option>
+                  <option value="Service">Service</option>
+                  <option value="Deduction">Deduction</option>
+                  <option value="Order">Order</option>
+                  <option value="C2P">C2P</option>
+                  <option value="P2P">P2P</option>
+                  <option value="Batch">Batch</option>
+                  <option value="Exchange">Exchange</option>
+                  <option value="Investment">Investment</option>
+                </select>
+                <select
+                  value={txLookupUid}
+                  onChange={(e) => setTxLookupUid(e.target.value)}
+                  className="px-3 py-2 text-xs font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                >
+                  {profiles.map((p) => (
+                    <option key={p.universal_id} value={p.universal_id}>
+                      {p.universal_id} — {p.full_name}
+                    </option>
                   ))}
-                </tbody>
-              </table>
+                </select>
+              </div>
             </div>
-          )}
+
+            {txLookupMetrics && (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-xs font-mono-tabular">
+                <div>
+                  <span className="block text-[11px] text-stone-500">Carried Balance</span>
+                  <span className="font-semibold text-stone-900 dark:text-stone-100">
+                    {txLookupMetrics.carried_balance} pts
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[11px] text-stone-500">Total Earned</span>
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                    +{txLookupMetrics.total_earned} pts
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[11px] text-stone-500">Total Deductions</span>
+                  <span className="font-semibold text-rose-700 dark:text-rose-400">
+                    -{txLookupMetrics.total_deductions} pts
+                  </span>
+                </div>
+                <div>
+                  <span className="block text-[11px] text-stone-500">Net Balance</span>
+                  <span className="font-semibold text-stone-900 dark:text-stone-100">
+                    {txLookupMetrics.balance} pts
+                  </span>
+                </div>
+              </div>
+            )}
+
+            {filteredUnifiedTransactions.length === 0 ? (
+              <p className="text-xs text-stone-500 py-8 text-center">
+                No matching transactions recorded for {txLookupUid}.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-start text-xs">
+                  <thead>
+                    <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500 dark:text-stone-400">
+                      <th className="py-2 pe-3 font-medium">Date</th>
+                      <th className="py-2 pe-3 font-medium">Receipt # / Code</th>
+                      <th className="py-2 pe-3 font-medium">Category &amp; Model</th>
+                      <th className="py-2 pe-3 font-medium">Issuer → Receiver</th>
+                      <th className="py-2 pe-3 font-medium">Role</th>
+                      <th className="py-2 pe-3 font-medium">Confirmation &amp; Status</th>
+                      <th className="py-2 pe-3 font-medium">Details</th>
+                      <th className="py-2 text-end font-medium">Points</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
+                    {filteredUnifiedTransactions.map((tx) => {
+                      const isExpanded = expandedTxId === tx.id;
+                      const safeEvidence = sanitizeExternalLink(tx.evidence_link);
+                      const safeMap = sanitizeExternalLink(tx.google_map_link);
+                      return (
+                        <React.Fragment key={tx.id}>
+                          <tr className="hover:bg-stone-50 dark:hover:bg-stone-900/40">
+                            <td className="py-2.5 pe-3 font-mono-tabular text-stone-500 whitespace-nowrap">
+                              <span className="block">{tx.created_at.slice(0, 10)}</span>
+                              <span className="text-[10px]">{tx.created_at.slice(11, 16)}</span>
+                            </td>
+                            <td className="py-2.5 pe-3 font-mono-tabular whitespace-nowrap">
+                              <span className="block font-semibold text-emerald-700 dark:text-emerald-400">
+                                {tx.receipt_number}
+                              </span>
+                              <span className="block font-semibold text-stone-900 dark:text-stone-100">
+                                {tx.code}
+                              </span>
+                            </td>
+                            <td className="py-2.5 pe-3">
+                              <span className="block font-medium text-stone-900 dark:text-stone-100">
+                                {tx.category}
+                              </span>
+                              {tx.payment_model && (
+                                <span className="block text-[11px] text-stone-500">
+                                  {tx.payment_model}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 pe-3 whitespace-nowrap font-mono-tabular">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  tx.issuerUid.startsWith('UID-') && setInspectedUid(tx.issuerUid)
+                                }
+                                className="notranslate text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+                              >
+                                {tx.issuerUid}
+                              </button>
+                              <span className="mx-1 text-stone-400">→</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  tx.receiverUid.startsWith('UID-') && setInspectedUid(tx.receiverUid)
+                                }
+                                className="notranslate text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+                              >
+                                {tx.receiverUid}
+                              </button>
+                            </td>
+                            <td className="py-2.5 pe-3 text-stone-600 dark:text-stone-300">
+                              {tx.role}
+                            </td>
+                            <td className="py-2.5 pe-3">
+                              <span className="block font-medium text-stone-800 dark:text-stone-200">
+                                {tx.status}
+                              </span>
+                              {tx.confirmation_status && (
+                                <span className="block text-[11px] text-stone-500">
+                                  {tx.confirmation_status}
+                                  {tx.confirmed_by_uid ? ` (${tx.confirmed_by_uid})` : ''}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2.5 pe-3 text-stone-600 dark:text-stone-300 max-w-xs">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate">{tx.summary}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedTxId(isExpanded ? null : tx.id)}
+                                  className="p-0.5 text-[#B88B1E] dark:text-[#D4AF37] shrink-0"
+                                  title="Inspect full transaction details"
+                                >
+                                  {isExpanded ? (
+                                    <ChevronUp className="w-3.5 h-3.5" />
+                                  ) : (
+                                    <ChevronDown className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
+                              </div>
+                            </td>
+                            <td
+                              className={`py-2.5 text-end font-mono-tabular font-semibold whitespace-nowrap ${
+                                tx.direction === '+'
+                                  ? 'text-emerald-700 dark:text-emerald-400'
+                                  : tx.direction === '-'
+                                    ? 'text-rose-700 dark:text-rose-400'
+                                    : 'text-stone-600 dark:text-stone-300'
+                              }`}
+                            >
+                              {tx.direction === 'Escrow'
+                                ? `${tx.amount} (Escrow)`
+                                : `${tx.direction}${tx.amount}`}
+                            </td>
+                          </tr>
+                          {isExpanded && (
+                            <tr className="bg-stone-50/80 dark:bg-[#0B0D10]/80">
+                              <td colSpan={8} className="px-4 py-3 text-[11px] text-stone-600 dark:text-stone-300 space-y-1">
+                                <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono-tabular">
+                                  <span>Receipt: {tx.receipt_number}</span>
+                                  <span>Ref Code: {tx.code}</span>
+                                  {tx.logged_date && <span>Logged Date: {tx.logged_date}</span>}
+                                  {tx.confirmed_at && <span>Confirmed At: {tx.confirmed_at.slice(0, 16).replace('T', ' ')}</span>}
+                                  {tx.linked_order_number && <span>Order: {tx.linked_order_number}</span>}
+                                  {tx.delivery_number && <span>Delivery: {tx.delivery_number}</span>}
+                                  {tx.linked_listing_code && <span>Listing: {tx.linked_listing_code}</span>}
+                                  {tx.linked_project_code && <span>Project: {tx.linked_project_code}</span>}
+                                  {tx.widget_name && <span>Widget: {tx.widget_name}</span>}
+                                </div>
+                                {(tx.trigger_type || tx.trigger_payload || tx.notes) && (
+                                  <p>
+                                    {tx.trigger_type ? `Trigger: ${tx.trigger_type}` : ''}
+                                    {tx.trigger_payload ? ` (${tx.trigger_payload})` : ''}
+                                    {tx.notes ? `${tx.trigger_type ? ' · ' : ''}Notes: ${tx.notes}` : ''}
+                                  </p>
+                                )}
+                                {(safeEvidence || safeMap) && (
+                                  <div className="flex items-center gap-3">
+                                    {safeEvidence && (
+                                      <a
+                                        href={safeEvidence}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-[#B88B1E] dark:text-[#D4AF37] hover:underline inline-flex items-center gap-1"
+                                      >
+                                        <ExternalLink className="w-3 h-3" /> Evidence Link
+                                      </a>
+                                    )}
+                                    {safeMap && (
+                                      <a
+                                        href={safeMap}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="text-[#B88B1E] dark:text-[#D4AF37] hover:underline inline-flex items-center gap-1"
+                                      >
+                                        <ExternalLink className="w-3 h-3" /> Google Map Link
+                                      </a>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 

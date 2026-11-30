@@ -12,10 +12,16 @@ import {
   Award,
   Video,
   ExternalLink,
+  CheckCircle2,
+  Receipt,
 } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
 import { HARDSHIP_MATRIX } from '../data/masterData';
-import { buildPlatformInvestmentSeries, getPendingRecognitionUids } from '../lib/ledgerMath';
+import {
+  buildPlatformInvestmentSeries,
+  getPendingRecognitionUids,
+  resolveReceiptNumber,
+} from '../lib/ledgerMath';
 import { getEmbeddableVideoUrl, sanitizeExternalLink } from '../lib/mediaUtils';
 import { UserAvatar } from '../components/UserAvatar';
 import { InvestmentAnalyticsChart } from '../components/InvestmentAnalyticsChart';
@@ -41,6 +47,7 @@ export const HomeOverviewView: React.FC = () => {
     setInspectedUid,
     notifications,
     markNotificationRead,
+    confirmServiceLogReceipt,
   } = useAlirada();
 
   const [hideIntroVideo, setHideIntroVideo] = useState(false);
@@ -51,6 +58,18 @@ export const HomeOverviewView: React.FC = () => {
   );
   const embedUrl = getEmbeddableVideoUrl(systemConfig.intro_video_url);
   const unreadAlerts = notifications.filter((n) => !n.read);
+  const pendingServiceConfirmations = useMemo(
+    () =>
+      firebaseUser
+        ? serviceLogs.filter(
+            (l) =>
+              l.recipient_uid.toUpperCase() === currentProfile.universal_id.toUpperCase() &&
+              l.provider_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase() &&
+              l.confirmation_status === 'Pending Confirmation'
+          )
+        : [],
+    [firebaseUser, serviceLogs, currentProfile.universal_id]
+  );
   const pendingRecognitions = useMemo(
     () =>
       firebaseUser
@@ -262,9 +281,61 @@ export const HomeOverviewView: React.FC = () => {
         )}
       </section>
 
-      {/* Unread Notices & Pending Recognition Prompt */}
-      {(unreadAlerts.length > 0 || pendingRecognitions.length > 0) && (
+      {/* Unread Notices, Pending Service Confirmations (Receiver-Only) & Pending Recognitions */}
+      {(unreadAlerts.length > 0 ||
+        pendingRecognitions.length > 0 ||
+        pendingServiceConfirmations.length > 0) && (
         <section className="bg-white dark:bg-[#12151B] border border-amber-300/60 dark:border-amber-700/50 rounded-xl p-4 space-y-2.5">
+          {pendingServiceConfirmations.length > 0 && (
+            <div className="space-y-2 pb-2 border-b border-stone-200 dark:border-stone-800 text-xs">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-semibold text-amber-900 dark:text-amber-200 inline-flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                  Services Received Awaiting Your Confirmation ({pendingServiceConfirmations.length})
+                </span>
+                <span className="text-[11px] text-stone-500 dark:text-stone-400">
+                  Receiver-only confirmation unlocks provider points
+                </span>
+              </div>
+              <div className="divide-y divide-stone-100 dark:divide-stone-800">
+                {pendingServiceConfirmations.slice(0, 4).map((srv) => (
+                  <div
+                    key={srv.id}
+                    className="py-1.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <span className="font-mono-tabular text-emerald-700 dark:text-emerald-400 me-2">
+                        {resolveReceiptNumber(srv.receipt_number, srv.log_number)}
+                      </span>
+                      <span className="font-medium text-stone-900 dark:text-stone-100">
+                        {srv.service_type}
+                      </span>{' '}
+                      <span className="text-stone-500">
+                        from {srv.provider_uid} · {srv.hours}h × H{srv.hardship} (+{srv.final_score} pts)
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => confirmServiceLogReceipt(srv.id, 'Confirmed')}
+                        className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold"
+                      >
+                        Confirm Received
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => confirmServiceLogReceipt(srv.id, 'Disputed')}
+                        className="px-2 py-1 rounded border border-rose-400 text-rose-700 dark:text-rose-400"
+                      >
+                        Dispute
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {pendingRecognitions.length > 0 && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-stone-200 dark:border-stone-800 text-xs">
               <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
@@ -441,25 +512,39 @@ export const HomeOverviewView: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
-                {serviceLogs.slice(0, 6).map((log) => (
-                  <tr key={log.id} className="hover:bg-stone-50 dark:hover:bg-stone-900/40">
-                    <td className="py-2.5 pr-3">
-                      <UserAvatar universalId={log.provider_uid} showUid />
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      <p className="font-medium text-stone-900 dark:text-stone-100">{log.service_type}</p>
-                      <p className="text-[11px] text-stone-500 dark:text-stone-400 font-mono-tabular">
-                        {log.logged_date} · {log.hours}h × H{log.hardship}
-                      </p>
-                    </td>
-                    <td className="py-2.5 pr-3">
-                      <UserAvatar universalId={log.recipient_uid} showUid />
-                    </td>
-                    <td className="py-2.5 text-right font-mono-tabular font-semibold text-emerald-700 dark:text-emerald-400">
-                      +{log.final_score}
-                    </td>
-                  </tr>
-                ))}
+                {serviceLogs.slice(0, 6).map((log) => {
+                  const confStatus = log.confirmation_status || 'Confirmed';
+                  const rcp = resolveReceiptNumber(log.receipt_number, log.log_number);
+                  return (
+                    <tr key={log.id} className="hover:bg-stone-50 dark:hover:bg-stone-900/40">
+                      <td className="py-2.5 pr-3">
+                        <UserAvatar universalId={log.provider_uid} showUid />
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <p className="font-medium text-stone-900 dark:text-stone-100">{log.service_type}</p>
+                        <p className="text-[11px] text-stone-500 dark:text-stone-400 font-mono-tabular flex items-center gap-1.5 flex-wrap">
+                          <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400">
+                            <Receipt className="w-3 h-3" />
+                            {rcp}
+                          </span>
+                          <span>· {log.logged_date} · {log.hours}h × H{log.hardship} · {confStatus}</span>
+                        </p>
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <UserAvatar universalId={log.recipient_uid} showUid />
+                      </td>
+                      <td
+                        className={`py-2.5 text-right font-mono-tabular font-semibold ${
+                          confStatus === 'Confirmed'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : 'text-amber-700 dark:text-amber-400'
+                        }`}
+                      >
+                        +{log.final_score}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

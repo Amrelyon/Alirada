@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, ExternalLink, Flag, Link2, MapPin, Play, Power, Plus, Search, Trash2, X } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ExternalLink, Flag, Link2, MapPin, Play, Power, Plus, Receipt, Search, Trash2, X } from 'lucide-react';
 import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaContext';
-import { computeListingDemandCount } from '../lib/ledgerMath';
+import { computeListingDemandCount, resolveReceiptNumber } from '../lib/ledgerMath';
 import { getEmbeddableVideoUrl, normalizeMediaImageUrl } from '../lib/mediaUtils';
 import { Listing, Order, PaymentModel } from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
@@ -14,6 +14,7 @@ export const MarketplaceView: React.FC = () => {
     listings,
     projects,
     orders,
+    deliveries,
     systemConfig,
     setAuthModalOpen,
     pushToast,
@@ -488,26 +489,33 @@ export const MarketplaceView: React.FC = () => {
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500 dark:text-stone-400">
-                  <th className="py-2 pr-3 font-medium">Order #</th>
+                  <th className="py-2 pr-3 font-medium">Order &amp; Receipt #</th>
                   <th className="py-2 pr-3 font-medium">Listing</th>
                   <th className="py-2 pr-3 font-medium">C2P Ref & Pay Link</th>
                   <th className="py-2 pr-3 font-medium">Buyer</th>
                   <th className="py-2 pr-3 font-medium">Seller</th>
                   <th className="py-2 pr-3 text-right font-medium">Total</th>
                   <th className="py-2 pr-3 font-medium">Delivery Status</th>
-                  <th className="py-2 text-right font-medium">Actions</th>
+                  <th className="py-2 text-right font-medium">Receiver Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
                 {orders.map((ord) => {
                   const canConfirmDelivery =
                     ord.buyer_uid === currentProfile.universal_id &&
+                    ord.buyer_uid !== ord.seller_uid &&
                     ord.delivery_status === 'Awaiting';
+                  const receiptNo = resolveReceiptNumber(ord.receipt_number, ord.order_number);
+                  const linkedDelivery = deliveries.find((d) => d.order_id === ord.id);
                   return (
                     <tr key={ord.id}>
                       <td className="py-3 pr-3 font-mono-tabular">
                         <span className="block text-stone-900 dark:text-stone-100">{ord.order_number}</span>
-                        <span className="text-[11px] text-stone-500">{ord.order_date}</span>
+                        <span className="inline-flex items-center gap-1 text-[11px] text-[#B88B1E] dark:text-[#D4AF37]">
+                          <Receipt className="w-3 h-3 shrink-0" />
+                          {receiptNo}
+                        </span>
+                        <span className="block text-[11px] text-stone-500">{ord.order_date}</span>
                       </td>
                       <td className="py-3 pr-3 font-mono-tabular">
                         {ord.listing_code} × {ord.quantity} ({ord.payment_model})
@@ -564,12 +572,17 @@ export const MarketplaceView: React.FC = () => {
                         >
                           {ord.delivery_status}
                         </span>
+                        {linkedDelivery && (
+                          <p className="text-[11px] font-mono-tabular text-stone-500">
+                            {linkedDelivery.delivery_number} ({resolveReceiptNumber(linkedDelivery.receipt_number, linkedDelivery.delivery_number)})
+                          </p>
+                        )}
                         {ord.rejection_reason && (
                           <p className="text-[11px] text-stone-500">{ord.rejection_reason}</p>
                         )}
                       </td>
                       <td className="py-3 text-right space-x-2">
-                        {canConfirmDelivery && (
+                        {canConfirmDelivery ? (
                           <button
                             type="button"
                             onClick={() => setDeliveryModalOrder(ord)}
@@ -577,7 +590,9 @@ export const MarketplaceView: React.FC = () => {
                           >
                             Confirm / Reject
                           </button>
-                        )}
+                        ) : ord.delivery_status === 'Awaiting' ? (
+                          <span className="text-[11px] text-stone-400">Buyer ({ord.buyer_uid}) confirms</span>
+                        ) : null}
                         <button
                           type="button"
                           onClick={() => setReportModalTarget({ type: 'Order', id: ord.order_number })}
@@ -874,9 +889,14 @@ export const MarketplaceView: React.FC = () => {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
           <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl max-w-md w-full p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-stone-200 dark:border-stone-800 pb-3">
-              <h3 className="font-cinzel text-lg font-bold text-stone-900 dark:text-stone-100">
-                Confirm Delivery ({deliveryModalOrder.order_number})
-              </h3>
+              <div>
+                <h3 className="font-cinzel text-lg font-bold text-stone-900 dark:text-stone-100">
+                  Confirm Delivery ({deliveryModalOrder.order_number})
+                </h3>
+                <p className="text-[11px] font-mono-tabular text-stone-500">
+                  Receipt: {resolveReceiptNumber(deliveryModalOrder.receipt_number, deliveryModalOrder.order_number)} · Receiver Only ({deliveryModalOrder.buyer_uid})
+                </p>
+              </div>
               <button onClick={() => setDeliveryModalOrder(null)} className="p-1 text-stone-500">
                 <X className="w-5 h-5" />
               </button>

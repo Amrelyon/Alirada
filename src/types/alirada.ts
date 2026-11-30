@@ -9,6 +9,7 @@ export type UserStatus = 'Active' | 'Warning' | 'Frozen' | 'Blocked';
 export type ImageVerifiedStatus = 'Pending' | 'Verified' | 'Flagged';
 export type ObligationStatus = 'None' | 'HasObligations';
 export type PaymentModel = 'One-Time' | 'Monthly Installment' | 'Monthly Subscription';
+export type VisibilityScope = 'hidden' | 'public' | 'recognizers';
 
 export interface LegacyBeneficiary {
   uid: string;
@@ -41,6 +42,8 @@ export interface AliradaProfile {
   video_verified_at?: string;
   video_verified_by_uid?: string;
   video_call_room_url?: string;
+  contact_visibility?: VisibilityScope;
+  messaging_visibility?: VisibilityScope;
   created_at: string;
   // Private fields (hydrated only for owner or admin from profiles_private)
   email?: string;
@@ -56,9 +59,33 @@ export interface AliradaProfile {
   charity_grant_config?: CharityGrantConfig;
 }
 
+export interface ProfileContactRecord {
+  id: string;
+  uid: string;
+  universal_id: string;
+  contact_visibility: VisibilityScope;
+  contact_info: string;
+  authorized_viewer_auth_uids?: string[];
+  updated_at?: string;
+}
+
+export interface DirectMessage {
+  id: string;
+  message_code: string;
+  sender_uid: string;
+  sender_auth_uid: string;
+  recipient_uid: string;
+  recipient_auth_uid: string;
+  subject: string;
+  body: string;
+  read: boolean;
+  created_at: string;
+}
+
 export interface ServiceLog {
   id: string;
   log_number: string;
+  receipt_number?: string;
   logged_date: string;
   provider_uid: string;
   provider_auth_uid: string;
@@ -74,12 +101,16 @@ export interface ServiceLog {
   entity_type?: EntityType;
   created_by_delegate_id?: string;
   daily_exceed_flag: boolean;
+  confirmation_status?: 'Pending Confirmation' | 'Confirmed' | 'Disputed';
+  confirmed_by_uid?: string;
+  confirmed_at?: string;
   created_at: string;
 }
 
 export interface RequestedServantLog {
   id: string;
   request_number: string;
+  receipt_number?: string;
   logged_date: string;
   requested_servant_uid: string;
   requester_uid: string;
@@ -283,6 +314,7 @@ export interface EmploymentPosting {
 export interface Order {
   id: string;
   order_number: string;
+  receipt_number?: string;
   order_date: string;
   buyer_uid: string;
   buyer_auth_uid: string;
@@ -311,6 +343,7 @@ export interface Order {
 export interface Delivery {
   id: string;
   delivery_number: string;
+  receipt_number?: string;
   order_id: string;
   receiver_uid: string;
   receiver_auth_uid: string;
@@ -327,6 +360,7 @@ export interface Delivery {
 export interface Investment {
   id: string;
   investment_code: string;
+  receipt_number?: string;
   investor_uid: string;
   investor_auth_uid: string;
   project_id?: string;
@@ -347,6 +381,7 @@ export interface Investment {
 export interface PointExchange {
   id: string;
   exchange_code: string;
+  receipt_number?: string;
   buyer_uid?: string;
   buyer_auth_uid?: string;
   seller_uid: string;
@@ -371,6 +406,7 @@ export type TriggerType =
   | 'Manual Verification Request';
 
 export interface C2PSettlementRecord {
+  receipt_number?: string;
   payer_uid: string;
   payer_auth_uid: string;
   payer_email?: string;
@@ -383,6 +419,7 @@ export interface C2PSettlementRecord {
 export interface TransactionRef {
   id: string;
   ref_code: string;
+  receipt_number?: string;
   ref_type: 'P2P' | 'C2P';
   issuer_uid: string;
   issuer_auth_uid: string;
@@ -419,6 +456,7 @@ export interface BatchRecipient {
 export interface BatchPayment {
   id: string;
   batch_code: string;
+  receipt_number?: string;
   creator_uid: string;
   creator_auth_uid: string;
   batch_name: string;

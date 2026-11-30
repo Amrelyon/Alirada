@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Award, Plus, Search, Shield, User, Users, Vote } from 'lucide-react';
+import { Award, CheckCircle2, Lock, Mail, MessageSquare, Plus, Search, Send, Shield, User, Users, Vote } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
 import { getPendingRecognitionUids } from '../lib/ledgerMath';
 import { LegacyBeneficiary } from '../types/alirada';
@@ -8,6 +8,7 @@ import { UserAvatar } from '../components/UserAvatar';
 export const GovernancePeopleView: React.FC = () => {
   const {
     firebaseUser,
+    isAdmin,
     currentProfile,
     profiles,
     metricsMap,
@@ -19,15 +20,26 @@ export const GovernancePeopleView: React.FC = () => {
     pointExchanges,
     recognitionVotes,
     governanceDelegates,
+    directMessages,
+    canViewContact,
+    canMessageUser,
+    sendDirectMessage,
+    markDirectMessageRead,
     saveGovernanceDelegate,
     voteForCeo,
     saveLegacyProtocol,
     setInspectedUid,
   } = useAlirada();
 
-  const [subTab, setSubTab] = useState<'people' | 'governance' | 'legacy'>('people');
+  const [subTab, setSubTab] = useState<'people' | 'messages' | 'governance' | 'legacy'>('people');
   const [search, setSearch] = useState('');
   const [lookupUid, setLookupUid] = useState('');
+
+  // Direct Messaging State
+  const [msgRecipientUid, setMsgRecipientUid] = useState('');
+  const [msgSubject, setMsgSubject] = useState('');
+  const [msgBody, setMsgBody] = useState('');
+  const [sendingMsg, setSendingMsg] = useState(false);
 
   // Governance Delegation Form
   const [govScope, setGovScope] = useState<'INSTITUTIONAL' | 'PLATFORM'>('INSTITUTIONAL');
@@ -109,6 +121,47 @@ export const GovernancePeopleView: React.FC = () => {
     await saveLegacyProtocol(Number(absentDays), successorEmail, beneficiaries);
   };
 
+  const myMessages = useMemo(() => {
+    const myUid = currentProfile.universal_id.toUpperCase();
+    return directMessages.filter(
+      (m) =>
+        m.sender_uid.toUpperCase() === myUid ||
+        m.recipient_uid.toUpperCase() === myUid ||
+        isAdmin
+    );
+  }, [directMessages, currentProfile.universal_id, isAdmin]);
+
+  const unreadInboxCount = useMemo(() => {
+    const myUid = currentProfile.universal_id.toUpperCase();
+    return directMessages.filter(
+      (m) => m.recipient_uid.toUpperCase() === myUid && !m.read
+    ).length;
+  }, [directMessages, currentProfile.universal_id]);
+
+  const selectedMsgRecipientProfile = useMemo(() => {
+    const clean = msgRecipientUid.trim().toUpperCase();
+    return profiles.find((p) => p.universal_id.toUpperCase() === clean);
+  }, [profiles, msgRecipientUid]);
+
+  const handleSendDirectMessage = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (sendingMsg || !msgRecipientUid.trim() || !msgBody.trim()) return;
+    setSendingMsg(true);
+    try {
+      const ok = await sendDirectMessage(
+        msgRecipientUid.trim().toUpperCase(),
+        msgSubject.trim() || 'Direct Message',
+        msgBody.trim()
+      );
+      if (ok) {
+        setMsgSubject('');
+        setMsgBody('');
+      }
+    } finally {
+      setSendingMsg(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -117,14 +170,15 @@ export const GovernancePeopleView: React.FC = () => {
             People Ledger & Governance
           </h1>
           <p className="text-xs text-stone-500 dark:text-stone-400">
-            Click any member avatar to inspect full ledger stats, recognition audit, and legacy rules
+            Click any member avatar to inspect ledger stats, contact privacy, messaging, recognition audit, and legacy rules
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-lg self-start">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-stone-100 dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-lg self-start">
           {(
             [
               ['people', `People Ledger (${profiles.length})`],
+              ['messages', `Direct Messages${unreadInboxCount > 0 ? ` (${unreadInboxCount})` : ''}`],
               ['governance', 'Delegation & CEO Voting'],
               ['legacy', 'Legacy & Absent Protocol'],
             ] as const
@@ -227,6 +281,7 @@ export const GovernancePeopleView: React.FC = () => {
                   <th className="py-2 pr-3 font-medium">Member</th>
                   <th className="py-2 pr-3 font-medium">Entity Type</th>
                   <th className="py-2 pr-3 font-medium">Tier</th>
+                  <th className="py-2 pr-3 font-medium">Contact &amp; Messaging</th>
                   <th className="py-2 pr-3 text-right font-medium">Hours</th>
                   <th className="py-2 pr-3 text-right font-medium">Avg Hardship</th>
                   <th className="py-2 pr-3 text-right font-medium">Recognition</th>
@@ -239,6 +294,10 @@ export const GovernancePeopleView: React.FC = () => {
               <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
                 {filteredProfiles.map((p) => {
                   const m = metricsMap[p.universal_id];
+                  const contactVisible = canViewContact(p);
+                  const messageAllowed = canMessageUser(p);
+                  const cVis = p.contact_visibility || 'hidden';
+                  const mVis = p.messaging_visibility || 'hidden';
                   return (
                     <tr key={p.id} className="hover:bg-stone-50 dark:hover:bg-stone-900/40">
                       <td className="py-3 pr-3">
@@ -247,6 +306,32 @@ export const GovernancePeopleView: React.FC = () => {
                       <td className="py-3 pr-3 text-stone-600 dark:text-stone-300">{p.entity_type}</td>
                       <td className="py-3 pr-3 text-[#B88B1E] dark:text-[#D4AF37] font-medium">
                         {m?.service_tier || 'Initiate'}
+                      </td>
+                      <td className="py-3 pr-3 space-y-0.5">
+                        {contactVisible && p.contact_info ? (
+                          <span className="block text-stone-800 dark:text-stone-200 max-w-[180px] truncate" title={p.contact_info}>
+                            {p.contact_info}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-stone-400">
+                            <Lock className="w-3 h-3" /> Contact: {cVis}
+                          </span>
+                        )}
+                        <div className="flex items-center gap-2 text-[10px] text-stone-500">
+                          <span>Msg: {mVis}</span>
+                          {messageAllowed && p.universal_id !== currentProfile.universal_id && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setMsgRecipientUid(p.universal_id);
+                                setSubTab('messages');
+                              }}
+                              className="text-[#B88B1E] dark:text-[#D4AF37] hover:underline font-medium"
+                            >
+                              Message
+                            </button>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 pr-3 text-right font-mono-tabular">{m?.hours_served ?? 0}h</td>
                       <td className="py-3 pr-3 text-right font-mono-tabular">{m?.average_hardship ?? 0}</td>
@@ -270,6 +355,170 @@ export const GovernancePeopleView: React.FC = () => {
             </table>
           </div>
         </div>
+        </div>
+      )}
+
+      {subTab === 'messages' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={handleSendDirectMessage}
+            className="lg:col-span-5 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4 text-xs"
+          >
+            <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+              <Mail className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+              Send Privacy-Verified Direct Message
+            </h2>
+            <p className="text-stone-500 dark:text-stone-400 leading-relaxed">
+              Every member chooses whether their Contact Details and Direct Messaging are <strong className="text-stone-800 dark:text-stone-200">Hidden</strong>, <strong className="text-stone-800 dark:text-stone-200">Recognizers Only</strong>, or <strong className="text-stone-800 dark:text-stone-200">Public</strong>. Platform Administrators always retain full read &amp; messaging access for safety oversight.
+            </p>
+            <div>
+              <label className="block font-medium mb-1">Recipient UID</label>
+              <select
+                value={msgRecipientUid}
+                onChange={(e) => setMsgRecipientUid(e.target.value)}
+                required
+                className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              >
+                <option value="">Select member UID...</option>
+                {profiles
+                  .filter((p) => p.universal_id !== currentProfile.universal_id)
+                  .map((p) => {
+                    const allowed = canMessageUser(p);
+                    const vis = p.messaging_visibility || 'hidden';
+                    return (
+                      <option key={p.id} value={p.universal_id} disabled={!allowed}>
+                        {p.universal_id} — {p.full_name} (Msg: {vis}{!allowed ? ' · Blocked' : ''})
+                      </option>
+                    );
+                  })}
+              </select>
+              {selectedMsgRecipientProfile && (
+                <p className="mt-1 text-[11px] text-stone-500">
+                  Messaging Policy: <strong className="uppercase">{selectedMsgRecipientProfile.messaging_visibility || 'hidden'}</strong>
+                  {canMessageUser(selectedMsgRecipientProfile)
+                    ? isAdmin && (selectedMsgRecipientProfile.messaging_visibility || 'hidden') === 'hidden'
+                      ? ' · Permitted via Admin Oversight'
+                      : ' · Permitted'
+                    : ' · Restricted by member privacy setting'}
+                </p>
+              )}
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Subject</label>
+              <input
+                type="text"
+                value={msgSubject}
+                onChange={(e) => setMsgSubject(e.target.value)}
+                placeholder="Order inquiry, service coordination..."
+                className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Message</label>
+              <textarea
+                rows={4}
+                required
+                value={msgBody}
+                onChange={(e) => setMsgBody(e.target.value)}
+                placeholder="Write a direct message..."
+                className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={
+                sendingMsg ||
+                !msgRecipientUid ||
+                (selectedMsgRecipientProfile ? !canMessageUser(selectedMsgRecipientProfile) : false)
+              }
+              className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-40 inline-flex items-center justify-center gap-1.5"
+            >
+              <Send className="w-3.5 h-3.5" />
+              {sendingMsg ? 'Sending...' : 'Send Direct Message'}
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+                <MessageSquare className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                Direct Message Threads ({myMessages.length})
+              </h2>
+              {isAdmin && (
+                <span className="text-[11px] font-medium text-[#B88B1E] dark:text-[#D4AF37]">
+                  Admin Full Oversight View Active
+                </span>
+              )}
+            </div>
+            {myMessages.length === 0 ? (
+              <p className="text-xs text-stone-500">
+                No direct messages yet. Respecting member Contact &amp; Messaging visibility settings.
+              </p>
+            ) : (
+              <div className="divide-y divide-stone-100 dark:divide-stone-800/70 text-xs max-h-[540px] overflow-y-auto">
+                {myMessages.map((msg) => {
+                  const isRecipient =
+                    msg.recipient_uid.toUpperCase() === currentProfile.universal_id.toUpperCase();
+                  return (
+                    <div key={msg.id} className="py-3.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 font-mono-tabular">
+                          <button
+                            type="button"
+                            onClick={() => setInspectedUid(msg.sender_uid)}
+                            className="notranslate text-[#B88B1E] dark:text-[#D4AF37] font-semibold hover:underline"
+                          >
+                            {msg.sender_uid}
+                          </button>
+                          <span className="text-stone-400">→</span>
+                          <button
+                            type="button"
+                            onClick={() => setInspectedUid(msg.recipient_uid)}
+                            className="notranslate text-[#B88B1E] dark:text-[#D4AF37] font-semibold hover:underline"
+                          >
+                            {msg.recipient_uid}
+                          </button>
+                          <span className="text-stone-500">
+                            · {msg.created_at.slice(0, 16).replace('T', ' ')}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {isRecipient && !msg.read ? (
+                            <button
+                              type="button"
+                              onClick={() => markDirectMessageRead(msg.id)}
+                              className="px-2 py-0.5 rounded bg-emerald-600 text-white text-[11px] font-medium inline-flex items-center gap-1"
+                            >
+                              <CheckCircle2 className="w-3 h-3" /> Mark Read
+                            </button>
+                          ) : (
+                            <span className="text-[11px] text-stone-400">
+                              {msg.read ? 'Read' : 'Unread'}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const replyTarget = isRecipient ? msg.sender_uid : msg.recipient_uid;
+                              setMsgRecipientUid(replyTarget);
+                              setMsgSubject(msg.subject.startsWith('Re:') ? msg.subject : `Re: ${msg.subject}`);
+                            }}
+                            className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] hover:underline font-medium"
+                          >
+                            Reply
+                          </button>
+                        </div>
+                      </div>
+                      <p className="font-semibold text-stone-900 dark:text-stone-100">{msg.subject}</p>
+                      <p className="text-stone-700 dark:text-stone-300 leading-relaxed whitespace-pre-wrap">
+                        {msg.body}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

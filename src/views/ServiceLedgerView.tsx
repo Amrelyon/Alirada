@@ -1,13 +1,25 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Search, Flag, Award, ThumbsUp, AlertTriangle, X, User } from 'lucide-react';
+import {
+  AlertCircle,
+  Search,
+  Flag,
+  Award,
+  ThumbsUp,
+  AlertTriangle,
+  X,
+  User,
+  CheckCircle2,
+  Receipt,
+} from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
 import { HARDSHIP_MATRIX, UNIVERSAL_SERVICES_MASTER_LIST } from '../data/masterData';
-import { hasDealtWithUid } from '../lib/ledgerMath';
+import { hasDealtWithUid, resolveReceiptNumber } from '../lib/ledgerMath';
 import { UserAvatar } from '../components/UserAvatar';
 import { ServiceLog } from '../types/alirada';
 
 export const ServiceLedgerView: React.FC = () => {
   const {
+    firebaseUser,
     currentProfile,
     profiles,
     metricsMap,
@@ -21,6 +33,7 @@ export const ServiceLedgerView: React.FC = () => {
     systemConfig,
     logService,
     logRequestedServant,
+    confirmServiceLogReceipt,
     castRecognitionVote,
     setInspectedUid,
     setReportModalTarget,
@@ -206,12 +219,26 @@ export const ServiceLedgerView: React.FC = () => {
     return serviceLogs.filter(
       (l) =>
         l.log_number.toLowerCase().includes(q) ||
+        resolveReceiptNumber(l.receipt_number, l.log_number).toLowerCase().includes(q) ||
         l.provider_uid.toLowerCase().includes(q) ||
         l.recipient_uid.toLowerCase().includes(q) ||
         l.service_type.toLowerCase().includes(q) ||
         (l.project_context || '').toLowerCase().includes(q)
     );
   }, [serviceLogs, historySearch]);
+
+  const pendingConfirmationsForMe = useMemo(
+    () =>
+      firebaseUser
+        ? serviceLogs.filter(
+            (l) =>
+              l.recipient_uid.toUpperCase() === currentProfile.universal_id.toUpperCase() &&
+              l.provider_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase() &&
+              l.confirmation_status === 'Pending Confirmation'
+          )
+        : [],
+    [firebaseUser, serviceLogs, currentProfile.universal_id]
+  );
 
   const myMetrics = metricsMap[currentProfile.universal_id];
 
@@ -274,6 +301,68 @@ export const ServiceLedgerView: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Receiver-Only Service Confirmation Inbox */}
+      {pendingConfirmationsForMe.length > 0 && (
+        <div className="bg-white dark:bg-[#12151B] border border-amber-300/70 dark:border-amber-700/60 rounded-xl p-5 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+              <h2 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                Service Confirmations Awaiting Your Receiver Approval ({pendingConfirmationsForMe.length})
+              </h2>
+            </div>
+            <span className="text-[11px] text-stone-500 dark:text-stone-400">
+              Receiver-only verification: points credit only after you confirm receipt.
+            </span>
+          </div>
+          <div className="divide-y divide-stone-100 dark:divide-stone-800/70">
+            {pendingConfirmationsForMe.map((log) => (
+              <div
+                key={log.id}
+                className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+              >
+                <div className="space-y-0.5">
+                  <p className="font-medium text-stone-900 dark:text-stone-100 flex items-center gap-2 flex-wrap">
+                    <span className="font-mono-tabular text-emerald-700 dark:text-emerald-400">
+                      {resolveReceiptNumber(log.receipt_number, log.log_number)}
+                    </span>
+                    <span className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37]">
+                      {log.log_number}
+                    </span>
+                    <span>{log.service_type}</span>
+                    <span className="text-stone-500">
+                      ({log.hours}h × H{log.hardship} = +{log.final_score} pts)
+                    </span>
+                  </p>
+                  <div className="flex items-center gap-2 text-stone-500 dark:text-stone-400 flex-wrap">
+                    <span>From Provider:</span>
+                    <UserAvatar universalId={log.provider_uid} showName showUid />
+                    <span>· {log.logged_date}</span>
+                    {log.notes && <span>· {log.notes}</span>}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => confirmServiceLogReceipt(log.id, 'Confirmed')}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold hover:bg-emerald-700"
+                  >
+                    Confirm Received
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => confirmServiceLogReceipt(log.id, 'Disputed')}
+                    className="px-3 py-1.5 rounded-lg border border-rose-400/60 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10 font-medium"
+                  >
+                    Dispute
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {tab === 'service' && (
         <form
@@ -592,7 +681,7 @@ export const ServiceLedgerView: React.FC = () => {
               <table className="w-full text-left text-xs">
                 <thead>
                   <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500 dark:text-stone-400">
-                    <th className="py-2 pr-3 font-medium">Request #</th>
+                    <th className="py-2 pr-3 font-medium">Request # / Receipt #</th>
                     <th className="py-2 pr-3 font-medium">Servant</th>
                     <th className="py-2 pr-3 font-medium">Requester</th>
                     <th className="py-2 pr-3 font-medium">Ref Log</th>
@@ -603,7 +692,12 @@ export const ServiceLedgerView: React.FC = () => {
                 <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
                   {deductionLogs.map((d) => (
                     <tr key={d.id}>
-                      <td className="py-2.5 pr-3 font-mono-tabular">{d.request_number}</td>
+                      <td className="py-2.5 pr-3 font-mono-tabular">
+                        <span className="block">{d.request_number}</span>
+                        <span className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                          {resolveReceiptNumber(d.receipt_number, d.request_number)}
+                        </span>
+                      </td>
                       <td className="py-2.5 pr-3">
                         <UserAvatar universalId={d.requested_servant_uid} showUid />
                       </td>
@@ -670,7 +764,7 @@ export const ServiceLedgerView: React.FC = () => {
                   type="text"
                   value={historySearch}
                   onChange={(e) => setHistorySearch(e.target.value)}
-                  placeholder="Search log #, UID, service, project..."
+                  placeholder="Search receipt #, log #, UID, service, project..."
                   className="w-full ps-9 pe-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
                 />
               </div>
@@ -681,13 +775,13 @@ export const ServiceLedgerView: React.FC = () => {
             <table className="w-full text-start text-xs">
               <thead>
                 <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500 dark:text-stone-400">
-                  <th className="py-2 pe-3 font-medium">Log # / Date</th>
+                  <th className="py-2 pe-3 font-medium">Log # / Receipt #</th>
                   <th className="py-2 pe-3 font-medium">Provider (UID Profile)</th>
                   <th className="py-2 pe-3 font-medium">Recipient (UID Profile)</th>
-                  <th className="py-2 pe-3 font-medium">Service & Context</th>
+                  <th className="py-2 pe-3 font-medium">Service &amp; Confirmation</th>
                   <th className="py-2 pe-3 text-end font-medium">Hrs × H</th>
                   <th className="py-2 pe-3 text-end font-medium">Score</th>
-                  <th className="py-2 text-end font-medium">Recognition & Audit</th>
+                  <th className="py-2 text-end font-medium">Actions &amp; Audit</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
@@ -695,11 +789,22 @@ export const ServiceLedgerView: React.FC = () => {
                   const canRecognizeRow =
                     hasDealtWithParticipant(log.provider_uid) ||
                     hasDealtWithParticipant(log.recipient_uid);
+                  const confStatus = log.confirmation_status || 'Confirmed';
+                  const rcp = resolveReceiptNumber(log.receipt_number, log.log_number);
+                  const canReceiverConfirmRow =
+                    firebaseUser &&
+                    log.recipient_uid.toUpperCase() === currentProfile.universal_id.toUpperCase() &&
+                    log.provider_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase() &&
+                    confStatus === 'Pending Confirmation';
                   return (
                     <tr key={log.id} className="hover:bg-stone-50 dark:hover:bg-stone-900/40">
                       <td className="py-3 pe-3 font-mono-tabular whitespace-nowrap">
                         <span className="block text-stone-900 dark:text-stone-100">{log.log_number}</span>
-                        <span className="text-[11px] text-stone-500">{log.logged_date}</span>
+                        <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400">
+                          <Receipt className="w-3 h-3" />
+                          {rcp}
+                        </span>
+                        <span className="block text-[11px] text-stone-500">{log.logged_date}</span>
                       </td>
                       <td className="py-3 pe-3">
                         <UserAvatar universalId={log.provider_uid} showName showUid />
@@ -709,6 +814,18 @@ export const ServiceLedgerView: React.FC = () => {
                       </td>
                       <td className="py-3 pe-3 max-w-xs">
                         <p className="font-medium text-stone-900 dark:text-stone-100">{log.service_type}</p>
+                        <p
+                          className={`text-[11px] font-medium ${
+                            confStatus === 'Confirmed'
+                              ? 'text-emerald-700 dark:text-emerald-400'
+                              : confStatus === 'Disputed'
+                                ? 'text-rose-700 dark:text-rose-400'
+                                : 'text-amber-700 dark:text-amber-400'
+                          }`}
+                        >
+                          {confStatus}
+                          {log.confirmed_by_uid ? ` · Receiver: ${log.confirmed_by_uid}` : ''}
+                        </p>
                         {log.project_context && (
                           <p className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] truncate">
                             {log.project_context}
@@ -728,11 +845,40 @@ export const ServiceLedgerView: React.FC = () => {
                       <td className="py-3 pe-3 text-end font-mono-tabular whitespace-nowrap">
                         {log.hours}h × {log.hardship}
                       </td>
-                      <td className="py-3 pe-3 text-end font-mono-tabular font-semibold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
+                      <td
+                        className={`py-3 pe-3 text-end font-mono-tabular font-semibold whitespace-nowrap ${
+                          confStatus === 'Confirmed'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : confStatus === 'Disputed'
+                              ? 'text-rose-700 dark:text-rose-400 line-through'
+                              : 'text-amber-700 dark:text-amber-400'
+                        }`}
+                      >
                         +{log.final_score}
+                        {confStatus === 'Pending Confirmation' && (
+                          <span className="block text-[10px] font-normal">Pending</span>
+                        )}
                       </td>
                       <td className="py-3 text-end whitespace-nowrap">
-                        <div className="inline-flex items-center justify-end gap-1.5">
+                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                          {canReceiverConfirmRow && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => confirmServiceLogReceipt(log.id, 'Confirmed')}
+                                className="px-2.5 py-1 text-[11px] font-semibold rounded-md bg-emerald-600 text-white hover:bg-emerald-700"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => confirmServiceLogReceipt(log.id, 'Disputed')}
+                                className="px-2 py-1 text-[11px] font-medium rounded-md border border-rose-400 text-rose-700 dark:text-rose-400"
+                              >
+                                Dispute
+                              </button>
+                            </>
+                          )}
                           {canRecognizeRow && (
                             <button
                               type="button"

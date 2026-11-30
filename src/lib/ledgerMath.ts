@@ -1,6 +1,7 @@
 import {
   AliradaProfile,
   BatchPayment,
+  Delivery,
   Investment,
   LedgerMetrics,
   Listing,
@@ -13,6 +14,25 @@ import {
   SystemConfigState,
   TransactionRef,
 } from '../types/alirada';
+
+export function generateReceiptNumber(prefix = 'RCP'): string {
+  const now = new Date();
+  const y = now.getFullYear().toString().slice(-2);
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  const rand = Math.random().toString(36).slice(2, 8).toUpperCase();
+  return `${prefix}-${y}${m}${d}-${rand}`;
+}
+
+export function resolveReceiptNumber(
+  explicit?: string,
+  fallbackCode?: string,
+  suffix?: string
+): string {
+  if (explicit && explicit.trim().length > 0) return explicit.trim();
+  const cleanCode = (fallbackCode || 'TXN').replace(/[^A-Z0-9-]/gi, '').toUpperCase();
+  return `RCP-${cleanCode}${suffix ? `-${suffix}` : ''}`;
+}
 
 export function deriveServiceTier(scoreEarned: number, upwardVotes: number): string {
   const weighted = scoreEarned + upwardVotes * 25;
@@ -61,20 +81,23 @@ export function computeUserLedgerMetrics(
   const uidNorm = normUid(uid);
 
   const givenLogs = serviceLogs.filter((l) => normUid(l.provider_uid) === uidNorm);
+  const confirmedGivenLogs = givenLogs.filter(
+    (l) => l.confirmation_status !== 'Pending Confirmation' && l.confirmation_status !== 'Disputed'
+  );
   const receivedLogs = serviceLogs.filter((l) => normUid(l.recipient_uid) === uidNorm);
-  const services_given = givenLogs.length;
-  const hours_served = givenLogs.reduce((acc, l) => acc + (Number(l.hours) || 0), 0);
+  const services_given = confirmedGivenLogs.length;
+  const hours_served = confirmedGivenLogs.reduce((acc, l) => acc + (Number(l.hours) || 0), 0);
   const score_earned = round2(
-    givenLogs.reduce((acc, l) => acc + (Number(l.final_score) || 0), 0)
+    confirmedGivenLogs.reduce((acc, l) => acc + (Number(l.final_score) || 0), 0)
   );
   const today_hours = givenLogs
-    .filter((l) => l.logged_date === todayIsoDate)
+    .filter((l) => l.logged_date === todayIsoDate && l.confirmation_status !== 'Disputed')
     .reduce((acc, l) => acc + (Number(l.hours) || 0), 0);
 
   const average_hardship =
     services_given > 0
       ? round2(
-          givenLogs.reduce((acc, l) => acc + (Number(l.hardship) || 0), 0) / services_given
+          confirmedGivenLogs.reduce((acc, l) => acc + (Number(l.hardship) || 0), 0) / services_given
         )
       : 0;
 
@@ -287,7 +310,11 @@ export interface RecognitionSimilarityMatch {
   identicalPct: number;
   overlapOfTargetPct: number;
   sharedUids: string[];
+  sharedIncomingUids: string[];
+  sharedOutgoingUids: string[];
+  mutualReciprocal: boolean;
   otherTotalRecognizers: number;
+  otherTotalOutgoing: number;
 }
 
 export interface RecognitionIntegrityResult {
@@ -296,6 +323,10 @@ export interface RecognitionIntegrityResult {
   uniqueExclusiveCount: number;
   uniquenessPct: number;
   recognizerUids: string[];
+  recognizedUids: string[];
+  mutualUids: string[];
+  combinedPeerUids: string[];
+  sharedEdgePeerUids: string[];
   topMatches: RecognitionSimilarityMatch[];
   highestSimilarityPct: number;
 }
@@ -307,51 +338,100 @@ export function computeRecognitionIntegrity(
   const normalizedTarget = targetUid.trim().toUpperCase();
   const byTarget = new Map<string, Set<string>>();
   const recognizerTargets = new Map<string, Set<string>>();
+  const allUids = new Set<string>();
 
   for (const v of recognitionVotes) {
     const t = v.target_uid.trim().toUpperCase();
     const r = v.recognizer_uid.trim().toUpperCase();
+    if (!t || !r) continue;
+    allUids.add(t);
+    allUids.add(r);
     if (!byTarget.has(t)) byTarget.set(t, new Set());
     byTarget.get(t)!.add(r);
     if (!recognizerTargets.has(r)) recognizerTargets.set(r, new Set());
     recognizerTargets.get(r)!.add(t);
   }
 
-  const targetSet = byTarget.get(normalizedTarget) || new Set<string>();
-  const recognizerUids = Array.from(targetSet);
+  const targetIncomingSet = byTarget.get(normalizedTarget) || new Set<string>();
+  const targetOutgoingSet = recognizerTargets.get(normalizedTarget) || new Set<string>();
+
+  const recognizerUids = Array.from(targetIncomingSet);
+  const recognizedUids = Array.from(targetOutgoingSet);
+  const mutualUids = recognizerUids.filter((u) => targetOutgoingSet.has(u));
+  const mutualSet = new Set(mutualUids);
+  const combinedPeerUids = Array.from(new Set([...recognizerUids, ...recognizedUids]));
+
   const totalVotes = recognitionVotes.filter(
     (v) => v.target_uid.trim().toUpperCase() === normalizedTarget
   ).length;
 
+  // Uniqueness checks BOTH incoming recognizers AND outgoing recognized peers:
+  // If recognizer and recognized share each other (mutual A <-> B) OR a peer connects to any other UID
+  // across incoming or outgoing recognition edges, that edge is NOT exclusively unique to targetUid.
   let uniqueExclusiveCount = 0;
-  for (const rUid of recognizerUids) {
-    const targetsCount = recognizerTargets.get(rUid)?.size || 0;
-    if (targetsCount <= 1) uniqueExclusiveCount += 1;
+  const sharedEdgePeerUids: string[] = [];
+  for (const pUid of combinedPeerUids) {
+    const isMutual = mutualSet.has(pUid);
+    const otherOutgoing = Array.from(recognizerTargets.get(pUid) || []).filter(
+      (t) => t !== normalizedTarget
+    );
+    const otherIncoming = Array.from(byTarget.get(pUid) || []).filter(
+      (r) => r !== normalizedTarget
+    );
+    if (!isMutual && otherOutgoing.length === 0 && otherIncoming.length === 0) {
+      uniqueExclusiveCount += 1;
+    } else {
+      sharedEdgePeerUids.push(pUid);
+    }
   }
 
   const uniquenessPct =
-    recognizerUids.length > 0
-      ? Math.round((uniqueExclusiveCount / recognizerUids.length) * 100)
+    combinedPeerUids.length > 0
+      ? Math.round((uniqueExclusiveCount / combinedPeerUids.length) * 100)
       : 100;
 
   const topMatches: RecognitionSimilarityMatch[] = [];
-  for (const [otherUid, otherSet] of byTarget.entries()) {
-    if (otherUid === normalizedTarget || otherSet.size === 0 || targetSet.size === 0) continue;
-    const sharedUids = recognizerUids.filter((r) => otherSet.has(r));
+  for (const otherUid of allUids) {
+    if (otherUid === normalizedTarget) continue;
+    const otherIncoming = byTarget.get(otherUid) || new Set<string>();
+    const otherOutgoing = recognizerTargets.get(otherUid) || new Set<string>();
+    const otherCombined = new Set([...otherIncoming, ...otherOutgoing]);
+    if (combinedPeerUids.length === 0 || otherCombined.size === 0) continue;
+
+    const sharedIncomingUids = recognizerUids.filter((r) => otherIncoming.has(r));
+    const sharedOutgoingUids = recognizedUids.filter((t) => otherOutgoing.has(t));
+    const mutualReciprocal = mutualSet.has(otherUid);
+    const sharedUids = Array.from(
+      new Set([
+        ...sharedIncomingUids,
+        ...sharedOutgoingUids,
+        ...(mutualReciprocal ? [otherUid] : []),
+      ])
+    );
     if (sharedUids.length === 0) continue;
-    const unionSize = new Set([...recognizerUids, ...otherSet]).size;
-    const identicalPct = Math.round((sharedUids.length / unionSize) * 100);
-    const overlapOfTargetPct = Math.round((sharedUids.length / targetSet.size) * 100);
+
+    const unionSize = new Set([...combinedPeerUids, ...otherCombined]).size;
+    const identicalPct = unionSize > 0 ? Math.round((sharedUids.length / unionSize) * 100) : 0;
+    const overlapOfTargetPct = Math.round((sharedUids.length / combinedPeerUids.length) * 100);
     topMatches.push({
       otherUid,
       identicalPct,
       overlapOfTargetPct,
       sharedUids,
-      otherTotalRecognizers: otherSet.size,
+      sharedIncomingUids,
+      sharedOutgoingUids,
+      mutualReciprocal,
+      otherTotalRecognizers: otherIncoming.size,
+      otherTotalOutgoing: otherOutgoing.size,
     });
   }
 
-  topMatches.sort((a, b) => b.identicalPct - a.identicalPct || b.sharedUids.length - a.sharedUids.length);
+  topMatches.sort(
+    (a, b) =>
+      b.identicalPct - a.identicalPct ||
+      Number(b.mutualReciprocal) - Number(a.mutualReciprocal) ||
+      b.sharedUids.length - a.sharedUids.length
+  );
 
   return {
     targetUid: normalizedTarget,
@@ -359,6 +439,10 @@ export function computeRecognitionIntegrity(
     uniqueExclusiveCount,
     uniquenessPct,
     recognizerUids,
+    recognizedUids,
+    mutualUids,
+    combinedPeerUids,
+    sharedEdgePeerUids,
     topMatches,
     highestSimilarityPct: topMatches[0]?.identicalPct || 0,
   };
@@ -367,15 +451,21 @@ export function computeRecognitionIntegrity(
 export function computeAllRecognitionFraudAlerts(
   recognitionVotes: RecognitionVote[]
 ): RecognitionIntegrityResult[] {
-  const targets = Array.from(
-    new Set(recognitionVotes.map((v) => v.target_uid.trim().toUpperCase()))
-  );
-  return targets
+  const uids = Array.from(
+    new Set(
+      recognitionVotes.flatMap((v) => [
+        v.target_uid.trim().toUpperCase(),
+        v.recognizer_uid.trim().toUpperCase(),
+      ])
+    )
+  ).filter(Boolean);
+  return uids
     .map((uid) => computeRecognitionIntegrity(uid, recognitionVotes))
     .sort(
       (a, b) =>
         b.highestSimilarityPct - a.highestSimilarityPct ||
         a.uniquenessPct - b.uniquenessPct ||
+        b.mutualUids.length - a.mutualUids.length ||
         b.totalVotes - a.totalVotes
     );
 }
@@ -662,77 +752,137 @@ export function buildPlatformInvestmentSeries(
 
 export interface UnifiedTransactionRecord {
   id: string;
+  receipt_number: string;
   code: string;
   category: 'Service' | 'Deduction' | 'Order' | 'C2P' | 'P2P' | 'Batch' | 'Exchange' | 'Investment';
   role: 'Issuer / Sender' | 'Receiver / Counterparty';
+  issuerUid: string;
+  receiverUid: string;
   counterpartyUid: string;
   amount: number;
   direction: '+' | '-' | 'Escrow';
   status: string;
+  payment_model?: string;
+  confirmation_status?: string;
+  confirmed_by_uid?: string;
+  confirmed_at?: string;
+  logged_date?: string;
+  linked_order_number?: string;
+  linked_listing_code?: string;
+  linked_project_code?: string;
+  delivery_number?: string;
+  widget_name?: string;
+  trigger_type?: string;
+  trigger_payload?: string;
+  evidence_link?: string;
+  google_map_link?: string;
+  notes?: string;
   summary: string;
   created_at: string;
 }
 
+export interface UnifiedTransactionInput {
+  serviceLogs: ServiceLog[];
+  deductionLogs: RequestedServantLog[];
+  orders: Order[];
+  deliveries?: Delivery[];
+  investments: Investment[];
+  transactionRefs: TransactionRef[];
+  batchPayments: BatchPayment[];
+  pointExchanges: PointExchange[];
+}
+
 export function buildUidUnifiedTransactions(
   uid: string,
-  data: {
-    serviceLogs: ServiceLog[];
-    deductionLogs: RequestedServantLog[];
-    orders: Order[];
-    investments: Investment[];
-    transactionRefs: TransactionRef[];
-    batchPayments: BatchPayment[];
-    pointExchanges: PointExchange[];
-  }
+  data: UnifiedTransactionInput
 ): UnifiedTransactionRecord[] {
   const normalized = normUid(uid);
   if (!normalized) return [];
 
   const orderById = new Map(data.orders.map((o) => [o.id, o]));
+  const deliveryByOrderId = new Map((data.deliveries || []).map((d) => [d.order_id, d]));
   const rows: UnifiedTransactionRecord[] = [];
 
   for (const l of data.serviceLogs) {
+    const rcp = resolveReceiptNumber(l.receipt_number, l.log_number);
+    const confStatus = l.confirmation_status || 'Confirmed';
+    const isConfirmed = confStatus === 'Confirmed';
+    const isDisputed = confStatus === 'Disputed';
     if (normUid(l.provider_uid) === normalized) {
       rows.push({
         id: `srv_p_${l.id}`,
+        receipt_number: rcp,
         code: l.log_number,
         category: 'Service',
         role: 'Issuer / Sender',
+        issuerUid: l.provider_uid,
+        receiverUid: l.recipient_uid,
         counterpartyUid: l.recipient_uid,
         amount: l.final_score,
-        direction: '+',
-        status: 'Recorded',
-        summary: `Served: ${l.service_type} (${l.hours}h × H${l.hardship})`,
+        direction: isConfirmed ? '+' : 'Escrow',
+        status: confStatus,
+        payment_model: 'Service Score (Hours × Hardship)',
+        confirmation_status: confStatus,
+        confirmed_by_uid: l.confirmed_by_uid || (isConfirmed ? l.recipient_uid : undefined),
+        confirmed_at: l.confirmed_at,
+        logged_date: l.logged_date,
+        linked_project_code: l.project_context,
+        evidence_link: l.evidence_link,
+        google_map_link: l.google_map_link,
+        notes: l.notes,
+        summary: `Served: ${l.service_type} (${l.hours}h × H${l.hardship}) · ${confStatus}`,
         created_at: l.created_at,
       });
     }
     if (normUid(l.recipient_uid) === normalized) {
       rows.push({
         id: `srv_r_${l.id}`,
+        receipt_number: rcp,
         code: l.log_number,
         category: 'Service',
         role: 'Receiver / Counterparty',
+        issuerUid: l.provider_uid,
+        receiverUid: l.recipient_uid,
         counterpartyUid: l.provider_uid,
         amount: l.final_score,
         direction: 'Escrow',
-        status: 'Received',
-        summary: `Received: ${l.service_type} (${l.hours}h × H${l.hardship})`,
+        status: isDisputed ? 'Disputed' : isConfirmed ? 'Confirmed Received' : 'Pending Receiver Confirmation',
+        payment_model: 'Service Score (Hours × Hardship)',
+        confirmation_status: confStatus,
+        confirmed_by_uid: l.confirmed_by_uid || (isConfirmed ? l.recipient_uid : undefined),
+        confirmed_at: l.confirmed_at,
+        logged_date: l.logged_date,
+        linked_project_code: l.project_context,
+        evidence_link: l.evidence_link,
+        google_map_link: l.google_map_link,
+        notes: l.notes,
+        summary: `Received: ${l.service_type} (${l.hours}h × H${l.hardship}) · ${confStatus}`,
         created_at: l.created_at,
       });
     }
   }
 
   for (const d of data.deductionLogs) {
+    const rcp = resolveReceiptNumber(d.receipt_number, d.request_number);
     if (normUid(d.requester_uid) === normalized) {
       rows.push({
         id: `ded_i_${d.id}`,
+        receipt_number: rcp,
         code: d.request_number,
         category: 'Deduction',
         role: 'Issuer / Sender',
+        issuerUid: d.requester_uid,
+        receiverUid: d.requested_servant_uid,
         counterpartyUid: d.requested_servant_uid,
         amount: d.deducted_score,
         direction: 'Escrow',
         status: d.status,
+        payment_model: 'Requested Servant Deduction',
+        confirmation_status: d.status,
+        confirmed_by_uid: d.requester_uid,
+        logged_date: d.logged_date,
+        evidence_link: d.evidence_link,
+        notes: d.notes,
         summary: `Requested servant deduction${d.related_service_log_id ? ` (${d.related_service_log_id})` : ''}`,
         created_at: d.created_at,
       });
@@ -740,13 +890,22 @@ export function buildUidUnifiedTransactions(
     if (normUid(d.requested_servant_uid) === normalized) {
       rows.push({
         id: `ded_r_${d.id}`,
+        receipt_number: rcp,
         code: d.request_number,
         category: 'Deduction',
         role: 'Receiver / Counterparty',
+        issuerUid: d.requester_uid,
+        receiverUid: d.requested_servant_uid,
         counterpartyUid: d.requester_uid,
         amount: d.deducted_score,
         direction: d.status === 'Disputed' ? 'Escrow' : '-',
         status: d.status,
+        payment_model: 'Requested Servant Deduction',
+        confirmation_status: d.status,
+        confirmed_by_uid: d.requester_uid,
+        logged_date: d.logged_date,
+        evidence_link: d.evidence_link,
+        notes: d.notes,
         summary: d.status === 'Disputed' ? 'Servant deduction (Disputed)' : 'Servant deduction recorded',
         created_at: d.created_at,
       });
@@ -755,31 +914,72 @@ export function buildUidUnifiedTransactions(
 
   for (const o of data.orders) {
     const isRejected = o.order_status === 'Rejected' || o.delivery_status === 'Rejected';
+    const deliv = deliveryByOrderId.get(o.id);
+    const rcp = resolveReceiptNumber(o.receipt_number || deliv?.receipt_number, o.order_number);
+    const confStatus =
+      o.delivery_status === 'Delivered' || o.delivery_status === 'Partially Delivered'
+        ? `Confirmed by Receiver (${o.buyer_uid})`
+        : o.delivery_status === 'Rejected'
+          ? `Rejected by Receiver (${o.buyer_uid})`
+          : 'Awaiting Buyer Confirmation';
+
     if (normUid(o.buyer_uid) === normalized) {
       rows.push({
         id: `ord_b_${o.id}`,
+        receipt_number: rcp,
         code: o.order_number,
         category: 'Order',
         role: 'Issuer / Sender',
+        issuerUid: o.buyer_uid,
+        receiverUid: o.seller_uid,
         counterpartyUid: o.seller_uid,
         amount: o.total_points,
         direction: isRejected ? 'Escrow' : '-',
         status: `${o.order_status} · ${o.delivery_status}`,
-        summary: `Order ${o.listing_code} × ${o.quantity}${o.c2p_ref_code ? ` · ${o.c2p_ref_code}` : ''}`,
+        payment_model: o.payment_model,
+        confirmation_status: confStatus,
+        confirmed_by_uid: deliv?.receiver_uid || (o.delivery_status !== 'Awaiting' ? o.buyer_uid : undefined),
+        confirmed_at: deliv?.created_at,
+        logged_date: o.order_date,
+        linked_order_number: o.order_number,
+        linked_listing_code: o.listing_code,
+        delivery_number: deliv?.delivery_number,
+        trigger_type: o.trigger_type,
+        trigger_payload: o.trigger_payload,
+        evidence_link: deliv?.delivery_evidence,
+        google_map_link: o.google_map_link,
+        notes: o.notes || deliv?.notes,
+        summary: `Order ${o.listing_code} × ${o.quantity}${o.c2p_ref_code ? ` · Ref ${o.c2p_ref_code}` : ''}`,
         created_at: o.created_at,
       });
     }
     if (normUid(o.seller_uid) === normalized) {
       rows.push({
         id: `ord_s_${o.id}`,
+        receipt_number: rcp,
         code: o.order_number,
         category: 'Order',
         role: 'Receiver / Counterparty',
+        issuerUid: o.buyer_uid,
+        receiverUid: o.seller_uid,
         counterpartyUid: o.buyer_uid,
         amount: o.total_points,
         direction: !isRejected && o.delivery_status === 'Delivered' ? '+' : 'Escrow',
         status: `${o.order_status} · ${o.delivery_status}`,
-        summary: `Sale ${o.listing_code} × ${o.quantity}${o.c2p_ref_code ? ` · ${o.c2p_ref_code}` : ''}`,
+        payment_model: o.payment_model,
+        confirmation_status: confStatus,
+        confirmed_by_uid: deliv?.receiver_uid || (o.delivery_status !== 'Awaiting' ? o.buyer_uid : undefined),
+        confirmed_at: deliv?.created_at,
+        logged_date: o.order_date,
+        linked_order_number: o.order_number,
+        linked_listing_code: o.listing_code,
+        delivery_number: deliv?.delivery_number,
+        trigger_type: o.trigger_type,
+        trigger_payload: o.trigger_payload,
+        evidence_link: deliv?.delivery_evidence,
+        google_map_link: o.google_map_link,
+        notes: o.notes || deliv?.notes,
+        summary: `Sale ${o.listing_code} × ${o.quantity}${o.c2p_ref_code ? ` · Ref ${o.c2p_ref_code}` : ''}`,
         created_at: o.created_at,
       });
     }
@@ -787,16 +987,33 @@ export function buildUidUnifiedTransactions(
 
   for (const r of data.transactionRefs) {
     if (r.ref_type === 'P2P') {
+      const rcp = resolveReceiptNumber(r.receipt_number, r.ref_code);
+      const confStatus =
+        r.status === 'Confirmed'
+          ? `Confirmed by Receiver (${r.counterparty_uid || 'Counterparty'})`
+          : r.status;
       if (normUid(r.issuer_uid) === normalized) {
         rows.push({
           id: `ref_i_${r.id}`,
+          receipt_number: rcp,
           code: r.ref_code,
           category: 'P2P',
           role: 'Issuer / Sender',
+          issuerUid: r.issuer_uid,
+          receiverUid: r.counterparty_uid || 'OPEN',
           counterpartyUid: r.counterparty_uid || 'OPEN',
           amount: r.points_amount,
           direction: r.status === 'Confirmed' ? '-' : 'Escrow',
           status: r.status,
+          payment_model: r.payment_model,
+          confirmation_status: confStatus,
+          confirmed_by_uid: r.status === 'Confirmed' ? r.counterparty_uid : undefined,
+          confirmed_at: r.confirmed_at,
+          linked_listing_code: r.linked_listing_code,
+          widget_name: r.widget_name,
+          trigger_type: r.trigger_type,
+          trigger_payload: r.trigger_payload,
+          notes: r.description,
           summary: r.description || `P2P Ref (${r.trigger_type})`,
           created_at: r.created_at,
         });
@@ -804,13 +1021,25 @@ export function buildUidUnifiedTransactions(
       if (normUid(r.counterparty_uid) === normalized) {
         rows.push({
           id: `ref_c_${r.id}`,
+          receipt_number: rcp,
           code: r.ref_code,
           category: 'P2P',
           role: 'Receiver / Counterparty',
+          issuerUid: r.issuer_uid,
+          receiverUid: r.counterparty_uid || normalized,
           counterpartyUid: r.issuer_uid,
           amount: r.points_amount,
           direction: r.status === 'Confirmed' ? '+' : 'Escrow',
           status: r.status,
+          payment_model: r.payment_model,
+          confirmation_status: confStatus,
+          confirmed_by_uid: r.status === 'Confirmed' ? r.counterparty_uid : undefined,
+          confirmed_at: r.confirmed_at,
+          linked_listing_code: r.linked_listing_code,
+          widget_name: r.widget_name,
+          trigger_type: r.trigger_type,
+          trigger_payload: r.trigger_payload,
+          notes: r.description,
           summary: r.description || `P2P Transfer Received`,
           created_at: r.confirmed_at || r.created_at,
         });
@@ -830,18 +1059,36 @@ export function buildUidUnifiedTransactions(
                     Math.abs((Number(o.total_points) || 0) - (Number(s.points_amount) || 0)) < 0.01
                 )
               : undefined);
+          const rcp = resolveReceiptNumber(
+            s.receipt_number || linkedOrd?.receipt_number || r.receipt_number,
+            r.ref_code,
+            `S${idx + 1}`
+          );
           if (normUid(r.issuer_uid) === normalized) {
             rows.push({
               id: `c2p_i_${r.id}_${idx}`,
+              receipt_number: rcp,
               code: r.ref_code,
               category: 'C2P',
               role: 'Receiver / Counterparty',
+              issuerUid: s.payer_uid,
+              receiverUid: r.issuer_uid,
               counterpartyUid: s.payer_uid,
               amount: s.points_amount,
               direction: linkedOrd ? 'Escrow' : '+',
               status: linkedOrd
                 ? `Via ${linkedOrd.order_number} · ${linkedOrd.delivery_status}`
                 : `${r.status} · Settlement #${idx + 1}`,
+              payment_model: r.payment_model,
+              confirmation_status: linkedOrd ? linkedOrd.delivery_status : 'Settled by Payer',
+              confirmed_by_uid: r.issuer_uid,
+              confirmed_at: s.paid_at,
+              linked_order_number: linkedOrd?.order_number,
+              linked_listing_code: r.linked_listing_code,
+              widget_name: r.widget_name,
+              trigger_type: r.trigger_type,
+              trigger_payload: r.trigger_payload,
+              notes: r.description,
               summary: `${r.widget_name || 'C2P Widget'}${linkedOrd ? ` · Counted under ${linkedOrd.order_number}` : ''}`,
               created_at: s.paid_at,
             });
@@ -849,13 +1096,26 @@ export function buildUidUnifiedTransactions(
           if (normUid(s.payer_uid) === normalized) {
             rows.push({
               id: `c2p_p_${r.id}_${idx}`,
+              receipt_number: rcp,
               code: r.ref_code,
               category: 'C2P',
               role: 'Issuer / Sender',
+              issuerUid: s.payer_uid,
+              receiverUid: r.issuer_uid,
               counterpartyUid: r.issuer_uid,
               amount: s.points_amount,
               direction: linkedOrd ? 'Escrow' : '-',
               status: linkedOrd ? `Via ${linkedOrd.order_number}` : `Paid · ${r.status}`,
+              payment_model: r.payment_model,
+              confirmation_status: linkedOrd ? linkedOrd.delivery_status : 'Settled by Payer',
+              confirmed_by_uid: r.issuer_uid,
+              confirmed_at: s.paid_at,
+              linked_order_number: linkedOrd?.order_number,
+              linked_listing_code: r.linked_listing_code,
+              widget_name: r.widget_name,
+              trigger_type: r.trigger_type,
+              trigger_payload: r.trigger_payload,
+              notes: r.description,
               summary: `${r.widget_name || 'C2P Checkout'}${linkedOrd ? ` · Counted under ${linkedOrd.order_number}` : ''}`,
               created_at: s.paid_at,
             });
@@ -865,16 +1125,32 @@ export function buildUidUnifiedTransactions(
         const linkedLegacyOrd =
           (r.linked_order_id ? orderById.get(r.linked_order_id) : undefined) ||
           data.orders.find((o) => o.c2p_ref_code === r.ref_code);
+        const rcp = resolveReceiptNumber(
+          r.receipt_number || linkedLegacyOrd?.receipt_number,
+          r.ref_code
+        );
         if (normUid(r.issuer_uid) === normalized) {
           rows.push({
             id: `c2p_open_${r.id}`,
+            receipt_number: rcp,
             code: r.ref_code,
             category: 'C2P',
             role: 'Receiver / Counterparty',
+            issuerUid: r.counterparty_uid || 'ANY PAYER',
+            receiverUid: r.issuer_uid,
             counterpartyUid: r.counterparty_uid || 'ANY PAYER',
             amount: r.points_amount,
             direction: r.status === 'Confirmed' && !linkedLegacyOrd ? '+' : 'Escrow',
             status: linkedLegacyOrd ? `Via ${linkedLegacyOrd.order_number}` : r.status,
+            payment_model: r.payment_model,
+            confirmation_status: r.status,
+            confirmed_at: r.confirmed_at,
+            linked_order_number: linkedLegacyOrd?.order_number,
+            linked_listing_code: r.linked_listing_code,
+            widget_name: r.widget_name,
+            trigger_type: r.trigger_type,
+            trigger_payload: r.trigger_payload,
+            notes: r.description,
             summary: r.widget_name || r.description || 'C2P Checkout Widget',
             created_at: r.created_at,
           });
@@ -882,13 +1158,25 @@ export function buildUidUnifiedTransactions(
         if (normUid(r.counterparty_uid) === normalized) {
           rows.push({
             id: `c2p_pay_${r.id}`,
+            receipt_number: rcp,
             code: r.ref_code,
             category: 'C2P',
             role: 'Issuer / Sender',
+            issuerUid: r.counterparty_uid || normalized,
+            receiverUid: r.issuer_uid,
             counterpartyUid: r.issuer_uid,
             amount: r.points_amount,
             direction: r.status === 'Confirmed' && !linkedLegacyOrd ? '-' : 'Escrow',
             status: linkedLegacyOrd ? `Via ${linkedLegacyOrd.order_number}` : r.status,
+            payment_model: r.payment_model,
+            confirmation_status: r.status,
+            confirmed_at: r.confirmed_at,
+            linked_order_number: linkedLegacyOrd?.order_number,
+            linked_listing_code: r.linked_listing_code,
+            widget_name: r.widget_name,
+            trigger_type: r.trigger_type,
+            trigger_payload: r.trigger_payload,
+            notes: r.description,
             summary: r.widget_name || r.description || 'C2P Checkout',
             created_at: r.confirmed_at || r.created_at,
           });
@@ -899,18 +1187,26 @@ export function buildUidUnifiedTransactions(
 
   for (const b of data.batchPayments) {
     const isFeePool = b.funding_source === 'PLATFORM_FEES';
+    const rcp = resolveReceiptNumber(b.receipt_number, b.batch_code);
     const totalBatch =
       b.recipients.reduce((acc, r) => acc + (Number(r.points) || 0), 0) * Math.max(1, b.send_count);
     if (normUid(b.creator_uid) === normalized && b.send_count > 0) {
       rows.push({
         id: `bat_s_${b.id}`,
+        receipt_number: rcp,
         code: b.batch_code,
         category: 'Batch',
         role: 'Issuer / Sender',
+        issuerUid: b.creator_uid,
+        receiverUid: `${b.recipients.length} UIDs`,
         counterpartyUid: `${b.recipients.length} UIDs`,
         amount: round2(totalBatch),
         direction: isFeePool ? 'Escrow' : '-',
         status: `${isFeePool ? 'Fee Pool · ' : ''}${b.status} (${b.send_count}×)`,
+        payment_model: b.recurrence,
+        confirmation_status: b.status,
+        confirmed_at: b.last_sent_at,
+        notes: b.notes,
         summary: isFeePool ? `Platform Fee Pool: ${b.batch_name}` : b.batch_name,
         created_at: b.last_sent_at || b.created_at,
       });
@@ -920,13 +1216,20 @@ export function buildUidUnifiedTransactions(
         if (normUid(rec.uid) === normalized) {
           rows.push({
             id: `bat_r_${b.id}_${idx}`,
+            receipt_number: `${rcp}-${idx + 1}`,
             code: b.batch_code,
             category: 'Batch',
             role: 'Receiver / Counterparty',
+            issuerUid: isFeePool ? 'PLATFORM-FEES' : b.creator_uid,
+            receiverUid: rec.uid,
             counterpartyUid: isFeePool ? 'PLATFORM-FEES' : b.creator_uid,
             amount: round2((Number(rec.points) || 0) * b.send_count),
             direction: '+',
             status: `${isFeePool ? 'Fee Pool · ' : ''}${b.status} (${b.send_count}×)`,
+            payment_model: b.recurrence,
+            confirmation_status: b.status,
+            confirmed_at: b.last_sent_at,
+            notes: rec.note || b.notes,
             summary: `${b.batch_name}${rec.note ? ` · ${rec.note}` : ''}`,
             created_at: b.last_sent_at || b.created_at,
           });
@@ -936,18 +1239,33 @@ export function buildUidUnifiedTransactions(
   }
 
   for (const e of data.pointExchanges) {
+    const rcp = resolveReceiptNumber(e.receipt_number, e.exchange_code);
     const sellerDeducted =
       e.status === 'Escrow Locked' || e.status === 'Proof Submitted' || e.status === 'Released';
+    const confStatus =
+      e.status === 'Released'
+        ? `Cash Confirmed by Point Seller (${e.seller_uid})`
+        : e.status === 'Proof Submitted'
+          ? 'Proof Submitted · Awaiting Seller Confirmation'
+          : e.status;
     if (normUid(e.seller_uid) === normalized) {
       rows.push({
         id: `exc_s_${e.id}`,
+        receipt_number: rcp,
         code: e.exchange_code,
         category: 'Exchange',
         role: 'Issuer / Sender',
+        issuerUid: e.seller_uid,
+        receiverUid: e.buyer_uid || 'OPEN',
         counterpartyUid: e.buyer_uid || 'OPEN',
         amount: e.points_requested,
         direction: sellerDeducted ? '-' : 'Escrow',
         status: e.status,
+        payment_model: `${e.cash_amount} ${e.currency}`,
+        confirmation_status: confStatus,
+        confirmed_by_uid: e.status === 'Released' ? e.seller_uid : undefined,
+        evidence_link: e.payment_proof,
+        notes: e.notes,
         summary: `${e.points_requested} pts ↔ ${e.cash_amount} ${e.currency}`,
         created_at: e.created_at,
       });
@@ -955,13 +1273,21 @@ export function buildUidUnifiedTransactions(
     if (normUid(e.buyer_uid) === normalized) {
       rows.push({
         id: `exc_b_${e.id}`,
+        receipt_number: rcp,
         code: e.exchange_code,
         category: 'Exchange',
         role: 'Receiver / Counterparty',
+        issuerUid: e.seller_uid,
+        receiverUid: e.buyer_uid || normalized,
         counterpartyUid: e.seller_uid,
         amount: e.points_requested,
         direction: e.status === 'Released' ? '+' : 'Escrow',
         status: e.status,
+        payment_model: `${e.cash_amount} ${e.currency}`,
+        confirmation_status: confStatus,
+        confirmed_by_uid: e.status === 'Released' ? e.seller_uid : undefined,
+        evidence_link: e.payment_proof,
+        notes: e.notes,
         summary: `${e.points_requested} pts ↔ ${e.cash_amount} ${e.currency}`,
         created_at: e.created_at,
       });
@@ -969,29 +1295,45 @@ export function buildUidUnifiedTransactions(
   }
 
   for (const inv of data.investments) {
+    const rcp = resolveReceiptNumber(inv.receipt_number, inv.investment_code);
     if (normUid(inv.investor_uid) === normalized) {
       rows.push({
         id: `inv_${inv.id}`,
+        receipt_number: rcp,
         code: inv.investment_code,
         category: 'Investment',
         role: 'Issuer / Sender',
+        issuerUid: inv.investor_uid,
+        receiverUid: inv.project_code || inv.listing_code,
         counterpartyUid: inv.project_code || inv.listing_code,
         amount: inv.invested_points,
         direction: inv.status === 'Cancelled' ? 'Escrow' : '-',
         status: `${inv.status} (${inv.share_percentage}%)`,
+        payment_model: 'Crowdfunding Share',
+        confirmation_status: inv.status,
+        linked_project_code: inv.project_code,
+        linked_listing_code: inv.listing_code,
+        evidence_link: inv.budget_doc_link || inv.presentation_link,
         summary: `Project investment · Principal locked`,
         created_at: inv.created_at,
       });
       if ((Number(inv.dividends_earned) || 0) > 0) {
         rows.push({
           id: `div_${inv.id}`,
+          receipt_number: `${rcp}-DIV`,
           code: inv.investment_code,
           category: 'Investment',
           role: 'Receiver / Counterparty',
+          issuerUid: inv.project_code || inv.listing_code,
+          receiverUid: inv.investor_uid,
           counterpartyUid: inv.project_code || inv.listing_code,
           amount: inv.dividends_earned,
           direction: '+',
           status: 'Dividend Earned',
+          payment_model: 'Proportional Shareholder Dividend',
+          confirmation_status: 'Delivered Order Triggered',
+          linked_project_code: inv.project_code,
+          linked_listing_code: inv.listing_code,
           summary: `Shareholder dividend payout (${inv.share_percentage}% share)`,
           created_at: inv.created_at,
         });
@@ -1000,6 +1342,75 @@ export function buildUidUnifiedTransactions(
   }
 
   return rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+export function trackTransactionsByCodeOrReceipt(
+  queryStr: string,
+  data: UnifiedTransactionInput
+): UnifiedTransactionRecord[] {
+  const q = queryStr.trim().toUpperCase();
+  if (!q) return [];
+
+  const candidateUids = new Set<string>();
+  data.serviceLogs.forEach((l) => {
+    candidateUids.add(l.provider_uid);
+    candidateUids.add(l.recipient_uid);
+  });
+  data.deductionLogs.forEach((d) => {
+    candidateUids.add(d.requester_uid);
+    candidateUids.add(d.requested_servant_uid);
+  });
+  data.orders.forEach((o) => {
+    candidateUids.add(o.buyer_uid);
+    candidateUids.add(o.seller_uid);
+  });
+  data.investments.forEach((i) => candidateUids.add(i.investor_uid));
+  data.pointExchanges.forEach((e) => {
+    candidateUids.add(e.seller_uid);
+    if (e.buyer_uid) candidateUids.add(e.buyer_uid);
+  });
+  data.batchPayments.forEach((b) => {
+    candidateUids.add(b.creator_uid);
+    b.recipients.forEach((r) => candidateUids.add(r.uid));
+  });
+  data.transactionRefs.forEach((r) => {
+    candidateUids.add(r.issuer_uid);
+    if (r.counterparty_uid) candidateUids.add(r.counterparty_uid);
+    (r.c2p_settlements || []).forEach((s) => candidateUids.add(s.payer_uid));
+  });
+
+  const allRecords: UnifiedTransactionRecord[] = [];
+  const seenKeys = new Set<string>();
+
+  for (const uid of candidateUids) {
+    if (!uid) continue;
+    for (const row of buildUidUnifiedTransactions(uid, data)) {
+      const dedupeKey = `${row.receipt_number}|${row.code}|${row.issuerUid}|${row.receiverUid}|${row.category}|${row.direction}|${row.amount}`;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
+
+      const haystack = [
+        row.receipt_number,
+        row.code,
+        row.linked_order_number,
+        row.linked_listing_code,
+        row.linked_project_code,
+        row.delivery_number,
+        row.issuerUid,
+        row.receiverUid,
+        row.widget_name,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toUpperCase();
+
+      if (haystack.includes(q)) {
+        allRecords.push(row);
+      }
+    }
+  }
+
+  return allRecords.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
 export interface DealingGraphInput {

@@ -25,6 +25,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaContext';
 import { UNIVERSAL_SERVICES_MASTER_LIST } from '../data/masterData';
 import { db as firebaseDb, isFirebaseConfigured } from '../lib/firebase';
+import { generateReceiptNumber, resolveReceiptNumber } from '../lib/ledgerMath';
 import { sanitizeExternalLink } from '../lib/mediaUtils';
 import {
   decodeGeneralWidgetPreviewFromSearch,
@@ -71,6 +72,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     listings,
     projects,
     orders,
+    serviceLogs,
     transactionRefs,
     batchPayments,
     pointExchanges,
@@ -81,6 +83,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     setAuthModalOpen,
     setInspectedUid,
     logService,
+    confirmServiceLogReceipt,
     logRequestedServant,
     placeOrder,
     confirmOrderDelivery,
@@ -178,6 +181,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
 
   const [submitting, setSubmitting] = useState(false);
   const [txReceipt, setTxReceipt] = useState<{
+    receiptNumber?: string;
     serviceLabel: string;
     targetUid: string;
     points: number;
@@ -600,8 +604,22 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     [batchPayments, myUid]
   );
 
+  const pendingServiceConfirmations = useMemo(
+    () =>
+      serviceLogs.filter(
+        (s) =>
+          s.recipient_uid.toUpperCase() === myUid.toUpperCase() &&
+          s.provider_uid.toUpperCase() !== myUid.toUpperCase() &&
+          s.confirmation_status === 'Pending Confirmation'
+      ),
+    [serviceLogs, myUid]
+  );
+
   const pendingConfirmCount =
-    pendingConfirmOrders.length + pendingIncomingP2p.length + pendingReleaseExchanges.length;
+    pendingServiceConfirmations.length +
+    pendingConfirmOrders.length +
+    pendingIncomingP2p.length +
+    pendingReleaseExchanges.length;
 
   useEffect(() => {
     if (targetListings.length > 0 && !targetListings.some((l) => l.id === selectedListingId)) {
@@ -757,7 +775,8 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     serviceKey: string,
     txTargetUid: string,
     pts: number,
-    clientInfoByKey: Record<string, string>
+    clientInfoByKey: Record<string, string>,
+    receiptNumber?: string
   ): string => {
     const clean = sanitizeExternalLink(rawUrl);
     if (!clean) return '';
@@ -766,6 +785,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
       u.searchParams.set('alirada_paid', '1');
       u.searchParams.set('widget_code', normalizedCode);
       u.searchParams.set('service', serviceKey);
+      if (receiptNumber) u.searchParams.set('receipt_number', receiptNumber);
       u.searchParams.set('points', String(pts));
       u.searchParams.set('payer_uid', myUid);
       u.searchParams.set('target_uid', txTargetUid);
@@ -780,6 +800,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
   };
 
   const emitRecordedSuccess = async (receipt: {
+    receiptNumber?: string;
     service: PaymentWidgetServiceType | 'confirmation';
     serviceLabel: string;
     targetUid: string;
@@ -788,6 +809,8 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     detail: string;
   }) => {
     const now = new Date().toISOString();
+    const resolvedReceiptNumber =
+      receipt.receiptNumber || generateReceiptNumber(`W${receipt.service.slice(0, 3).toUpperCase()}`);
     const cfgTriggerType = resolvedTriggerType;
     const cfgTriggerPayload = resolvedTriggerPayload;
     const { byKey: clientInfoByKey, byLabel: clientInfoLabeled } = getCollectedClientInfo();
@@ -799,7 +822,8 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
             receipt.service,
             receipt.targetUid,
             receipt.points,
-            clientInfoByKey
+            clientInfoByKey,
+            resolvedReceiptNumber
           )
         : '';
     const returnUrl =
@@ -809,11 +833,13 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
             receipt.service,
             receipt.targetUid,
             receipt.points,
-            clientInfoByKey
+            clientInfoByKey,
+            resolvedReceiptNumber
           )
         : '';
 
     setTxReceipt({
+      receiptNumber: resolvedReceiptNumber,
       serviceLabel: receipt.serviceLabel,
       targetUid: receipt.targetUid,
       points: receipt.points,
@@ -846,6 +872,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
       widget_code: normalizedCode,
       owner_uid: effectiveConfig?.owner_uid || '',
       business_config_code: activeBusinessConfig?.config_code || undefined,
+      receipt_number: resolvedReceiptNumber,
       service: receipt.service,
       payer_uid: myUid,
       target_uid: receipt.targetUid,
@@ -970,6 +997,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
       });
       if (ord) {
         await emitRecordedSuccess({
+          receiptNumber: resolveReceiptNumber(ord.receipt_number, ord.order_number),
           service: 'marketplace_order',
           serviceLabel: 'Marketplace Order',
           targetUid,
@@ -1024,6 +1052,9 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
           pushToast('error', res.message);
         } else {
           await emitRecordedSuccess({
+            receiptNumber:
+              res.receiptNumber ||
+              resolveReceiptNumber(res.ref?.receipt_number, p2pRedeemCode.trim().toUpperCase()),
             service: 'p2p_transfer',
             serviceLabel: 'P2P Confirmation',
             targetUid: res.ref?.issuer_uid || targetUid,
@@ -1055,12 +1086,13 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
       });
       if (created) {
         await emitRecordedSuccess({
+          receiptNumber: resolveReceiptNumber(created.receipt_number, created.ref_code),
           service: 'p2p_transfer',
           serviceLabel: 'P2P Transfer Issued',
           targetUid,
           points: created.points_amount,
           status: 'Pending Confirmation',
-          detail: `Ref ${created.ref_code} issued to ${targetUid} (settles on ${targetUid}'s confirmation)`,
+          detail: `Ref ${created.ref_code} issued to ${targetUid} (settles only on receiver ${targetUid}'s confirmation)`,
         });
         setP2pDesc('');
       }
@@ -1081,6 +1113,10 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
         pushToast('error', res.message);
       } else {
         await emitRecordedSuccess({
+          receiptNumber:
+            res.receiptNumber ||
+            res.order?.receipt_number ||
+            resolveReceiptNumber(res.ref?.receipt_number, c2pRefInput.trim().toUpperCase()),
           service: 'c2p_payment',
           serviceLabel: 'C2P Settlement',
           targetUid: res.ref?.issuer_uid || targetUid,
@@ -1618,6 +1654,11 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                     <p className="font-semibold text-emerald-900 dark:text-emerald-100">
                       {txReceipt.serviceLabel} · {txReceipt.points} pts ({txReceipt.status})
                     </p>
+                    {txReceipt.receiptNumber && (
+                      <p className="text-[11px] font-mono-tabular font-semibold text-emerald-800 dark:text-emerald-200">
+                        Receipt #: {txReceipt.receiptNumber}
+                      </p>
+                    )}
                     <p className="text-[11px] text-emerald-800 dark:text-emerald-200">
                       {txReceipt.detail}
                     </p>
@@ -2445,10 +2486,72 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               <div className="space-y-3 pt-1 max-h-64 overflow-y-auto">
                 {pendingConfirmCount === 0 ? (
                   <p className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-stone-500 text-center">
-                    No pending order deliveries, incoming P2P transfers, or escrow releases to confirm.
+                    No pending service logs, order deliveries, incoming P2P transfers, or escrow releases requiring your receiver confirmation.
                   </p>
                 ) : (
                   <>
+                    {pendingServiceConfirmations.map((srv) => (
+                      <div
+                        key={srv.id}
+                        className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-amber-400/40 space-y-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono-tabular font-semibold">
+                            {resolveReceiptNumber(srv.receipt_number, srv.log_number)} · From {srv.provider_uid}
+                          </span>
+                          <span className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] font-semibold">
+                            {srv.final_score} pts
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-stone-600 dark:text-stone-300 truncate">
+                          {srv.service_type} ({srv.hours}h · {srv.logged_date}) · Receiver-only approval
+                        </p>
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={async () => {
+                              setSubmitting(true);
+                              try {
+                                const ok = await confirmServiceLogReceipt(srv.id, 'Confirmed');
+                                if (ok) {
+                                  await emitRecordedSuccess({
+                                    receiptNumber: resolveReceiptNumber(srv.receipt_number, srv.log_number),
+                                    service: 'confirmation',
+                                    serviceLabel: 'Service Receipt Confirmed',
+                                    targetUid: srv.provider_uid,
+                                    points: srv.final_score,
+                                    status: 'Confirmed',
+                                    detail: `Confirmed service receipt ${srv.log_number} from ${srv.provider_uid}.`,
+                                  });
+                                }
+                              } finally {
+                                setSubmitting(false);
+                              }
+                            }}
+                            className="flex-1 py-1.5 rounded bg-emerald-600 text-white font-semibold"
+                          >
+                            Confirm Received
+                          </button>
+                          <button
+                            type="button"
+                            disabled={submitting}
+                            onClick={async () => {
+                              setSubmitting(true);
+                              try {
+                                await confirmServiceLogReceipt(srv.id, 'Disputed');
+                              } finally {
+                                setSubmitting(false);
+                              }
+                            }}
+                            className="px-2.5 py-1.5 rounded border border-rose-400/60 text-rose-700 dark:text-rose-400 font-medium"
+                          >
+                            Dispute
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+
                     {pendingConfirmOrders.map((ord) => (
                       <div
                         key={ord.id}
@@ -2487,6 +2590,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                                 });
                                 if (ok) {
                                   await emitRecordedSuccess({
+                                    receiptNumber: resolveReceiptNumber(ord.receipt_number, ord.order_number),
                                     service: 'confirmation',
                                     serviceLabel: 'Delivery Confirmed',
                                     targetUid: ord.seller_uid,
@@ -2518,6 +2622,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                                 });
                                 if (ok) {
                                   await emitRecordedSuccess({
+                                    receiptNumber: resolveReceiptNumber(ord.receipt_number, ord.order_number),
                                     service: 'confirmation',
                                     serviceLabel: 'Partial Delivery',
                                     targetUid: ord.seller_uid,
@@ -2561,6 +2666,9 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                               const res = await redeemTransactionRef(ref.ref_code);
                               if (res.ok) {
                                 await emitRecordedSuccess({
+                                  receiptNumber:
+                                    res.receiptNumber ||
+                                    resolveReceiptNumber(ref.receipt_number, ref.ref_code),
                                   service: 'p2p_transfer',
                                   serviceLabel: 'Incoming P2P Confirmed',
                                   targetUid: ref.issuer_uid,
@@ -2606,12 +2714,13 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                               const ok = await releasePointExchange(ex.id);
                               if (ok) {
                                 await emitRecordedSuccess({
+                                  receiptNumber: resolveReceiptNumber(ex.receipt_number, ex.exchange_code),
                                   service: 'point_exchange',
                                   serviceLabel: 'Escrow Released',
                                   targetUid: ex.buyer_uid || myUid,
                                   points: ex.points_requested,
                                   status: 'Released',
-                                  detail: `Released ${ex.points_requested} pts from ${ex.exchange_code} to ${ex.buyer_uid}.`,
+                                  detail: `Confirmed cash receipt & released ${ex.points_requested} pts from ${ex.exchange_code} to ${ex.buyer_uid}.`,
                                 });
                               }
                             } finally {
@@ -2620,7 +2729,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                           }}
                           className="px-3 py-1.5 rounded bg-emerald-600 text-white font-semibold whitespace-nowrap shrink-0"
                         >
-                          Release Escrow
+                          Confirm Cash &amp; Release
                         </button>
                       </div>
                     ))}

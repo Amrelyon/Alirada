@@ -53,6 +53,7 @@ import {
   BatchRecipient,
   C2PSettlementRecord,
   Delivery,
+  DirectMessage,
   EmploymentPosting,
   EntityType,
   GovernanceDelegate,
@@ -67,6 +68,7 @@ import {
   PaymentWidgetServiceType,
   PlatformNotification,
   PointExchange,
+  ProfileContactRecord,
   ProfilePictureLog,
   Project,
   ProjectHierarchyItem,
@@ -79,10 +81,16 @@ import {
   TransactionRef,
   TriggerType,
   UserReport,
+  VisibilityScope,
   WidgetRequiredField,
   WidgetTargetBusinessConfig,
 } from '../types/alirada';
-import { computeUserLedgerMetrics, hasDealtWithUid, sha256Hex } from '../lib/ledgerMath';
+import {
+  computeUserLedgerMetrics,
+  generateReceiptNumber,
+  hasDealtWithUid,
+  sha256Hex,
+} from '../lib/ledgerMath';
 import { isSafeCameraDataImageUrl, sanitizeExternalLink } from '../lib/mediaUtils';
 import { normalizePlatformUrlInput } from '../lib/widgetPreview';
 
@@ -148,6 +156,7 @@ interface AliradaContextValue {
   governanceDelegates: GovernanceDelegate[];
   userReports: UserReport[];
   notifications: PlatformNotification[];
+  directMessages: DirectMessage[];
   systemConfig: SystemConfigState;
   activeSection: AppSection;
   setActiveSection: (s: AppSection) => void;
@@ -207,6 +216,15 @@ interface AliradaContextValue {
     google_map_link?: string;
     notes?: string;
   }) => Promise<boolean>;
+  confirmServiceLogReceipt: (
+    logId: string,
+    status: 'Confirmed' | 'Disputed',
+    note?: string
+  ) => Promise<boolean>;
+  canViewContact: (target: AliradaProfile) => boolean;
+  canMessageUser: (target: AliradaProfile) => boolean;
+  sendDirectMessage: (recipientUid: string, subject: string, body: string) => Promise<boolean>;
+  markDirectMessageRead: (messageId: string) => Promise<void>;
   logRequestedServant: (payload: {
     requested_servant_uid: string;
     related_service_log_id?: string;
@@ -343,6 +361,7 @@ interface AliradaContextValue {
     ref?: TransactionRef;
     order?: Order;
     settledPoints?: number;
+    receiptNumber?: string;
     externalOrderId?: string;
     triggerExecuted?: { type: string; payload?: string; returnUrl?: string };
     message: string;
@@ -611,9 +630,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Local state backed by Firestore when signed in & verified
   const [liveProfiles, setLiveProfiles] = useState<AliradaProfile[]>([]);
   const [privateProfileMap, setPrivateProfileMap] = useState<Record<string, Partial<AliradaProfile>>>({});
+  const [profileContactMap, setProfileContactMap] = useState<Record<string, ProfileContactRecord>>({});
   const [localProfiles, setLocalProfiles] = useState<AliradaProfile[]>(SEED_PROFILES);
   const [livePictureLogs, setLivePictureLogs] = useState<ProfilePictureLog[]>([]);
   const [localPictureLogs, setLocalPictureLogs] = useState<ProfilePictureLog[]>([]);
+  const [liveDirectMessages, setLiveDirectMessages] = useState<DirectMessage[]>([]);
+  const [localDirectMessages, setLocalDirectMessages] = useState<DirectMessage[]>([]);
 
   const [liveServiceLogs, setLiveServiceLogs] = useState<ServiceLog[]>([]);
   const [localServiceLogs, setLocalServiceLogs] = useState<ServiceLog[]>(SEED_SERVICE_LOGS);
@@ -836,6 +858,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
               penalty_score: 0,
               carried_balance: 0,
               absent_period_days: 365,
+              contact_visibility: 'hidden',
+              messaging_visibility: 'hidden',
               last_active_at: new Date().toISOString(),
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
@@ -859,6 +883,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
               uid: user.uid,
               email: (user.email || '').toLowerCase(),
               contact_info: '',
+              contact_visibility: 'hidden',
+              messaging_visibility: 'hidden',
               registration_evidence: '',
               evidence_approved: false,
               security_question: pendingMeta.securityQuestion || '',
@@ -866,6 +892,15 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
               successor_email: '',
               legacy_beneficiaries: [],
               createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+
+            await setDoc(doc(db, 'profile_contacts', user.uid), {
+              uid: user.uid,
+              universal_id: assignedUid,
+              contact_visibility: 'hidden',
+              contact_info: '',
+              authorized_viewer_auth_uids: [],
               updatedAt: serverTimestamp(),
             });
           }
@@ -1116,6 +1151,67 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       )
     );
 
+    // Privacy-filtered contact projection subscription (no get()/exists() in allow list)
+    if (isAdmin) {
+      unsubs.push(
+        onSnapshot(
+          collection(db, 'profile_contacts'),
+          (snap) => {
+            const map: Record<string, ProfileContactRecord> = {};
+            snap.docs.forEach((d) => {
+              const raw = d.data() as Omit<ProfileContactRecord, 'id'>;
+              map[d.id] = { ...raw, id: d.id };
+            });
+            setProfileContactMap(map);
+          },
+          (err) => handleFirestoreError(err, OperationType.LIST, 'profile_contacts')
+        )
+      );
+      bindCollection<DirectMessage>('direct_messages', setLiveDirectMessages);
+    } else {
+      const contactBuckets: Record<string, ProfileContactRecord>[] = [{}, {}, {}];
+      const flushContacts = () => {
+        const merged: Record<string, ProfileContactRecord> = {};
+        contactBuckets.forEach((b) => {
+          Object.entries(b).forEach(([k, v]) => {
+            merged[k] = v;
+          });
+        });
+        setProfileContactMap(merged);
+      };
+      [
+        query(collection(db, 'profile_contacts'), where('uid', '==', firebaseUser.uid)),
+        query(collection(db, 'profile_contacts'), where('contact_visibility', '==', 'public')),
+        query(
+          collection(db, 'profile_contacts'),
+          where('authorized_viewer_auth_uids', 'array-contains', firebaseUser.uid)
+        ),
+      ].forEach((cq, idx) => {
+        unsubs.push(
+          onSnapshot(
+            cq,
+            (snap) => {
+              const next: Record<string, ProfileContactRecord> = {};
+              snap.docs.forEach((d) => {
+                const raw = d.data() as Omit<ProfileContactRecord, 'id'>;
+                next[d.id] = { ...raw, id: d.id };
+              });
+              contactBuckets[idx] = next;
+              flushContacts();
+            },
+            (err) => handleFirestoreError(err, OperationType.LIST, 'profile_contacts')
+          )
+        );
+      });
+
+      bindDualCollection<DirectMessage>(
+        'direct_messages',
+        setLiveDirectMessages,
+        query(collection(db, 'direct_messages'), where('sender_auth_uid', '==', firebaseUser.uid)),
+        query(collection(db, 'direct_messages'), where('recipient_auth_uid', '==', firebaseUser.uid))
+      );
+    }
+
     bindCollection<ServiceLog>(
       'service_logs',
       setLiveServiceLogs,
@@ -1285,16 +1381,160 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [isLiveFirestore, firebaseUser, isAdmin]);
 
+  const recognitionVotes = useMemo(
+    () => (isLiveFirestore ? mergeById(liveVotes, localVotes) : localVotes),
+    [isLiveFirestore, liveVotes, localVotes]
+  );
+
+  const hasRecognitionLink = (uidA?: string, uidB?: string): boolean => {
+    const a = (uidA || '').trim().toUpperCase();
+    const b = (uidB || '').trim().toUpperCase();
+    if (!a || !b || a === b) return false;
+    return recognitionVotes.some(
+      (v) =>
+        (v.target_uid.trim().toUpperCase() === a && v.recognizer_uid.trim().toUpperCase() === b) ||
+        (v.target_uid.trim().toUpperCase() === b && v.recognizer_uid.trim().toUpperCase() === a)
+    );
+  };
+
   // Combined merged collections (Live Firestore overrides seed by ID / UID; seed records stay clean until purged)
-  const profiles = useMemo(() => {
+  const rawMergedProfiles = useMemo(() => {
     const merged = isLiveFirestore
       ? mergeProfilesByUid(liveProfiles, localProfiles)
       : localProfiles;
-    return merged.map((p) => ({
-      ...p,
-      ...(privateProfileMap[p.uid] || {}),
-    }));
-  }, [isLiveFirestore, liveProfiles, localProfiles, privateProfileMap]);
+    return merged.map((p) => {
+      const priv = privateProfileMap[p.uid];
+      const pubContact = profileContactMap[p.uid];
+      const contactVis: VisibilityScope =
+        priv?.contact_visibility || p.contact_visibility || pubContact?.contact_visibility || 'hidden';
+      const msgVis: VisibilityScope =
+        priv?.messaging_visibility || p.messaging_visibility || 'hidden';
+      return {
+        ...p,
+        ...(priv || {}),
+        contact_visibility: contactVis,
+        messaging_visibility: msgVis,
+        contact_info: priv?.contact_info ?? pubContact?.contact_info ?? p.contact_info ?? '',
+      };
+    });
+  }, [isLiveFirestore, liveProfiles, localProfiles, privateProfileMap, profileContactMap]);
+
+  const activeViewerAuthUid = firebaseUser?.uid || '';
+  const activeViewerProfile = useMemo(
+    () =>
+      (activeViewerAuthUid
+        ? rawMergedProfiles.find((p) => p.uid === activeViewerAuthUid)
+        : undefined) || GUEST_PROFILE,
+    [activeViewerAuthUid, rawMergedProfiles]
+  );
+
+  const canViewContact: AliradaContextValue['canViewContact'] = (target) => {
+    if (isAdmin) return true;
+    if (target.uid === activeViewerProfile.uid || target.universal_id === activeViewerProfile.universal_id) {
+      return true;
+    }
+    const vis: VisibilityScope = target.contact_visibility || 'hidden';
+    if (vis === 'public') return true;
+    if (vis === 'recognizers') {
+      return hasRecognitionLink(activeViewerProfile.universal_id, target.universal_id);
+    }
+    return false;
+  };
+
+  const canMessageUser: AliradaContextValue['canMessageUser'] = (target) => {
+    if (!target || target.universal_id === activeViewerProfile.universal_id) return false;
+    if (isAdmin) return true;
+    const vis: VisibilityScope = target.messaging_visibility || 'hidden';
+    if (vis === 'public') return true;
+    if (vis === 'recognizers') {
+      return hasRecognitionLink(activeViewerProfile.universal_id, target.universal_id);
+    }
+    return false;
+  };
+
+  const profiles = useMemo(() => {
+    return rawMergedProfiles.map((p) => {
+      const priv = privateProfileMap[p.uid];
+      const pubContact = profileContactMap[p.uid];
+      const allowed =
+        isAdmin ||
+        p.uid === activeViewerProfile.uid ||
+        p.contact_visibility === 'public' ||
+        (p.contact_visibility === 'recognizers' &&
+          hasRecognitionLink(activeViewerProfile.universal_id, p.universal_id));
+      return {
+        ...p,
+        contact_info: allowed
+          ? priv?.contact_info ?? pubContact?.contact_info ?? p.contact_info ?? ''
+          : '',
+      };
+    });
+  }, [
+    rawMergedProfiles,
+    privateProfileMap,
+    profileContactMap,
+    isAdmin,
+    activeViewerProfile.uid,
+    activeViewerProfile.universal_id,
+    recognitionVotes,
+  ]);
+
+  const directMessages = useMemo(() => {
+    const merged = isLiveFirestore
+      ? mergeById(liveDirectMessages, localDirectMessages)
+      : localDirectMessages;
+    return [...merged].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }, [isLiveFirestore, liveDirectMessages, localDirectMessages]);
+
+  const getAuthorizedRecognizerAuthUids = (targetUniversalId: string): string[] => {
+    const targetNorm = targetUniversalId.trim().toUpperCase();
+    const peerUids = new Set<string>();
+    recognitionVotes.forEach((v) => {
+      const t = v.target_uid.trim().toUpperCase();
+      const r = v.recognizer_uid.trim().toUpperCase();
+      if (t === targetNorm && r) peerUids.add(r);
+      if (r === targetNorm && t) peerUids.add(t);
+    });
+    const authUids = new Set<string>();
+    rawMergedProfiles.forEach((p) => {
+      if (peerUids.has(p.universal_id.trim().toUpperCase()) && p.uid) {
+        authUids.add(p.uid);
+      }
+    });
+    return Array.from(authUids).slice(0, 500);
+  };
+
+  // Auto-sync owner's /profile_contacts/{uid} authorized_viewer_auth_uids when recognizers change or doc missing
+  useEffect(() => {
+    if (!isLiveFirestore || !firebaseUser) return;
+    const ownerProf = rawMergedProfiles.find((p) => p.uid === firebaseUser.uid);
+    if (!ownerProf) return;
+    const vis: VisibilityScope = ownerProf.contact_visibility || 'hidden';
+    const nextInfo = vis === 'hidden' ? '' : (ownerProf.contact_info || '').slice(0, 240);
+    const nextAuthList =
+      vis === 'recognizers' ? getAuthorizedRecognizerAuthUids(ownerProf.universal_id) : [];
+    const existingProj = profileContactMap[firebaseUser.uid];
+    const existingListStr = JSON.stringify([...(existingProj?.authorized_viewer_auth_uids || [])].sort());
+    const nextListStr = JSON.stringify([...nextAuthList].sort());
+    if (
+      existingProj &&
+      existingProj.contact_visibility === vis &&
+      (existingProj.contact_info || '') === nextInfo &&
+      existingListStr === nextListStr
+    ) {
+      return;
+    }
+    setDoc(doc(db, 'profile_contacts', firebaseUser.uid), {
+      uid: firebaseUser.uid,
+      universal_id: ownerProf.universal_id,
+      contact_visibility: vis,
+      contact_info: nextInfo,
+      authorized_viewer_auth_uids: nextAuthList,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {
+      // ignore background projection sync errors during initial boot
+    });
+  }, [isLiveFirestore, firebaseUser, rawMergedProfiles, recognitionVotes, profileContactMap]);
 
   const pictureLogs = useMemo(() => {
     const merged = isLiveFirestore ? mergeById(livePictureLogs, localPictureLogs) : localPictureLogs;
@@ -1308,10 +1548,6 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const deductionLogs = useMemo(
     () => (isLiveFirestore ? mergeById(liveDeductionLogs, localDeductionLogs) : localDeductionLogs),
     [isLiveFirestore, liveDeductionLogs, localDeductionLogs]
-  );
-  const recognitionVotes = useMemo(
-    () => (isLiveFirestore ? mergeById(liveVotes, localVotes) : localVotes),
-    [isLiveFirestore, liveVotes, localVotes]
   );
   const listings = useMemo(
     () => (isLiveFirestore ? mergeById(liveListings, localListings) : localListings),
@@ -1600,8 +1836,23 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const uid = currentProfile.uid;
     const prevProfiles = localProfiles;
     const updatedAt = new Date().toISOString();
+    const nextContactVis: VisibilityScope =
+      patch.contact_visibility ?? currentProfile.contact_visibility ?? 'hidden';
+    const nextMsgVis: VisibilityScope =
+      patch.messaging_visibility ?? currentProfile.messaging_visibility ?? 'hidden';
+    const nextContactInfo = (patch.contact_info ?? currentProfile.contact_info ?? '').slice(0, 240);
+
     setLocalProfiles((prev) =>
-      prev.map((p) => (p.uid === uid ? { ...p, ...patch } : p))
+      prev.map((p) =>
+        p.uid === uid
+          ? {
+              ...p,
+              ...patch,
+              contact_visibility: nextContactVis,
+              messaging_visibility: nextMsgVis,
+            }
+          : p
+      )
     );
     if (isLiveFirestore && firebaseUser && firebaseUser.uid === uid) {
       try {
@@ -1612,17 +1863,23 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           city: patch.city ?? currentProfile.city,
           profile_image_url: patch.profile_image_url ?? currentProfile.profile_image_url,
           absent_period_days: patch.absent_period_days ?? currentProfile.absent_period_days,
+          contact_visibility: nextContactVis,
+          messaging_visibility: nextMsgVis,
           last_active_at: updatedAt,
           updatedAt: serverTimestamp(),
         });
         if (
           patch.contact_info !== undefined ||
+          patch.contact_visibility !== undefined ||
+          patch.messaging_visibility !== undefined ||
           patch.security_question !== undefined ||
           patch.security_answer_hash !== undefined ||
           patch.registration_evidence !== undefined
         ) {
           await updateDoc(doc(db, 'profiles_private', uid), {
-            contact_info: patch.contact_info ?? currentProfile.contact_info ?? '',
+            contact_info: nextContactInfo,
+            contact_visibility: nextContactVis,
+            messaging_visibility: nextMsgVis,
             registration_evidence:
               patch.registration_evidence ?? currentProfile.registration_evidence ?? '',
             security_question:
@@ -1632,6 +1889,17 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             updatedAt: serverTimestamp(),
           });
         }
+        await setDoc(doc(db, 'profile_contacts', uid), {
+          uid,
+          universal_id: currentProfile.universal_id,
+          contact_visibility: nextContactVis,
+          contact_info: nextContactVis === 'hidden' ? '' : nextContactInfo,
+          authorized_viewer_auth_uids:
+            nextContactVis === 'recognizers'
+              ? getAuthorizedRecognizerAuthUids(currentProfile.universal_id)
+              : [],
+          updatedAt: serverTimestamp(),
+        });
       } catch (err) {
         setLocalProfiles(prevProfiles);
         console.error('updateOwnProfile error:', err);
@@ -1642,7 +1910,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return false;
       }
     }
-    pushToast('success', 'Profile updated.');
+    pushToast('success', 'Profile & privacy preferences updated.');
     return true;
   };
 
@@ -1830,10 +2098,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const finalScore = Number((payload.hours * payload.hardship).toFixed(2));
     const id = makeId('srv');
     const logNumber = `SRV-${new Date().getFullYear()}-${String(serviceLogs.length + 105).padStart(4, '0')}`;
+    const receiptNumber = generateReceiptNumber('RCP');
 
     const entry: ServiceLog = {
       id,
       log_number: logNumber,
+      receipt_number: receiptNumber,
       logged_date: payload.logged_date,
       provider_uid: providerUid,
       provider_auth_uid: firebaseUser?.uid || currentProfile.uid,
@@ -1842,6 +2112,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       hours: payload.hours,
       hardship: Math.round(payload.hardship),
       final_score: finalScore,
+      confirmation_status: 'Pending Confirmation',
       evidence_link: sanitizeExternalLink(payload.evidence_link),
       google_map_link: sanitizeExternalLink(payload.google_map_link),
       notes: payload.notes?.trim() || '',
@@ -1857,6 +2128,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         await setDoc(doc(db, 'service_logs', id), {
           log_number: entry.log_number,
+          receipt_number: entry.receipt_number,
           logged_date: entry.logged_date,
           provider_uid: entry.provider_uid,
           provider_auth_uid: firebaseUser.uid,
@@ -1865,6 +2137,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           hours: entry.hours,
           hardship: entry.hardship,
           final_score: entry.final_score,
+          confirmation_status: 'Pending Confirmation',
           evidence_link: entry.evidence_link || '',
           google_map_link: entry.google_map_link || '',
           notes: entry.notes || '',
@@ -1873,6 +2146,21 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           daily_exceed_flag: entry.daily_exceed_flag,
           createdAt: serverTimestamp(),
         });
+        const recipientProf = profiles.find(
+          (p) => p.universal_id.toUpperCase() === recipientUid
+        );
+        if (recipientProf?.uid && !SEED_IDS.profiles.has(recipientProf.id)) {
+          await setDoc(doc(db, 'notifications', makeId('ntf')), {
+            actor_uid: providerUid,
+            target_uid: recipientUid,
+            target_auth_uid: recipientProf.uid,
+            title: `Service Receipt Pending Confirmation (${receiptNumber})`,
+            message: `${providerUid} logged ${payload.service_type} (+${finalScore} pts) under ${logNumber}. Confirm receipt as the service receiver.`,
+            is_admin_alert: false,
+            read: false,
+            createdAt: serverTimestamp(),
+          });
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `service_logs/${id}`);
       }
@@ -1881,14 +2169,176 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (exceedsWarn) {
       await emitAdminAlert(
         'Daily Hours Threshold Exceeded',
-        `${providerUid} reached ${(dayHoursBefore + payload.hours).toFixed(1)}h on ${payload.logged_date} (threshold ${systemConfig.daily_warn_hours}h).`
+        `${providerUid} reached ${(dayHoursBefore + payload.hours).toFixed(1)}h on ${payload.logged_date} (threshold ${systemConfig.daily_warn_hours}h) · Receipt ${receiptNumber}.`
       );
-      pushToast('warning', `Logged +${finalScore} pts. Admin alert issued for exceeding ${systemConfig.daily_warn_hours}h daily threshold.`);
+      pushToast('warning', `Logged ${logNumber} (Receipt ${receiptNumber}) awaiting ${recipientUid} confirmation. Daily threshold alert sent.`);
     } else {
-      pushToast('success', `Service logged: +${finalScore} points (${payload.hours}h × ${payload.hardship}).`);
+      pushToast('success', `Service logged (${logNumber} · Receipt ${receiptNumber}). Points unlock once ${recipientUid} confirms receipt.`);
     }
 
     return true;
+  };
+
+  const confirmServiceLogReceipt: AliradaContextValue['confirmServiceLogReceipt'] = async (
+    logId,
+    status,
+    note
+  ) => {
+    if (!requireVerifiedAuth()) return false;
+    const log = serviceLogs.find((l) => l.id === logId);
+    if (!log) return false;
+    if (log.provider_uid.toUpperCase() === currentProfile.universal_id.toUpperCase()) {
+      pushToast('error', 'Confirmation is strictly restricted to the service receiver, not the provider.');
+      return false;
+    }
+    if (log.recipient_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase()) {
+      pushToast('error', 'Only the designated service receiver UID can confirm or dispute this service.');
+      return false;
+    }
+    if (log.confirmation_status && log.confirmation_status !== 'Pending Confirmation') {
+      pushToast('warning', `Service ${log.log_number} is already ${log.confirmation_status}.`);
+      return false;
+    }
+    const confirmedAt = new Date().toISOString();
+    const mergedNotes = note?.trim()
+      ? [log.notes, `Receiver note: ${note.trim()}`].filter(Boolean).join(' · ').slice(0, 1000)
+      : log.notes || '';
+
+    setLocalServiceLogs((prev) =>
+      prev.map((l) =>
+        l.id === logId
+          ? {
+              ...l,
+              confirmation_status: status,
+              confirmed_by_uid: currentProfile.universal_id,
+              confirmed_at: confirmedAt,
+              notes: mergedNotes,
+            }
+          : l
+      )
+    );
+
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.serviceLogs.has(logId)) {
+      try {
+        await updateDoc(doc(db, 'service_logs', logId), {
+          confirmation_status: status,
+          confirmed_by_uid: currentProfile.universal_id,
+          confirmed_at: confirmedAt,
+          notes: mergedNotes,
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `service_logs/${logId}`);
+        return false;
+      }
+    }
+
+    pushToast(
+      status === 'Confirmed' ? 'success' : 'warning',
+      status === 'Confirmed'
+        ? `Service ${log.log_number} confirmed by receiver (+${log.final_score} pts credited to ${log.provider_uid}).`
+        : `Service ${log.log_number} disputed by receiver.`
+    );
+    return true;
+  };
+
+  const sendDirectMessage: AliradaContextValue['sendDirectMessage'] = async (
+    recipientUid,
+    subject,
+    body
+  ) => {
+    if (!requireVerifiedAuth()) return false;
+    const cleanUid = recipientUid.trim().toUpperCase();
+    const target = profiles.find((p) => p.universal_id.toUpperCase() === cleanUid);
+    if (!target) {
+      pushToast('error', `Recipient ${cleanUid} not found.`);
+      return false;
+    }
+    if (target.universal_id.toUpperCase() === currentProfile.universal_id.toUpperCase()) {
+      pushToast('error', 'Cannot send a direct message to yourself.');
+      return false;
+    }
+    if (!canMessageUser(target)) {
+      const vis = target.messaging_visibility || 'hidden';
+      pushToast(
+        'error',
+        vis === 'hidden'
+          ? `${target.universal_id} has direct messaging hidden (Admin access only).`
+          : `${target.universal_id} accepts direct messages only from recognized peers.`
+      );
+      return false;
+    }
+    const cleanSubj = subject.trim().slice(0, 160);
+    const cleanBody = body.trim().slice(0, 2000);
+    if (!cleanSubj || !cleanBody) {
+      pushToast('error', 'Subject and message body are required.');
+      return false;
+    }
+    const id = makeId('msg');
+    const nowIso = new Date().toISOString();
+    const record: DirectMessage = {
+      id,
+      message_code: `MSG-${new Date().getFullYear()}-${String(directMessages.length + 101).padStart(4, '0')}`,
+      sender_uid: currentProfile.universal_id,
+      sender_auth_uid: firebaseUser?.uid || currentProfile.uid,
+      recipient_uid: target.universal_id,
+      recipient_auth_uid: target.uid,
+      subject: cleanSubj,
+      body: cleanBody,
+      read: false,
+      created_at: nowIso,
+    };
+    const prevMsgs = localDirectMessages;
+    setLocalDirectMessages((prev) => [record, ...prev]);
+
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.profiles.has(target.id)) {
+      try {
+        await setDoc(doc(db, 'direct_messages', id), {
+          message_code: record.message_code,
+          sender_uid: record.sender_uid,
+          sender_auth_uid: firebaseUser.uid,
+          recipient_uid: record.recipient_uid,
+          recipient_auth_uid: record.recipient_auth_uid,
+          subject: record.subject,
+          body: record.body,
+          read: false,
+          created_at: nowIso,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+        await setDoc(doc(db, 'notifications', makeId('ntf')), {
+          actor_uid: record.sender_uid,
+          target_uid: record.recipient_uid,
+          target_auth_uid: record.recipient_auth_uid,
+          title: `Direct Message from ${record.sender_uid}`,
+          message: cleanSubj,
+          is_admin_alert: false,
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        setLocalDirectMessages(prevMsgs);
+        handleFirestoreError(err, OperationType.CREATE, `direct_messages/${id}`);
+        return false;
+      }
+    }
+    pushToast('success', `Direct message sent to ${target.universal_id} (${record.message_code}).`);
+    return true;
+  };
+
+  const markDirectMessageRead: AliradaContextValue['markDirectMessageRead'] = async (messageId) => {
+    setLocalDirectMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, read: true } : m))
+    );
+    if (isLiveFirestore && firebaseUser) {
+      try {
+        await updateDoc(doc(db, 'direct_messages', messageId), {
+          read: true,
+          updatedAt: serverTimestamp(),
+        });
+      } catch {
+        // ignore if message is local seed or not readable
+      }
+    }
   };
 
   const logRequestedServant: AliradaContextValue['logRequestedServant'] = async (payload) => {
@@ -1915,9 +2365,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return false;
     }
     const id = makeId('req');
+    const receiptNumber = generateReceiptNumber('RCP');
     const entry: RequestedServantLog = {
       id,
       request_number: `REQ-${new Date().getFullYear()}-${String(deductionLogs.length + 45).padStart(4, '0')}`,
+      receipt_number: receiptNumber,
       logged_date: payload.logged_date,
       requested_servant_uid: servantUid,
       requester_uid: requesterUid,
@@ -1936,6 +2388,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         await setDoc(doc(db, 'requested_servant_logs', id), {
           request_number: entry.request_number,
+          receipt_number: entry.receipt_number,
           logged_date: entry.logged_date,
           requested_servant_uid: entry.requested_servant_uid,
           requester_uid: entry.requester_uid,
@@ -1953,7 +2406,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     }
 
-    pushToast('success', `Deduction of ${payload.deducted_score} pts recorded for ${servantUid}.`);
+    pushToast('success', `Deduction of ${payload.deducted_score} pts recorded for ${servantUid} (Receipt ${receiptNumber}).`);
     return true;
   };
 
@@ -2308,9 +2761,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return null;
     }
     const id = makeId('ord');
+    const orderReceiptNumber = generateReceiptNumber('RCP');
     const order: Order = {
       id,
       order_number: `ORD-${new Date().getFullYear()}-${String(orders.length + 510).padStart(4, '0')}`,
+      receipt_number: orderReceiptNumber,
       order_date: todayIso(),
       buyer_uid: currentProfile.universal_id,
       buyer_auth_uid: firebaseUser?.uid || currentProfile.uid,
@@ -2343,6 +2798,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         await setDoc(doc(db, 'orders', id), {
           order_number: order.order_number,
+          receipt_number: orderReceiptNumber,
           order_date: order.order_date,
           buyer_uid: order.buyer_uid,
           buyer_auth_uid: firebaseUser.uid,
@@ -2383,7 +2839,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return null;
       }
     }
-    pushToast('success', `Order ${order.order_number} confirmed (${totalPoints} pts).`);
+    pushToast('success', `Order ${order.order_number} placed (${totalPoints} pts · Receipt ${orderReceiptNumber}).`);
     return order;
   };
 
@@ -2407,17 +2863,16 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return false;
     }
-    if (
-      order.buyer_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase() &&
-      !isAdmin
-    ) {
-      pushToast('error', 'Only the buyer or an administrator can confirm or reject delivery.');
+    if (order.buyer_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase()) {
+      pushToast('error', 'Confirmation is strictly restricted to the service/order receiver (buyer UID).');
       return false;
     }
     const delId = makeId('del');
+    const receiptNumber = order.receipt_number || generateReceiptNumber('RCP');
     const delRecord: Delivery = {
       id: delId,
       delivery_number: `DEL-${new Date().getFullYear()}-${String(deliveries.length + 101).padStart(4, '0')}`,
+      receipt_number: receiptNumber,
       order_id: order.id,
       receiver_uid: currentProfile.universal_id,
       receiver_auth_uid: firebaseUser?.uid || currentProfile.uid,
@@ -2482,6 +2937,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         await setDoc(doc(db, 'deliveries', delId), {
           delivery_number: delRecord.delivery_number,
+          receipt_number: receiptNumber,
           order_id: delRecord.order_id,
           receiver_uid: delRecord.receiver_uid,
           receiver_auth_uid: firebaseUser.uid,
@@ -2517,7 +2973,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pushToast(
       status === 'Rejected' ? 'warning' : 'success',
       status === 'Delivered'
-        ? `Delivery confirmed for ${order.order_number}. Seller settled & project dividends distributed.`
+        ? `Delivery confirmed for ${order.order_number} (Receipt ${receiptNumber}). Seller settled & project dividends distributed.`
         : `Order ${order.order_number} marked ${status}.`
     );
     return true;
@@ -2549,9 +3005,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     const sharePct = Number(Math.min(100, (amountPoints / goal) * 100).toFixed(2));
     const id = makeId('inv');
+    const receiptNumber = generateReceiptNumber('RCP');
     const inv: Investment = {
       id,
       investment_code: `INV-${new Date().getFullYear()}-${String(investments.length + 10).padStart(3, '0')}`,
+      receipt_number: receiptNumber,
       investor_uid: currentProfile.universal_id,
       investor_auth_uid: firebaseUser?.uid || currentProfile.uid,
       project_id: project.id,
@@ -2577,6 +3035,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         await setDoc(doc(db, 'investments', id), {
           investment_code: inv.investment_code,
+          receipt_number: receiptNumber,
           investor_uid: inv.investor_uid,
           investor_auth_uid: firebaseUser.uid,
           project_id: inv.project_id,
@@ -2610,7 +3069,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return false;
       }
     }
-    pushToast('success', `Invested ${amountPoints} pts (${sharePct}% share) in project "${project.name}".`);
+    pushToast('success', `Invested ${amountPoints} pts (${sharePct}% share) in "${project.name}" · Receipt ${receiptNumber}.`);
     return true;
   };
 
@@ -3354,9 +3813,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       new Set([issuerAuthUid, ...(targetProfile?.uid ? [targetProfile.uid] : [])])
     );
 
+    const refReceiptNumber = generateReceiptNumber('RCP');
     const record: TransactionRef = {
       id: refCode,
       ref_code: refCode,
+      receipt_number: refReceiptNumber,
       ref_type: payload.ref_type,
       issuer_uid: currentProfile.universal_id,
       issuer_auth_uid: issuerAuthUid,
@@ -3384,6 +3845,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         await setDoc(doc(db, 'transaction_refs', refCode), {
           ref_code: record.ref_code,
+          receipt_number: refReceiptNumber,
           ref_type: record.ref_type,
           issuer_uid: record.issuer_uid,
           issuer_auth_uid: firebaseUser.uid,
@@ -3413,7 +3875,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             target_uid: cleanTargetUid,
             target_auth_uid: targetProfile.uid,
             title: `Pending P2P Transfer (${refCode})`,
-            message: `${currentProfile.universal_id} issued a ${lockedAmount} pts P2P transfer (${refCode}) for your confirmation.`,
+            message: `${currentProfile.universal_id} issued a ${lockedAmount} pts P2P transfer (${refCode} · Receipt ${refReceiptNumber}) for your receiver confirmation.`,
             is_admin_alert: false,
             read: false,
             createdAt: serverTimestamp(),
@@ -3426,10 +3888,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pushToast(
       'success',
       payload.ref_type === 'C2P'
-        ? `Open C2P Reference ${refCode} (${lockedAmount} pts) issued. Stays open until you cancel or deactivate it.`
+        ? `Open C2P Reference ${refCode} (${lockedAmount} pts · Receipt ${refReceiptNumber}) issued.`
         : cleanTargetUid
-          ? `P2P Reference ${refCode} (${lockedAmount} pts) issued to ${cleanTargetUid} awaiting confirmation.`
-          : `P2P Reference ${refCode} issued.`
+          ? `P2P Reference ${refCode} (${lockedAmount} pts · Receipt ${refReceiptNumber}) issued to ${cleanTargetUid} awaiting receiver confirmation.`
+          : `P2P Reference ${refCode} (${refReceiptNumber}) issued.`
     );
     return record;
   };
@@ -3469,7 +3931,18 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (ref.issuer_uid === currentProfile.universal_id) {
       return {
         ok: false,
-        message: 'Self-redemption prohibited: You cannot pay or redeem your own issued reference.',
+        message: 'Self-confirmation prohibited: Only the receiving party can confirm/settle this reference.',
+      };
+    }
+    if (
+      ref.ref_type === 'P2P' &&
+      ref.counterparty_uid &&
+      ref.counterparty_uid.trim().length > 0 &&
+      ref.counterparty_uid.trim().toUpperCase() !== currentProfile.universal_id.toUpperCase()
+    ) {
+      return {
+        ok: false,
+        message: `Receiver-only confirmation: P2P ${code} is designated exclusively for ${ref.counterparty_uid}.`,
       };
     }
 
@@ -3545,11 +4018,16 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     const confirmedAt = new Date().toISOString();
     const payerAuthUid = firebaseUser?.uid || currentProfile.uid;
+    const settlementReceipt =
+      createdOrder?.receipt_number ||
+      (ref.ref_type === 'P2P' ? ref.receipt_number : undefined) ||
+      generateReceiptNumber('RCP');
     const nextParticipants = Array.from(
       new Set([...(ref.participant_auth_uids || [ref.issuer_auth_uid]), payerAuthUid])
     );
 
     const newSettlement: C2PSettlementRecord = {
+      receipt_number: settlementReceipt,
       payer_uid: currentProfile.universal_id,
       payer_auth_uid: payerAuthUid,
       payer_email: currentProfile.email || '',
@@ -3612,6 +4090,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         : Number((myBalance + settledPoints).toFixed(2));
     const baseTriggerPayload = {
       ref_code: code,
+      receipt_number: settlementReceipt,
       ref_type: ref.ref_type,
       points_amount: settledPoints,
       unit_points: unitPoints,
@@ -3661,8 +4140,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pushToast(
       'success',
       createdOrder
-        ? `Paid ${settledPoints} pts via ${code} · Order ${createdOrder.order_number} created.`
-        : `Reference ${code} settled (${settledPoints} pts).`
+        ? `Paid ${settledPoints} pts via ${code} · Order ${createdOrder.order_number} · Receipt ${settlementReceipt}.`
+        : `Reference ${code} settled (${settledPoints} pts · Receipt ${settlementReceipt}).`
     );
     return {
       ok: true,
@@ -3674,6 +4153,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       },
       order: createdOrder || undefined,
       settledPoints,
+      receiptNumber: settlementReceipt,
       externalOrderId: cleanExtOrderId || undefined,
       triggerExecuted:
         ref.trigger_type !== 'None' || cleanReturnUrl
@@ -3684,8 +4164,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
           : undefined,
       message: createdOrder
-        ? `Confirmed ${settledPoints} pts & created order ${createdOrder.order_number}.`
-        : `Confirmed ${settledPoints} pts via ${code}.`,
+        ? `Confirmed ${settledPoints} pts · Order ${createdOrder.order_number} · Receipt ${settlementReceipt}.`
+        : `Confirmed ${settledPoints} pts via ${code} · Receipt ${settlementReceipt}.`,
     };
   };
 
@@ -3811,6 +4291,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id,
       batch_code:
         existing?.batch_code || `BAT-${new Date().getFullYear()}-${String(batchPayments.length + 12)}`,
+      receipt_number: existing?.receipt_number || generateReceiptNumber('RCP'),
       creator_uid: currentProfile.universal_id,
       creator_auth_uid: firebaseUser?.uid || currentProfile.uid,
       batch_name: payload.batch_name.trim(),
@@ -3854,6 +4335,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         } else {
           await setDoc(batchRef, {
             batch_code: batch.batch_code,
+            receipt_number: batch.receipt_number,
             creator_uid: batch.creator_uid,
             creator_auth_uid: firebaseUser.uid,
             batch_name: batch.batch_name,
@@ -4041,9 +4523,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return false;
     }
     const id = makeId('exc');
+    const receiptNumber = generateReceiptNumber('RCP');
     const exc: PointExchange = {
       id,
       exchange_code: `EXC-${new Date().getFullYear()}-${String(pointExchanges.length + 10).padStart(3, '0')}`,
+      receipt_number: receiptNumber,
       seller_uid: currentProfile.universal_id,
       seller_auth_uid: firebaseUser?.uid || currentProfile.uid,
       points_requested: pointsRequested,
@@ -4059,6 +4543,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         await setDoc(doc(db, 'point_exchanges', id), {
           exchange_code: exc.exchange_code,
+          receipt_number: receiptNumber,
           seller_uid: exc.seller_uid,
           seller_auth_uid: firebaseUser.uid,
           points_requested: exc.points_requested,
@@ -4074,7 +4559,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         handleFirestoreError(err, OperationType.CREATE, `point_exchanges/${id}`);
       }
     }
-    pushToast('success', `Locked ${pointsRequested} pts in escrow (${exc.exchange_code}).`);
+    pushToast('success', `Locked ${pointsRequested} pts in escrow (${exc.exchange_code} · Receipt ${receiptNumber}).`);
     return true;
   };
 
@@ -4117,7 +4602,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         handleFirestoreError(err, OperationType.UPDATE, `point_exchanges/${exchangeId}`);
       }
     }
-    pushToast('success', 'Cash payment proof submitted for seller release.');
+    pushToast('success', 'Cash payment proof submitted for cash-receiver confirmation.');
     return true;
   };
 
@@ -4125,8 +4610,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!requireVerifiedAuth()) return false;
     const exc = pointExchanges.find((e) => e.id === exchangeId);
     if (!exc) return false;
-    if (exc.seller_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase() && !isAdmin) {
-      pushToast('error', 'Only the exchange seller or administrator can release escrow.');
+    if (exc.seller_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase()) {
+      pushToast('error', 'Only the cash receiver (point seller) can confirm cash receipt and release escrow.');
       return false;
     }
     if (exc.status !== 'Proof Submitted') {
@@ -5377,6 +5862,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         governanceDelegates,
         userReports,
         notifications,
+        directMessages,
         systemConfig,
         activeSection,
         setActiveSection,
@@ -5409,6 +5895,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         addCameraProfilePicture,
         saveLegacyProtocol,
         logService,
+        confirmServiceLogReceipt,
+        canViewContact,
+        canMessageUser,
+        sendDirectMessage,
+        markDirectMessageRead,
         logRequestedServant,
         castRecognitionVote,
         replyToRecognition,

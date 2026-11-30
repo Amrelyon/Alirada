@@ -63,6 +63,7 @@ service cloud.firestore {
           'profile_image_url', 'image_verified_status', 'user_status',
           'penalty_score', 'carried_balance', 'absent_period_days', 'last_active_at',
           'video_verified_at', 'video_verified_by_uid', 'video_call_room_url',
+          'contact_visibility', 'messaging_visibility',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
@@ -81,6 +82,8 @@ service cloud.firestore {
         (!('video_verified_at' in data) || isOptStr(data.video_verified_at, 64)) &&
         (!('video_verified_by_uid' in data) || isOptStr(data.video_verified_by_uid, 32)) &&
         (!('video_call_room_url' in data) || isOptStr(data.video_call_room_url, 512)) &&
+        (!('contact_visibility' in data) || data.contact_visibility in ['hidden', 'public', 'recognizers']) &&
+        (!('messaging_visibility' in data) || data.messaging_visibility in ['hidden', 'public', 'recognizers']) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -109,13 +112,16 @@ service cloud.firestore {
     function isValidProfilePrivate(data) {
       return data.keys().hasAll(['uid', 'email', 'evidence_approved', 'createdAt', 'updatedAt']) &&
         data.keys().hasOnly([
-          'uid', 'email', 'contact_info', 'registration_evidence', 'evidence_approved',
+          'uid', 'email', 'contact_info', 'contact_visibility', 'messaging_visibility',
+          'registration_evidence', 'evidence_approved',
           'security_question', 'security_answer_hash', 'block_reason', 'freeze_until',
           'successor_email', 'legacy_beneficiaries', 'charity_grant_config', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         isNonEmptyStr(data.email, 180) &&
         (!('contact_info' in data) || isOptStr(data.contact_info, 240)) &&
+        (!('contact_visibility' in data) || data.contact_visibility in ['hidden', 'public', 'recognizers']) &&
+        (!('messaging_visibility' in data) || data.messaging_visibility in ['hidden', 'public', 'recognizers']) &&
         (!('registration_evidence' in data) || isOptStr(data.registration_evidence, 512)) &&
         data.evidence_approved is bool &&
         (!('security_question' in data) || isOptStr(data.security_question, 240)) &&
@@ -129,6 +135,50 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidProfileContact(data) {
+      return data.keys().hasAll([
+          'uid', 'universal_id', 'contact_visibility', 'contact_info', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'universal_id', 'contact_visibility', 'contact_info',
+          'authorized_viewer_auth_uids', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isNonEmptyStr(data.universal_id, 32) && data.universal_id.matches('^UID-[0-9]+$') &&
+        data.contact_visibility in ['hidden', 'public', 'recognizers'] &&
+        isOptStr(data.contact_info, 240) &&
+        (data.contact_visibility != 'hidden' || data.contact_info == '') &&
+        (!('authorized_viewer_auth_uids' in data) || (
+          data.authorized_viewer_auth_uids is list &&
+          data.authorized_viewer_auth_uids.size() <= 500 &&
+          (data.authorized_viewer_auth_uids.size() == 0 || data.authorized_viewer_auth_uids[0] is string)
+        )) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDirectMessage(data) {
+      return data.keys().hasAll([
+          'message_code', 'sender_uid', 'sender_auth_uid', 'recipient_uid',
+          'recipient_auth_uid', 'subject', 'body', 'read', 'created_at', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'message_code', 'sender_uid', 'sender_auth_uid', 'recipient_uid',
+          'recipient_auth_uid', 'subject', 'body', 'read', 'created_at', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyStr(data.message_code, 40) &&
+        isNonEmptyStr(data.sender_uid, 32) &&
+        isValidId(data.sender_auth_uid) &&
+        isNonEmptyStr(data.recipient_uid, 32) &&
+        isValidId(data.recipient_auth_uid) &&
+        data.sender_uid != data.recipient_uid &&
+        isNonEmptyStr(data.subject, 160) &&
+        isNonEmptyStr(data.body, 2000) &&
+        data.read is bool &&
+        isNonEmptyStr(data.created_at, 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidServiceLog(data) {
       return data.keys().hasAll([
           'log_number', 'logged_date', 'provider_uid', 'provider_auth_uid',
@@ -136,12 +186,14 @@ service cloud.firestore {
           'daily_exceed_flag', 'createdAt'
         ]) &&
         data.keys().hasOnly([
-          'log_number', 'logged_date', 'provider_uid', 'provider_auth_uid',
+          'log_number', 'receipt_number', 'logged_date', 'provider_uid', 'provider_auth_uid',
           'recipient_uid', 'service_type', 'hours', 'hardship', 'final_score',
+          'confirmation_status', 'confirmed_by_uid', 'confirmed_at',
           'evidence_link', 'google_map_link', 'notes', 'project_context',
           'entity_type', 'created_by_delegate_id', 'daily_exceed_flag', 'createdAt'
         ]) &&
         isNonEmptyStr(data.log_number, 40) &&
+        (!('receipt_number' in data) || isOptStr(data.receipt_number, 64)) &&
         isNonEmptyStr(data.logged_date, 32) &&
         isNonEmptyStr(data.provider_uid, 32) &&
         isValidId(data.provider_auth_uid) &&
@@ -151,6 +203,9 @@ service cloud.firestore {
         data.hours is number && data.hours > 0 && data.hours <= 10 &&
         data.hardship is int && data.hardship >= 1 && data.hardship <= 10 &&
         data.final_score is number && data.final_score == data.hours * data.hardship &&
+        (!('confirmation_status' in data) || data.confirmation_status in ['Pending Confirmation', 'Confirmed', 'Disputed']) &&
+        (!('confirmed_by_uid' in data) || isOptStr(data.confirmed_by_uid, 32)) &&
+        (!('confirmed_at' in data) || isOptStr(data.confirmed_at, 64)) &&
         (!('evidence_link' in data) || isOptStr(data.evidence_link, 512)) &&
         (!('google_map_link' in data) || isOptStr(data.google_map_link, 512)) &&
         (!('notes' in data) || isOptStr(data.notes, 1000)) &&
@@ -167,11 +222,12 @@ service cloud.firestore {
           'requester_auth_uid', 'deducted_score', 'status', 'createdAt'
         ]) &&
         data.keys().hasOnly([
-          'request_number', 'logged_date', 'requested_servant_uid', 'requester_uid',
+          'request_number', 'receipt_number', 'logged_date', 'requested_servant_uid', 'requester_uid',
           'requester_auth_uid', 'related_service_log_id', 'deducted_score',
           'evidence_link', 'notes', 'entity_type', 'created_by_delegate_id', 'status', 'createdAt'
         ]) &&
         isNonEmptyStr(data.request_number, 40) &&
+        (!('receipt_number' in data) || isOptStr(data.receipt_number, 64)) &&
         isNonEmptyStr(data.logged_date, 32) &&
         isNonEmptyStr(data.requested_servant_uid, 32) &&
         isNonEmptyStr(data.requester_uid, 32) &&
@@ -390,7 +446,7 @@ service cloud.firestore {
           'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'order_number', 'order_date', 'buyer_uid', 'buyer_auth_uid',
+          'order_number', 'receipt_number', 'order_date', 'buyer_uid', 'buyer_auth_uid',
           'seller_uid', 'seller_auth_uid', 'listing_id', 'listing_code', 'listing_type',
           'quantity', 'total_points', 'payment_model', 'end_date', 'google_map_link',
           'notes', 'order_status', 'delivery_status', 'rejection_reason',
@@ -398,6 +454,7 @@ service cloud.firestore {
           'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyStr(data.order_number, 40) &&
+        (!('receipt_number' in data) || isOptStr(data.receipt_number, 64)) &&
         isNonEmptyStr(data.order_date, 32) &&
         isNonEmptyStr(data.buyer_uid, 32) &&
         isValidId(data.buyer_auth_uid) &&
@@ -431,11 +488,12 @@ service cloud.firestore {
           'seller_auth_uid', 'delivery_status', 'obligation_status', 'createdAt'
         ]) &&
         data.keys().hasOnly([
-          'delivery_number', 'order_id', 'receiver_uid', 'receiver_auth_uid',
+          'delivery_number', 'receipt_number', 'order_id', 'receiver_uid', 'receiver_auth_uid',
           'seller_auth_uid', 'delivery_evidence', 'delivery_status', 'notes',
           'rejection_reason', 'created_by_delegate_id', 'obligation_status', 'createdAt'
         ]) &&
         isNonEmptyStr(data.delivery_number, 40) &&
+        (!('receipt_number' in data) || isOptStr(data.receipt_number, 64)) &&
         isValidId(data.order_id) &&
         isNonEmptyStr(data.receiver_uid, 32) &&
         isValidId(data.receiver_auth_uid) &&
@@ -456,12 +514,13 @@ service cloud.firestore {
           'dividends_earned', 'status', 'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'investment_code', 'investor_uid', 'investor_auth_uid', 'project_id', 'project_code',
+          'investment_code', 'receipt_number', 'investor_uid', 'investor_auth_uid', 'project_id', 'project_code',
           'listing_id', 'listing_code', 'target_type', 'invested_points', 'share_percentage',
           'budget_doc_link', 'presentation_link', 'dividends_earned', 'status',
           'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyStr(data.investment_code, 40) &&
+        (!('receipt_number' in data) || isOptStr(data.receipt_number, 64)) &&
         isNonEmptyStr(data.investor_uid, 32) &&
         isValidId(data.investor_auth_uid) &&
         (!('project_id' in data) || isOptStr(data.project_id, 128)) &&
@@ -486,11 +545,12 @@ service cloud.firestore {
           'cash_amount', 'currency', 'status', 'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'exchange_code', 'buyer_uid', 'buyer_auth_uid', 'seller_uid', 'seller_auth_uid',
+          'exchange_code', 'receipt_number', 'buyer_uid', 'buyer_auth_uid', 'seller_uid', 'seller_auth_uid',
           'points_requested', 'cash_amount', 'currency', 'status', 'is_deactivated',
           'payment_proof', 'notes', 'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyStr(data.exchange_code, 40) &&
+        (!('receipt_number' in data) || isOptStr(data.receipt_number, 64)) &&
         (!('buyer_uid' in data) || isOptStr(data.buyer_uid, 32)) &&
         (!('buyer_auth_uid' in data) || isOptStr(data.buyer_auth_uid, 128)) &&
         isNonEmptyStr(data.seller_uid, 32) &&
@@ -513,7 +573,7 @@ service cloud.firestore {
           'payment_model', 'trigger_type', 'status', 'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'ref_code', 'ref_type', 'issuer_uid', 'issuer_auth_uid', 'counterparty_uid',
+          'ref_code', 'receipt_number', 'ref_type', 'issuer_uid', 'issuer_auth_uid', 'counterparty_uid',
           'counterparty_auth_uid', 'participant_auth_uids', 'linked_listing_code',
           'linked_order_id', 'widget_name', 'points_amount', 'payment_model', 'end_date',
           'description', 'trigger_type', 'trigger_payload', 'status', 'is_deactivated',
@@ -521,6 +581,7 @@ service cloud.firestore {
           'confirmed_at', 'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyStr(data.ref_code, 64) &&
+        (!('receipt_number' in data) || isOptStr(data.receipt_number, 64)) &&
         data.ref_type in ['P2P', 'C2P'] &&
         isNonEmptyStr(data.issuer_uid, 32) &&
         isValidId(data.issuer_auth_uid) &&
@@ -554,13 +615,14 @@ service cloud.firestore {
           'recipients', 'recurrence', 'send_count', 'status', 'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'batch_code', 'creator_uid', 'creator_auth_uid', 'batch_name',
+          'batch_code', 'receipt_number', 'creator_uid', 'creator_auth_uid', 'batch_name',
           'recipients', 'recipient_uids', 'recipient_auth_uids',
           'distribution_mode', 'pool_points', 'funding_source',
           'scheduled_time', 'recurrence', 'notes', 'last_sent_at',
           'send_count', 'status', 'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyStr(data.batch_code, 40) &&
+        (!('receipt_number' in data) || isOptStr(data.receipt_number, 64)) &&
         isNonEmptyStr(data.creator_uid, 32) &&
         isValidId(data.creator_auth_uid) &&
         isNonEmptyStr(data.batch_name, 160) &&
@@ -785,7 +847,8 @@ service cloud.firestore {
           (isOwner(uid) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'full_name', 'entity_type', 'country', 'city', 'profile_image_url',
-              'image_verified_status', 'absent_period_days', 'last_active_at', 'updatedAt'
+              'image_verified_status', 'absent_period_days', 'last_active_at',
+              'contact_visibility', 'messaging_visibility', 'updatedAt'
             ]) &&
             (incoming().image_verified_status == existing().image_verified_status || incoming().image_verified_status == 'Pending'))
         );
@@ -825,11 +888,83 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isAdmin() ||
           (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly([
-            'contact_info', 'registration_evidence', 'security_question', 'security_answer_hash',
+            'contact_info', 'contact_visibility', 'messaging_visibility',
+            'registration_evidence', 'security_question', 'security_answer_hash',
             'successor_email', 'legacy_beneficiaries', 'updatedAt'
           ]))
         );
       allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /profile_contacts/{uid} {
+      allow get: if isVerifiedSignedIn() && isValidId(uid) && (
+        isOwner(uid) ||
+        isAdmin() ||
+        resource.data.contact_visibility == 'public' ||
+        (resource.data.contact_visibility == 'recognizers' && (
+          ('authorized_viewer_auth_uids' in resource.data && request.auth.uid in resource.data.authorized_viewer_auth_uids) ||
+          (exists(/databases/$(database)/documents/profiles/$(request.auth.uid)) && (
+            exists(/databases/$(database)/documents/recognition_votes/$(get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.universal_id + '_' + resource.data.universal_id)) ||
+            exists(/databases/$(database)/documents/recognition_votes/$(resource.data.universal_id + '_' + get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.universal_id))
+          ))
+        ))
+      );
+      allow list: if isVerifiedSignedIn() && (
+        resource.data.uid == request.auth.uid ||
+        isAdmin() ||
+        resource.data.contact_visibility == 'public' ||
+        (resource.data.contact_visibility == 'recognizers' &&
+          'authorized_viewer_auth_uids' in resource.data &&
+          request.auth.uid in resource.data.authorized_viewer_auth_uids)
+      );
+      allow create: if isVerifiedSignedIn() && isValidId(uid) &&
+        (request.auth.uid == uid || isAdmin()) &&
+        isValidProfileContact(incoming()) &&
+        incoming().uid == uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedSignedIn() && isValidId(uid) &&
+        (isOwner(uid) || isAdmin()) &&
+        isValidProfileContact(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().universal_id == existing().universal_id &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /direct_messages/{msgId} {
+      allow get: if isVerifiedSignedIn() && isValidId(msgId) && (
+        existing().sender_auth_uid == request.auth.uid ||
+        existing().recipient_auth_uid == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isVerifiedSignedIn() && (
+        resource.data.sender_auth_uid == request.auth.uid ||
+        resource.data.recipient_auth_uid == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isVerifiedSignedIn() && isValidId(msgId) && isValidDirectMessage(incoming()) &&
+        incoming().sender_auth_uid == request.auth.uid &&
+        incoming().read == false &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (exists(/databases/$(database)/documents/profiles/$(incoming().recipient_auth_uid)) && (
+            get(/databases/$(database)/documents/profiles/$(incoming().recipient_auth_uid)).data.get('messaging_visibility', 'hidden') == 'public' ||
+            (get(/databases/$(database)/documents/profiles/$(incoming().recipient_auth_uid)).data.get('messaging_visibility', 'hidden') == 'recognizers' && (
+              exists(/databases/$(database)/documents/recognition_votes/$(incoming().sender_uid + '_' + incoming().recipient_uid)) ||
+              exists(/databases/$(database)/documents/recognition_votes/$(incoming().recipient_uid + '_' + incoming().sender_uid))
+            ))
+          ))
+        );
+      allow update: if isVerifiedSignedIn() && isValidId(msgId) && isValidDirectMessage(incoming()) &&
+        incoming().sender_auth_uid == existing().sender_auth_uid &&
+        incoming().recipient_auth_uid == existing().recipient_auth_uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (existing().recipient_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(msgId);
     }
 
     match /service_logs/{logId} {
@@ -837,11 +972,21 @@ service cloud.firestore {
       allow list: if isVerifiedSignedIn() && resource.data.final_score >= 0;
       allow create: if isVerifiedSignedIn() && isValidId(logId) && isValidServiceLog(incoming()) &&
         incoming().provider_auth_uid == request.auth.uid &&
+        (!('confirmation_status' in incoming()) || incoming().confirmation_status == 'Pending Confirmation') &&
         incoming().createdAt == request.time;
       allow update: if isVerifiedSignedIn() && isValidId(logId) && isValidServiceLog(incoming()) &&
         incoming().provider_auth_uid == existing().provider_auth_uid &&
-        incoming().createdAt == existing().createdAt &&
-        isAdmin();
+        incoming().recipient_uid == existing().recipient_uid &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (existing().provider_auth_uid != request.auth.uid &&
+            exists(/databases/$(database)/documents/profiles/$(request.auth.uid)) &&
+            get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.universal_id == existing().recipient_uid &&
+            (!('confirmation_status' in existing()) || existing().confirmation_status == 'Pending Confirmation') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['confirmation_status', 'confirmed_by_uid', 'confirmed_at', 'notes']) &&
+            incoming().confirmation_status in ['Confirmed', 'Disputed'] &&
+            incoming().confirmed_by_uid == existing().recipient_uid)
+        );
       allow delete: if isAdmin() && isValidId(logId);
     }
 
@@ -1008,10 +1153,9 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          (!(existing().order_status in ['Completed', 'Rejected']) && (
-            (existing().buyer_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['order_status', 'delivery_status', 'rejection_reason', 'obligation_status', 'updatedAt'])) ||
-            (existing().seller_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['order_status', 'updatedAt']))
-          ))
+          (!(existing().order_status in ['Completed', 'Rejected']) &&
+            existing().buyer_auth_uid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['order_status', 'delivery_status', 'rejection_reason', 'obligation_status', 'updatedAt']))
         );
       allow delete: if isAdmin() && isValidId(orderId);
     }
@@ -1061,7 +1205,9 @@ service cloud.firestore {
           isAdmin() ||
           (!(existing().status in ['Released', 'Deactivated', 'Cancelled']) && (
             (existing().seller_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'is_deactivated', 'obligation_status', 'updatedAt'])) ||
-            (incoming().diff(existing()).affectedKeys().hasOnly(['buyer_uid', 'buyer_auth_uid', 'payment_proof', 'status', 'obligation_status', 'updatedAt']))
+            (existing().seller_auth_uid != request.auth.uid &&
+              incoming().status == 'Proof Submitted' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['buyer_uid', 'buyer_auth_uid', 'payment_proof', 'status', 'obligation_status', 'updatedAt']))
           ))
         );
       allow delete: if isVerifiedSignedIn() && isValidId(exchangeId) && ((existing().seller_auth_uid == request.auth.uid && existing().obligation_status == 'None') || isAdmin());
@@ -1089,7 +1235,12 @@ service cloud.firestore {
           (existing().status in ['Open', 'Pending'] && (
             (existing().issuer_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'is_deactivated', 'description', 'trigger_type', 'trigger_payload', 'updatedAt'])) ||
             (existing().issuer_auth_uid != request.auth.uid &&
-              (existing().ref_type == 'P2P' || incoming().status == 'Open') &&
+              ((existing().ref_type == 'P2P' && (
+                !('counterparty_uid' in existing()) ||
+                existing().counterparty_uid == '' ||
+                (exists(/databases/$(database)/documents/profiles/$(request.auth.uid)) &&
+                  get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.universal_id == existing().counterparty_uid)
+              )) || incoming().status == 'Open') &&
               incoming().diff(existing()).affectedKeys().hasOnly([
                 'counterparty_uid', 'counterparty_auth_uid', 'participant_auth_uids', 'linked_order_id',
                 'payer_email', 'status', 'payments_count', 'last_paid_by_uid', 'c2p_settlements',

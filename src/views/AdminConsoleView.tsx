@@ -10,7 +10,10 @@ import {
   ExternalLink,
   Gavel,
   HeartHandshake,
+  Lock,
+  Mail,
   MessageSquare,
+  Send,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -48,6 +51,7 @@ export const AdminConsoleView: React.FC = () => {
     pictureLogs,
     recognitionVotes,
     userReports,
+    directMessages,
     systemConfig,
     updateSystemConfig,
     applyAdminDiscipline,
@@ -61,10 +65,16 @@ export const AdminConsoleView: React.FC = () => {
     grantAdminDelegation,
     revokeAdminDelegation,
     deleteMockData,
+    sendDirectMessage,
     setInspectedUid,
   } = useAlirada();
 
-  const [adminTab, setAdminTab] = useState<'operations' | 'fraud' | 'guide'>('operations');
+  const [adminTab, setAdminTab] = useState<'operations' | 'fraud' | 'oversight' | 'guide'>('operations');
+  const [oversightSearch, setOversightSearch] = useState('');
+  const [adminMsgUid, setAdminMsgUid] = useState('');
+  const [adminMsgSubject, setAdminMsgSubject] = useState('');
+  const [adminMsgBody, setAdminMsgBody] = useState('');
+  const [sendingAdminMsg, setSendingAdminMsg] = useState(false);
   const [floor, setFloor] = useState(systemConfig.negative_points_floor);
   const [warnHrs, setWarnHrs] = useState(systemConfig.daily_warn_hours);
   const [maxHrs, setMaxHrs] = useState(systemConfig.daily_max_hours);
@@ -304,6 +314,18 @@ export const AdminConsoleView: React.FC = () => {
               {openFraudCount}
             </span>
           )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setAdminTab('oversight')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+            adminTab === 'oversight'
+              ? 'bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950'
+              : 'bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100'
+          }`}
+        >
+          <Mail className="w-3.5 h-3.5" />
+          Contacts &amp; Messages ({directMessages.length})
         </button>
         <button
           type="button"
@@ -882,7 +904,7 @@ export const AdminConsoleView: React.FC = () => {
                         )}
                         {verifyTargetRecognitionAlert && (
                           <p className="text-[11px] text-stone-600 dark:text-stone-300">
-                            Recognizer Uniqueness:{' '}
+                            Recognition UID Uniqueness:{' '}
                             <span
                               className={`font-mono-tabular font-semibold ${
                                 verifyTargetRecognitionAlert.uniquenessPct < 50
@@ -892,7 +914,11 @@ export const AdminConsoleView: React.FC = () => {
                             >
                               {verifyTargetRecognitionAlert.uniquenessPct}%
                             </span>{' '}
-                            ({verifyTargetRecognitionAlert.recognizerUids.length} total recognizers)
+                            ({verifyTargetRecognitionAlert.uniqueExclusiveCount}/
+                            {verifyTargetRecognitionAlert.combinedPeerUids.length} · Incoming:{' '}
+                            {verifyTargetRecognitionAlert.recognizerUids.length}, Outgoing:{' '}
+                            {verifyTargetRecognitionAlert.recognizedUids.length}, Mutual:{' '}
+                            {verifyTargetRecognitionAlert.mutualUids.length})
                           </p>
                         )}
                       </div>
@@ -1113,7 +1139,7 @@ export const AdminConsoleView: React.FC = () => {
                   Recognition UID Uniqueness &amp; Collusion Monitor ({recognitionFraudAlerts.length})
                 </h2>
                 <p className="text-xs text-stone-500 dark:text-stone-400">
-                  Tracks how unique each member&apos;s recognizers are and identifies identical recognizer overlap across UIDs to detect ring fraud.
+                  Measures combined incoming recognizers, outgoing recognized UIDs, mutual same-UID pairs (A ↔ B), and cross-UID overlap.
                 </p>
               </div>
             </div>
@@ -1127,8 +1153,8 @@ export const AdminConsoleView: React.FC = () => {
                     <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500">
                       <th className="py-2 pe-3 font-medium">Target UID</th>
                       <th className="py-2 pe-3 font-medium">Uniqueness %</th>
-                      <th className="py-2 pe-3 font-medium">Recognizers</th>
-                      <th className="py-2 pe-3 font-medium">Identical Overlap / Cross-UID Match</th>
+                      <th className="py-2 pe-3 font-medium">Incoming / Outgoing / Mutual</th>
+                      <th className="py-2 pe-3 font-medium">Identical Overlap / Reciprocal Match</th>
                       <th className="py-2 text-end font-medium">Admin Audit</th>
                     </tr>
                   </thead>
@@ -1157,11 +1183,21 @@ export const AdminConsoleView: React.FC = () => {
                               {alert.uniquenessPct}%
                             </span>{' '}
                             <span className="text-stone-500 font-normal">
-                              ({alert.uniqueExclusiveCount}/{alert.recognizerUids.length})
+                              ({alert.uniqueExclusiveCount}/{alert.combinedPeerUids.length})
                             </span>
                           </td>
-                          <td className="py-2.5 pe-3 font-mono-tabular text-stone-600 dark:text-stone-300">
-                            {alert.recognizerUids.join(', ')}
+                          <td className="py-2.5 pe-3 font-mono-tabular text-stone-600 dark:text-stone-300 space-y-0.5">
+                            <span className="block">
+                              In ({alert.recognizerUids.length}): {alert.recognizerUids.join(', ') || 'None'}
+                            </span>
+                            <span className="block text-stone-500">
+                              Out ({alert.recognizedUids.length}): {alert.recognizedUids.join(', ') || 'None'}
+                            </span>
+                            {alert.mutualUids.length > 0 && (
+                              <span className="block text-amber-700 dark:text-amber-400 font-semibold">
+                                Mutual A↔B ({alert.mutualUids.length}): {alert.mutualUids.join(', ')}
+                              </span>
+                            )}
                           </td>
                           <td className="py-2.5 pe-3 text-stone-600 dark:text-stone-300">
                             {topMatch ? (
@@ -1170,6 +1206,7 @@ export const AdminConsoleView: React.FC = () => {
                                   {topMatch.identicalPct}% identical
                                 </span>{' '}
                                 to {topMatch.otherUid} (shared: {topMatch.sharedUids.join(', ')})
+                                {topMatch.mutualReciprocal ? ' · Reciprocal A↔B' : ''}
                               </span>
                             ) : (
                               'Unique set (0% overlap)'
@@ -1190,14 +1227,18 @@ export const AdminConsoleView: React.FC = () => {
                                   submitUserReport(
                                     'Recognition Fraud',
                                     alert.targetUid,
-                                    `Auto-audit flag: ${alert.uniquenessPct}% recognizer uniqueness${
+                                    `Auto-audit flag: ${alert.uniquenessPct}% combined UID uniqueness (${alert.uniqueExclusiveCount}/${alert.combinedPeerUids.length})${
+                                      alert.mutualUids.length > 0
+                                        ? `, mutual pairs: ${alert.mutualUids.join(', ')}`
+                                        : ''
+                                    }${
                                       topMatch
                                         ? `, ${topMatch.identicalPct}% identical to ${topMatch.otherUid} (shared: ${topMatch.sharedUids.join(', ')})`
                                         : ''
                                     }`,
                                     {
                                       reportedUid: alert.targetUid,
-                                      snapshot: `Target ${alert.targetUid} · Recognizers: ${alert.recognizerUids.join(', ')} · Uniqueness: ${alert.uniquenessPct}%`,
+                                      snapshot: `Target ${alert.targetUid} · In: ${alert.recognizerUids.join(', ') || 'None'} · Out: ${alert.recognizedUids.join(', ') || 'None'} · Mutual: ${alert.mutualUids.join(', ') || 'None'} · Uniqueness: ${alert.uniquenessPct}%`,
                                     }
                                   )
                                 }
@@ -1398,6 +1439,227 @@ export const AdminConsoleView: React.FC = () => {
                     </div>
                   );
                 })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {adminTab === 'oversight' && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            {/* Admin Contact Details Oversight Directory */}
+            <div className="lg:col-span-7 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4 text-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
+                    <Lock className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                    Member Contact &amp; Privacy Directory ({profiles.length})
+                  </h2>
+                  <p className="text-stone-500 dark:text-stone-400">
+                    Admins always have full access to every member&apos;s Contact Details and Messaging status, even when set to Hidden or Recognizers Only.
+                  </p>
+                </div>
+                <input
+                  type="text"
+                  value={oversightSearch}
+                  onChange={(e) => setOversightSearch(e.target.value)}
+                  placeholder="Filter UID, name, contact..."
+                  className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+
+              <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
+                <table className="w-full text-start">
+                  <thead>
+                    <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500">
+                      <th className="py-2 pe-3 font-medium">UID / Name</th>
+                      <th className="py-2 pe-3 font-medium">Contact Details (Admin Unredacted)</th>
+                      <th className="py-2 pe-3 font-medium">Privacy Scopes</th>
+                      <th className="py-2 text-end font-medium">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
+                    {profiles
+                      .filter((p) => {
+                        const q = oversightSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          p.universal_id.toLowerCase().includes(q) ||
+                          p.full_name.toLowerCase().includes(q) ||
+                          (p.email || '').toLowerCase().includes(q) ||
+                          (p.contact_info || '').toLowerCase().includes(q)
+                        );
+                      })
+                      .map((p) => (
+                        <tr key={p.id}>
+                          <td className="py-2.5 pe-3">
+                            <button
+                              type="button"
+                              onClick={() => setInspectedUid(p.universal_id)}
+                              className="notranslate font-mono-tabular font-semibold text-[#B88B1E] dark:text-[#D4AF37] hover:underline block"
+                            >
+                              {p.universal_id}
+                            </button>
+                            <span className="text-stone-600 dark:text-stone-300">{p.full_name}</span>
+                          </td>
+                          <td className="py-2.5 pe-3 text-stone-700 dark:text-stone-200">
+                            <span className="block font-medium">{p.contact_info || '—'}</span>
+                            <span className="text-[11px] text-stone-500">{p.email}</span>
+                          </td>
+                          <td className="py-2.5 pe-3 font-mono-tabular text-[11px]">
+                            <span className="block">Contact: {p.contact_visibility || 'hidden'}</span>
+                            <span className="block text-stone-500">
+                              Msg: {p.messaging_visibility || 'hidden'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 text-end">
+                            <button
+                              type="button"
+                              onClick={() => setAdminMsgUid(p.universal_id)}
+                              className="px-2.5 py-1 rounded border border-[#B88B1E]/60 text-[#B88B1E] dark:text-[#D4AF37] hover:bg-[#B88B1E]/10 font-medium"
+                            >
+                              Message UID
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Admin Direct Message Composer (Unrestricted Override) */}
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (sendingAdminMsg || !adminMsgUid.trim() || !adminMsgBody.trim()) return;
+                setSendingAdminMsg(true);
+                try {
+                  const ok = await sendDirectMessage(
+                    adminMsgUid.trim().toUpperCase(),
+                    adminMsgSubject.trim() || 'Admin Compliance Notice',
+                    adminMsgBody.trim()
+                  );
+                  if (ok) {
+                    setAdminMsgSubject('');
+                    setAdminMsgBody('');
+                  }
+                } finally {
+                  setSendingAdminMsg(false);
+                }
+              }}
+              className="lg:col-span-5 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-3 text-xs"
+            >
+              <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
+                <Send className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                Admin Direct Message (Full Override)
+              </h2>
+              <p className="text-stone-500 dark:text-stone-400">
+                Admins can reach any member UID regardless of whether their messaging setting is Hidden or Recognizers Only.
+              </p>
+              <select
+                required
+                value={adminMsgUid}
+                onChange={(e) => setAdminMsgUid(e.target.value)}
+                className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              >
+                <option value="">Select target UID...</option>
+                {profiles.map((p) => (
+                  <option key={p.id} value={p.universal_id}>
+                    {p.universal_id} — {p.full_name} (Msg: {p.messaging_visibility || 'hidden'})
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                value={adminMsgSubject}
+                onChange={(e) => setAdminMsgSubject(e.target.value)}
+                placeholder="Subject (e.g., Verification / Audit Follow-up)"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+              <textarea
+                rows={4}
+                required
+                value={adminMsgBody}
+                onChange={(e) => setAdminMsgBody(e.target.value)}
+                placeholder="Write direct admin message..."
+                className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+              <button
+                type="submit"
+                disabled={sendingAdminMsg || !adminMsgUid}
+                className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-40"
+              >
+                {sendingAdminMsg ? 'Dispatching...' : 'Send Admin Direct Message'}
+              </button>
+            </form>
+          </div>
+
+          {/* All Platform Direct Messages Audit Log */}
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4 text-xs">
+            <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
+              <MessageSquare className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+              Platform Direct Messages Audit Log ({directMessages.length})
+            </h2>
+            {directMessages.length === 0 ? (
+              <p className="text-stone-500">No direct messages sent across the platform yet.</p>
+            ) : (
+              <div className="overflow-x-auto max-h-96 overflow-y-auto">
+                <table className="w-full text-start">
+                  <thead>
+                    <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500">
+                      <th className="py-2 pe-3 font-medium">Date</th>
+                      <th className="py-2 pe-3 font-medium">Sender → Recipient</th>
+                      <th className="py-2 pe-3 font-medium">Subject &amp; Message</th>
+                      <th className="py-2 text-end font-medium">Read</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
+                    {directMessages
+                      .filter((m) => {
+                        const q = oversightSearch.trim().toLowerCase();
+                        if (!q) return true;
+                        return (
+                          m.sender_uid.toLowerCase().includes(q) ||
+                          m.recipient_uid.toLowerCase().includes(q) ||
+                          m.subject.toLowerCase().includes(q) ||
+                          m.body.toLowerCase().includes(q)
+                        );
+                      })
+                      .map((m) => (
+                        <tr key={m.id}>
+                          <td className="py-2.5 pe-3 font-mono-tabular whitespace-nowrap text-stone-500">
+                            {m.created_at.slice(0, 16).replace('T', ' ')}
+                          </td>
+                          <td className="py-2.5 pe-3 font-mono-tabular whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setInspectedUid(m.sender_uid)}
+                              className="notranslate text-[#B88B1E] dark:text-[#D4AF37] hover:underline font-semibold"
+                            >
+                              {m.sender_uid}
+                            </button>{' '}
+                            →{' '}
+                            <button
+                              type="button"
+                              onClick={() => setInspectedUid(m.recipient_uid)}
+                              className="notranslate text-[#B88B1E] dark:text-[#D4AF37] hover:underline font-semibold"
+                            >
+                              {m.recipient_uid}
+                            </button>
+                          </td>
+                          <td className="py-2.5 pe-3">
+                            <p className="font-semibold text-stone-900 dark:text-stone-100">{m.subject}</p>
+                            <p className="text-stone-600 dark:text-stone-300">{m.body}</p>
+                          </td>
+                          <td className="py-2.5 text-end font-mono-tabular">
+                            {m.read ? 'Read' : 'Unread'}
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>

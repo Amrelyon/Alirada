@@ -16,7 +16,7 @@ import {
 import { doc, getDoc } from 'firebase/firestore';
 import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaContext';
 import { db as firebaseDb, isFirebaseConfigured } from '../lib/firebase';
-import { computeListingDemandCount } from '../lib/ledgerMath';
+import { computeListingDemandCount, resolveReceiptNumber } from '../lib/ledgerMath';
 import { getEmbeddableVideoUrl, normalizeMediaImageUrl, sanitizeExternalLink } from '../lib/mediaUtils';
 import { decodeWidgetPreviewFromSearch } from '../lib/widgetPreview';
 import { Order, TransactionRef } from '../types/alirada';
@@ -60,6 +60,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
   const [returnUrl, setReturnUrl] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [receipt, setReceipt] = useState<{
+    receiptNumber?: string;
     order?: Order;
     settledPoints: number;
     externalOrderId?: string;
@@ -332,6 +333,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
   const buildReturnServiceUrl = (
     rawUrl: string | undefined,
     settledPts: number,
+    receiptNumber?: string,
     orderObj?: Order,
     extId?: string
   ): string => {
@@ -341,6 +343,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
       const u = new URL(clean);
       u.searchParams.set('alirada_paid', '1');
       u.searchParams.set('ref_code', normalizedCode);
+      if (receiptNumber) u.searchParams.set('receipt_number', receiptNumber);
       if (orderObj?.order_number) u.searchParams.set('order_number', orderObj.order_number);
       u.searchParams.set('points', String(settledPts));
       u.searchParams.set('payer_uid', currentProfile.universal_id);
@@ -356,6 +359,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
       ? buildReturnServiceUrl(
           receipt.triggerPayload,
           receipt.settledPoints,
+          receipt.receiptNumber,
           receipt.order,
           receipt.externalOrderId
         )
@@ -366,6 +370,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
       ? buildReturnServiceUrl(
           receipt.returnUrl,
           receipt.settledPoints,
+          receipt.receiptNumber,
           receipt.order,
           receipt.externalOrderId
         )
@@ -447,6 +452,10 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
         notifyParent({ type: 'ALIRADA_C2P_ERROR', ref_code: normalizedCode, message: res.message });
       } else {
         setReceipt({
+          receiptNumber:
+            res.receiptNumber ||
+            res.order?.receipt_number ||
+            resolveReceiptNumber(refRecord.receipt_number, refRecord.ref_code),
           order: res.order,
           settledPoints: res.settledPoints ?? effectiveTotal,
           externalOrderId: res.externalOrderId,
@@ -751,6 +760,11 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
                     <p className="font-semibold text-sm text-emerald-900 dark:text-emerald-100">
                       Payment Confirmed · {receipt.settledPoints} pts
                     </p>
+                    {receipt.receiptNumber && (
+                      <p className="font-mono-tabular font-semibold text-emerald-800 dark:text-emerald-200">
+                        Receipt #: {receipt.receiptNumber}
+                      </p>
+                    )}
                     <p className="text-emerald-800 dark:text-emerald-200">{receipt.message}</p>
                     <p className="font-mono-tabular text-emerald-700 dark:text-emerald-300">
                       Updated Account Balance: {myBalance.toFixed(2)} pts
