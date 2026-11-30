@@ -1002,6 +1002,78 @@ export function buildUidUnifiedTransactions(
   return rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
+export interface DealingGraphInput {
+  serviceLogs: ServiceLog[];
+  deductionLogs: RequestedServantLog[];
+  orders: Order[];
+  transactionRefs: TransactionRef[];
+  batchPayments: BatchPayment[];
+  pointExchanges: PointExchange[];
+}
+
+export function getDealtCounterpartyUids(
+  myUid: string,
+  data: DealingGraphInput
+): string[] {
+  const me = normUid(myUid);
+  if (!me || me === 'GUEST') return [];
+  const counterparties = new Set<string>();
+  const addOther = (a?: string, b?: string) => {
+    const na = normUid(a);
+    const nb = normUid(b);
+    if (na === me && nb && nb.startsWith('UID-') && nb !== me) counterparties.add(nb);
+    if (nb === me && na && na.startsWith('UID-') && na !== me) counterparties.add(na);
+  };
+
+  for (const l of data.serviceLogs) addOther(l.provider_uid, l.recipient_uid);
+  for (const d of data.deductionLogs) addOther(d.requested_servant_uid, d.requester_uid);
+  for (const o of data.orders) addOther(o.buyer_uid, o.seller_uid);
+  for (const e of data.pointExchanges) addOther(e.seller_uid, e.buyer_uid);
+
+  for (const r of data.transactionRefs) {
+    addOther(r.issuer_uid, r.counterparty_uid);
+    for (const s of r.c2p_settlements || []) {
+      addOther(r.issuer_uid, s.payer_uid);
+    }
+  }
+
+  for (const b of data.batchPayments) {
+    if ((Number(b.send_count) || 0) <= 0) continue;
+    const creator = normUid(b.creator_uid);
+    for (const rec of b.recipients) {
+      addOther(creator, rec.uid);
+    }
+  }
+
+  return Array.from(counterparties).sort();
+}
+
+export function hasDealtWithUid(
+  myUid: string,
+  targetUid: string,
+  data: DealingGraphInput
+): boolean {
+  const me = normUid(myUid);
+  const target = normUid(targetUid);
+  if (!me || !target || me === target || me === 'GUEST') return false;
+  return getDealtCounterpartyUids(me, data).includes(target);
+}
+
+export function getPendingRecognitionUids(
+  myUid: string,
+  data: DealingGraphInput,
+  recognitionVotes: RecognitionVote[]
+): string[] {
+  const me = normUid(myUid);
+  if (!me || me === 'GUEST') return [];
+  const recognized = new Set(
+    recognitionVotes
+      .filter((v) => normUid(v.recognizer_uid) === me)
+      .map((v) => normUid(v.target_uid))
+  );
+  return getDealtCounterpartyUids(me, data).filter((uid) => !recognized.has(uid));
+}
+
 export async function sha256Hex(input: string): Promise<string> {
   const normalized = input.trim().toLowerCase();
   const data = new TextEncoder().encode(normalized);

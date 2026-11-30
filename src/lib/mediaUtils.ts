@@ -17,9 +17,17 @@ export function isSafeHttpUrl(url?: string): boolean {
   }
 }
 
+export function isSafeCameraDataImageUrl(url?: string): boolean {
+  if (!url) return false;
+  const trimmed = url.trim();
+  if (trimmed.length > 45000) return false;
+  return /^data:image\/(?:jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(trimmed);
+}
+
 export function normalizeMediaImageUrl(rawUrl?: string): string {
   if (!rawUrl) return '';
   const url = rawUrl.trim();
+  if (isSafeCameraDataImageUrl(url)) return url;
   if (!isSafeHttpUrl(url)) return '';
 
   // Imgur page link -> direct image

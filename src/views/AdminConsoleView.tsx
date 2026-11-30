@@ -2,8 +2,12 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Archive,
   Award,
+  BookOpen,
+  Camera,
+  CheckCircle2,
   Coins,
   Database,
+  ExternalLink,
   Gavel,
   HeartHandshake,
   MessageSquare,
@@ -12,11 +16,16 @@ import {
   ShieldCheck,
   Trash2,
   UserPlus,
+  Video,
+  XCircle,
 } from 'lucide-react';
 import { ROOT_ADMIN_EMAIL, useAlirada } from '../context/AliradaContext';
 import { computeAllRecognitionFraudAlerts } from '../lib/ledgerMath';
+import { normalizeMediaImageUrl, sanitizeExternalLink } from '../lib/mediaUtils';
 import { AdminFeePoolTransferCard } from '../components/AdminFeePoolTransferCard';
 import { AdminProjectStandardsCard } from '../components/AdminProjectStandardsCard';
+import { AdminGuideCard } from '../components/AdminGuideCard';
+import { LiveCameraCapture } from '../components/LiveCameraCapture';
 
 const DELEGATABLE_ADMIN_TASKS = [
   'Economy Settings',
@@ -36,11 +45,14 @@ export const AdminConsoleView: React.FC = () => {
     mockDataCleared,
     mockRecordCount,
     profiles,
+    pictureLogs,
     recognitionVotes,
     userReports,
     systemConfig,
     updateSystemConfig,
     applyAdminDiscipline,
+    sendVideoCallInvite,
+    recordVideoVerification,
     runDailyMicroFeeCycle,
     approveCharityGrant,
     archiveCurrentCycle,
@@ -52,6 +64,7 @@ export const AdminConsoleView: React.FC = () => {
     setInspectedUid,
   } = useAlirada();
 
+  const [adminTab, setAdminTab] = useState<'operations' | 'fraud' | 'guide'>('operations');
   const [floor, setFloor] = useState(systemConfig.negative_points_floor);
   const [warnHrs, setWarnHrs] = useState(systemConfig.daily_warn_hours);
   const [maxHrs, setMaxHrs] = useState(systemConfig.daily_max_hours);
@@ -90,10 +103,25 @@ export const AdminConsoleView: React.FC = () => {
   // Per-report editable admin comment drafts
   const [reportCommentMap, setReportCommentMap] = useState<Record<string, string>>({});
 
+  // Video Call Verification Desk State
+  const [verifyFilterMode, setVerifyFilterMode] = useState<'attention' | 'all'>('attention');
+  const [verifySearch, setVerifySearch] = useState('');
+  const [verifyProfileId, setVerifyProfileId] = useState(profiles[1]?.id || profiles[0]?.id || '');
+  const [verifyRoomUrl, setVerifyRoomUrl] = useState('');
+  const [verifyNote, setVerifyNote] = useState('');
+  const [showAdminCameraPreview, setShowAdminCameraPreview] = useState(false);
+
   const recognitionFraudAlerts = useMemo(
     () => computeAllRecognitionFraudAlerts(recognitionVotes),
     [recognitionVotes]
   );
+
+  const openFraudCount = useMemo(() => {
+    const openReports = userReports.filter((r) => r.status === 'Open').length;
+    const lowUnique = recognitionFraudAlerts.filter((a) => a.uniquenessPct < 50).length;
+    const unverifiedPics = profiles.filter((p) => p.image_verified_status !== 'Verified').length;
+    return openReports + lowUnique + unverifiedPics;
+  }, [userReports, recognitionFraudAlerts, profiles]);
 
   // Keep local form fields synchronized with Firestore snapshots & profile updates
   useEffect(() => {
@@ -108,6 +136,7 @@ export const AdminConsoleView: React.FC = () => {
     if (profiles.length === 0) {
       setDiscProfileId('');
       setCharityId('');
+      setVerifyProfileId('');
       return;
     }
     if (!profiles.some((p) => p.id === discProfileId)) {
@@ -118,7 +147,71 @@ export const AdminConsoleView: React.FC = () => {
         profiles.find((p) => p.entity_type === 'Charity / Vulnerable Entity')?.id || profiles[0].id
       );
     }
-  }, [profiles, discProfileId, charityId]);
+    if (!profiles.some((p) => p.id === verifyProfileId)) {
+      const needsVerify = profiles.find((p) => p.image_verified_status !== 'Verified');
+      setVerifyProfileId(needsVerify?.id || profiles[1]?.id || profiles[0].id);
+    }
+  }, [profiles, discProfileId, charityId, verifyProfileId]);
+
+  const verifyCandidates = useMemo(() => {
+    const q = verifySearch.trim().toLowerCase();
+    const reportedUidSet = new Set(
+      userReports
+        .filter((r) => r.status === 'Open')
+        .map((r) => (r.reported_uid || r.target_id || '').toUpperCase())
+    );
+    return profiles.filter((p) => {
+      if (verifyFilterMode === 'attention') {
+        const flaggedOrPending = p.image_verified_status !== 'Verified';
+        const hasOpenReport = reportedUidSet.has(p.universal_id.toUpperCase());
+        if (!flaggedOrPending && !hasOpenReport) return false;
+      }
+      if (!q) return true;
+      return (
+        p.universal_id.toLowerCase().includes(q) ||
+        p.full_name.toLowerCase().includes(q) ||
+        (p.email || '').toLowerCase().includes(q)
+      );
+    });
+  }, [profiles, userReports, verifyFilterMode, verifySearch]);
+
+  const verifyTarget = useMemo(
+    () => profiles.find((p) => p.id === verifyProfileId) || verifyCandidates[0] || profiles[0],
+    [profiles, verifyProfileId, verifyCandidates]
+  );
+
+  const verifyTargetPics = useMemo(() => {
+    if (!verifyTarget) return [];
+    return pictureLogs
+      .filter((pic) => pic.user_uid.toUpperCase() === verifyTarget.universal_id.toUpperCase())
+      .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  }, [pictureLogs, verifyTarget]);
+
+  const verifyTargetRecognitionAlert = useMemo(() => {
+    if (!verifyTarget) return undefined;
+    return recognitionFraudAlerts.find(
+      (a) => a.targetUid.toUpperCase() === verifyTarget.universal_id.toUpperCase()
+    );
+  }, [recognitionFraudAlerts, verifyTarget]);
+
+  useEffect(() => {
+    if (verifyTarget?.video_call_room_url) {
+      setVerifyRoomUrl(verifyTarget.video_call_room_url);
+    } else if (verifyTarget) {
+      setVerifyRoomUrl('');
+    }
+  }, [verifyTarget?.id, verifyTarget?.video_call_room_url]);
+
+  const openUidInVideoDesk = (uidOrTarget: string) => {
+    const matched = profiles.find(
+      (p) => p.universal_id.toUpperCase() === uidOrTarget.toUpperCase()
+    );
+    if (matched) {
+      setVerifyFilterMode('all');
+      setVerifyProfileId(matched.id);
+      setAdminTab('fraud');
+    }
+  };
 
   if (!isAdmin) {
     return (
@@ -181,7 +274,54 @@ export const AdminConsoleView: React.FC = () => {
         </div>
       </div>
 
-      {/* Admin Task Delegation & Mock Data Cleanup Row */}
+      {/* Admin Workspace Sub-Navigation */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-stone-200 dark:border-stone-800 pb-3">
+        <button
+          type="button"
+          onClick={() => setAdminTab('operations')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+            adminTab === 'operations'
+              ? 'bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950'
+              : 'bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100'
+          }`}
+        >
+          <Settings className="w-3.5 h-3.5" />
+          Operations &amp; Economy
+        </button>
+        <button
+          type="button"
+          onClick={() => setAdminTab('fraud')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+            adminTab === 'fraud'
+              ? 'bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950'
+              : 'bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100'
+          }`}
+        >
+          <Video className="w-3.5 h-3.5" />
+          Source Fraud &amp; Video Call
+          {openFraudCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-mono-tabular">
+              {openFraudCount}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setAdminTab('guide')}
+          className={`px-3.5 py-2 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
+            adminTab === 'guide'
+              ? 'bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950'
+              : 'bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-stone-100'
+          }`}
+        >
+          <BookOpen className="w-3.5 h-3.5" />
+          Admin Guide
+        </button>
+      </div>
+
+      {adminTab === 'operations' && (
+        <div className="space-y-6">
+          {/* Admin Task Delegation & Mock Data Cleanup Row */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-7 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4 text-xs">
           <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
@@ -622,284 +762,649 @@ export const AdminConsoleView: React.FC = () => {
         </div>
       </div>
 
-      {/* Recognition Integrity & Similarity Monitor */}
-      <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div>
-            <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
-              <Award className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
-              Recognition UID Uniqueness & Collusion Monitor ({recognitionFraudAlerts.length})
-            </h2>
-            <p className="text-xs text-stone-500 dark:text-stone-400">
-              Tracks how unique each member&apos;s recognizers are and identifies identical recognizer overlap across UIDs to detect ring fraud.
-            </p>
-          </div>
-        </div>
+          {/* Collected Platform Fees Pool Batch Transfer (Single / Multi Account · % or Points · Save Templates) */}
+          <AdminFeePoolTransferCard />
 
-        {recognitionFraudAlerts.length === 0 ? (
-          <p className="text-xs text-stone-500">No recognition votes recorded yet.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-start text-xs">
-              <thead>
-                <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500">
-                  <th className="py-2 pe-3 font-medium">Target UID</th>
-                  <th className="py-2 pe-3 font-medium">Uniqueness %</th>
-                  <th className="py-2 pe-3 font-medium">Recognizers</th>
-                  <th className="py-2 pe-3 font-medium">Identical Overlap / Cross-UID Match</th>
-                  <th className="py-2 text-end font-medium">Admin Audit</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
-                {recognitionFraudAlerts.map((alert) => {
-                  const topMatch = alert.topMatches[0];
-                  return (
-                    <tr key={alert.targetUid}>
-                      <td className="py-2.5 pe-3">
+          {/* Community Project Standards Master Table Editor (23 Categories / 138+ Project Types) */}
+          <AdminProjectStandardsCard />
+        </div>
+      )}
+
+      {adminTab === 'fraud' && (
+        <div className="space-y-6">
+          {/* Live Video Call ID Verification & Picture Log Inspector Desk */}
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-5 text-xs">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
+                  <Video className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                  Live Video Call Identity Verification &amp; Picture Log Desk
+                </h2>
+                <p className="text-stone-500 dark:text-stone-400">
+                  Inspect chronological real-time camera Picture Log History, send a live Video Call invite directly to the ID holder, and verify or flag portrait identity.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setVerifyFilterMode('attention')}
+                  className={`px-2.5 py-1 rounded-lg border font-medium ${
+                    verifyFilterMode === 'attention'
+                      ? 'border-[#B88B1E] bg-[#B88B1E]/10 text-[#B88B1E] dark:text-[#D4AF37]'
+                      : 'border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300'
+                  }`}
+                >
+                  Pending / Flagged / Reported
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVerifyFilterMode('all')}
+                  className={`px-2.5 py-1 rounded-lg border font-medium ${
+                    verifyFilterMode === 'all'
+                      ? 'border-[#B88B1E] bg-[#B88B1E]/10 text-[#B88B1E] dark:text-[#D4AF37]'
+                      : 'border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300'
+                  }`}
+                >
+                  All Members ({profiles.length})
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <input
+                type="text"
+                value={verifySearch}
+                onChange={(e) => setVerifySearch(e.target.value)}
+                placeholder="Filter by UID, name, or email..."
+                className="px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+              <select
+                value={verifyTarget?.id || ''}
+                onChange={(e) => setVerifyProfileId(e.target.value)}
+                className="sm:col-span-2 px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              >
+                {(verifyCandidates.length > 0 ? verifyCandidates : profiles).map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.universal_id} — {p.full_name} · Portrait: {p.image_verified_status} · Account: {p.user_status}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {verifyTarget && (() => {
+              const targetAvatar = normalizeMediaImageUrl(verifyTarget.profile_image_url);
+              const cleanRoomHref = sanitizeExternalLink(verifyRoomUrl);
+              return (
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-2 border-t border-stone-200 dark:border-stone-800">
+                  {/* Left: Target Profile + Picture Log History */}
+                  <div className="lg:col-span-6 space-y-4">
+                    <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 flex items-start gap-3">
+                      {targetAvatar ? (
+                        <img
+                          src={targetAvatar}
+                          alt={verifyTarget.full_name}
+                          className="w-16 h-16 rounded-full object-cover border-2 border-[#B88B1E] dark:border-[#D4AF37] shrink-0"
+                        />
+                      ) : (
+                        <div className="w-16 h-16 rounded-full bg-stone-200 dark:bg-stone-800 flex items-center justify-center shrink-0">
+                          <Camera className="w-5 h-5 text-stone-500" />
+                        </div>
+                      )}
+                      <div className="space-y-1 flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => setInspectedUid(verifyTarget.universal_id)}
+                            className="font-semibold text-sm text-stone-900 dark:text-stone-100 hover:underline text-start"
+                          >
+                            {verifyTarget.full_name} ({verifyTarget.universal_id})
+                          </button>
+                          <span
+                            className={`px-2 py-0.5 rounded font-semibold ${
+                              verifyTarget.image_verified_status === 'Verified'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                : verifyTarget.image_verified_status === 'Flagged'
+                                  ? 'bg-rose-500/15 text-rose-700 dark:text-rose-400'
+                                  : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                            }`}
+                          >
+                            {verifyTarget.image_verified_status}
+                          </span>
+                        </div>
+                        <p className="text-stone-500 dark:text-stone-400 truncate">
+                          {verifyTarget.email} · {verifyTarget.city}, {verifyTarget.country} · Status: {verifyTarget.user_status}
+                        </p>
+                        {verifyTarget.video_verified_at && (
+                          <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                            Last Video Inspection: {verifyTarget.video_verified_at.slice(0, 16).replace('T', ' ')} by{' '}
+                            {verifyTarget.video_verified_by_uid || 'Admin'}
+                          </p>
+                        )}
+                        {verifyTargetRecognitionAlert && (
+                          <p className="text-[11px] text-stone-600 dark:text-stone-300">
+                            Recognizer Uniqueness:{' '}
+                            <span
+                              className={`font-mono-tabular font-semibold ${
+                                verifyTargetRecognitionAlert.uniquenessPct < 50
+                                  ? 'text-rose-600 dark:text-rose-400'
+                                  : 'text-emerald-600 dark:text-emerald-400'
+                              }`}
+                            >
+                              {verifyTargetRecognitionAlert.uniquenessPct}%
+                            </span>{' '}
+                            ({verifyTargetRecognitionAlert.recognizerUids.length} total recognizers)
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <h3 className="font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                          <Camera className="w-3.5 h-3.5 text-[#B88B1E] dark:text-[#D4AF37]" />
+                          Picture Log History ({verifyTargetPics.length})
+                        </h3>
                         <button
                           type="button"
-                          onClick={() => setInspectedUid(alert.targetUid)}
-                          className="notranslate font-mono-tabular font-semibold text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+                          onClick={() => setInspectedUid(verifyTarget.universal_id)}
+                          className="text-[11px] font-medium text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
                         >
-                          {alert.targetUid}
+                          Open Full UID Inspector
                         </button>
-                      </td>
-                      <td className="py-2.5 pe-3 font-mono-tabular font-semibold">
-                        <span
-                          className={
-                            alert.uniquenessPct < 50
-                              ? 'text-rose-700 dark:text-rose-400'
-                              : 'text-emerald-700 dark:text-emerald-400'
-                          }
+                      </div>
+
+                      {verifyTargetPics.length === 0 ? (
+                        <div className="p-3 rounded-lg border border-amber-300/60 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/20 text-amber-800 dark:text-amber-300 text-[11px]">
+                          No chronological live-camera Picture Log entries yet for {verifyTarget.universal_id}. Dispatch a live Video Call invite or instruct the user to capture a real-time portrait.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 max-h-64 overflow-y-auto pe-1">
+                          {verifyTargetPics.map((pic) => {
+                            const safeThumb = normalizeMediaImageUrl(pic.image_data);
+                            return (
+                              <div
+                                key={pic.id}
+                                className="p-2 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] space-y-1.5"
+                              >
+                                {safeThumb ? (
+                                  <img
+                                    src={safeThumb}
+                                    alt={`${verifyTarget.universal_id} snapshot`}
+                                    className="w-full h-24 object-cover rounded-md border border-stone-200 dark:border-stone-700"
+                                  />
+                                ) : (
+                                  <div className="w-full h-24 rounded-md bg-stone-200 dark:bg-stone-800 flex items-center justify-center text-[10px] text-stone-500">
+                                    Unavailable
+                                  </div>
+                                )}
+                                <div className="flex items-center justify-between gap-1 text-[10px]">
+                                  <span className="font-mono-tabular text-stone-500">
+                                    {pic.capture_source === 'LIVE_CAMERA' ? 'Live Cam' : 'Onboarding'}
+                                  </span>
+                                  <span
+                                    className={`font-semibold ${
+                                      pic.verification_status === 'Verified'
+                                        ? 'text-emerald-600 dark:text-emerald-400'
+                                        : pic.verification_status === 'Flagged'
+                                          ? 'text-rose-600 dark:text-rose-400'
+                                          : 'text-amber-600 dark:text-amber-400'
+                                    }`}
+                                  >
+                                    {pic.verification_status}
+                                  </span>
+                                </div>
+                                <p className="text-[10px] font-mono-tabular text-stone-500 truncate">
+                                  {pic.created_at.slice(0, 16).replace('T', ' ')}
+                                </p>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Right: Live Video Call Dispatch & Final Decision */}
+                  <div className="lg:col-span-6 space-y-3.5">
+                    <div className="space-y-1.5">
+                      <label className="block font-medium text-stone-800 dark:text-stone-200">
+                        Live Video Call Room Link (Jitsi / Google Meet / Zoom HTTPS)
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        <input
+                          type="url"
+                          value={verifyRoomUrl}
+                          onChange={(e) => setVerifyRoomUrl(e.target.value)}
+                          placeholder="https://meet.jit.si/Alirada-Verify-..."
+                          className="flex-1 min-w-[200px] px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+                            setVerifyRoomUrl(
+                              `https://meet.jit.si/Alirada-Verify-${verifyTarget.universal_id}-${suffix}`
+                            );
+                          }}
+                          className="px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 font-medium hover:border-[#B88B1E] dark:hover:border-[#D4AF37]"
                         >
-                          {alert.uniquenessPct}%
-                        </span>{' '}
-                        <span className="text-stone-500 font-normal">
-                          ({alert.uniqueExclusiveCount}/{alert.recognizerUids.length})
-                        </span>
-                      </td>
-                      <td className="py-2.5 pe-3 font-mono-tabular text-stone-600 dark:text-stone-300">
-                        {alert.recognizerUids.join(', ')}
-                      </td>
-                      <td className="py-2.5 pe-3 text-stone-600 dark:text-stone-300">
-                        {topMatch ? (
-                          <span>
-                            <span className="font-mono-tabular font-semibold text-amber-700 dark:text-amber-400">
-                              {topMatch.identicalPct}% identical
-                            </span>{' '}
-                            to {topMatch.otherUid} (shared: {topMatch.sharedUids.join(', ')})
-                          </span>
-                        ) : (
-                          'Unique set (0% overlap)'
-                        )}
-                      </td>
-                      <td className="py-2.5 text-end">
+                          Generate Jitsi Room
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="block font-medium text-stone-800 dark:text-stone-200">
+                        Verification / Inspection Audit Note
+                      </label>
+                      <input
+                        type="text"
+                        value={verifyNote}
+                        onChange={(e) => setVerifyNote(e.target.value)}
+                        placeholder="e.g., Matched live video ID holder face with real-time camera log..."
+                        className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => sendVideoCallInvite(verifyTarget.id, verifyRoomUrl, verifyNote)}
+                        className="px-3.5 py-2 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold inline-flex items-center gap-1.5"
+                      >
+                        <Video className="w-3.5 h-3.5" />
+                        Send Video Call Invite
+                      </button>
+
+                      {cleanRoomHref && (
+                        <a
+                          href={cleanRoomHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3.5 py-2 rounded-lg border border-[#B88B1E] dark:border-[#D4AF37] text-[#B88B1E] dark:text-[#D4AF37] font-semibold inline-flex items-center gap-1.5"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          Open Video Call Room
+                        </a>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setShowAdminCameraPreview((v) => !v)}
+                        className="px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-300 font-medium inline-flex items-center gap-1.5"
+                      >
+                        <Camera className="w-3.5 h-3.5" />
+                        {showAdminCameraPreview ? 'Hide Local Cam Check' : 'Check Local Camera'}
+                      </button>
+                    </div>
+
+                    {showAdminCameraPreview && (
+                      <LiveCameraCapture
+                        compact
+                        captureButtonLabel="Test Local Snapshot"
+                        onCapture={() => {}}
+                        onCancel={() => setShowAdminCameraPreview(false)}
+                      />
+                    )}
+
+                    <div className="pt-3 border-t border-stone-200 dark:border-stone-800 space-y-2">
+                      <p className="font-semibold text-stone-800 dark:text-stone-200">
+                        Record Identity Decision
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() =>
-                            submitUserReport(
-                              'Recognition Fraud',
-                              alert.targetUid,
-                              `Auto-audit flag: ${alert.uniquenessPct}% recognizer uniqueness${
-                                topMatch
-                                  ? `, ${topMatch.identicalPct}% identical to ${topMatch.otherUid} (shared: ${topMatch.sharedUids.join(', ')})`
-                                  : ''
-                              }`,
-                              {
-                                reportedUid: alert.targetUid,
-                                snapshot: `Target ${alert.targetUid} · Recognizers: ${alert.recognizerUids.join(', ')} · Uniqueness: ${alert.uniquenessPct}%`,
-                              }
+                            recordVideoVerification(
+                              verifyTarget.id,
+                              'Verified',
+                              verifyRoomUrl,
+                              verifyNote
                             )
                           }
-                          className="px-2.5 py-1 rounded border border-amber-400/50 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
+                          className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 font-semibold inline-flex items-center gap-1.5"
                         >
-                          Log Fraud Case
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                          Mark Live Video Verified
                         </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-
-      {/* User Reports Queue */}
-      <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
-        <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
-          User Reports Queue & Examination Desk ({userReports.length})
-        </h2>
-        {userReports.length === 0 ? (
-          <p className="text-xs text-stone-500">No open user reports at this time.</p>
-        ) : (
-          <div className="divide-y divide-stone-200 dark:divide-stone-800 text-xs">
-            {userReports.map((r) => {
-              const targetProfile = profiles.find(
-                (p) =>
-                  p.universal_id.toUpperCase() === (r.reported_uid || r.target_id).toUpperCase()
-              );
-              const commentVal =
-                reportCommentMap[r.id] !== undefined ? reportCommentMap[r.id] : r.admin_comment || '';
-
-              return (
-                <div key={r.id} className="py-4 space-y-3">
-                  <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
-                    <div className="space-y-1.5 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono-tabular font-bold text-stone-900 dark:text-stone-100">
-                          {r.report_code}
-                        </span>
-                        <span className="text-stone-500">·</span>
-                        <span className="font-semibold text-[#B88B1E] dark:text-[#D4AF37]">
-                          {r.target_type} ({r.target_id})
-                        </span>
-                        <span className="text-stone-500">· Status:</span>
-                        <span className="font-semibold text-stone-900 dark:text-stone-100">
-                          {r.status}
-                        </span>
-                        {r.admin_action_taken && (
-                          <span className="font-mono-tabular text-rose-700 dark:text-rose-400">
-                            · Action: {r.admin_action_taken}
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="text-stone-500 dark:text-stone-400">
-                        Reporter UID:{' '}
-                        {r.reporter_uid ? (
-                          <button
-                            type="button"
-                            onClick={() => setInspectedUid(r.reporter_uid!)}
-                            className="notranslate font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
-                          >
-                            {r.reporter_uid}
-                          </button>
-                        ) : (
-                          r.reporter_email
-                        )}{' '}
-                        {r.reported_uid && (
-                          <>
-                            · Reported UID:{' '}
-                            <button
-                              type="button"
-                              onClick={() => setInspectedUid(r.reported_uid!)}
-                              className="notranslate font-mono-tabular text-rose-700 dark:text-rose-400 hover:underline font-semibold"
-                            >
-                              {r.reported_uid}
-                            </button>
-                          </>
-                        )}
-                      </p>
-
-                      <p className="text-stone-800 dark:text-stone-200">{r.reason}</p>
-
-                      {r.target_snapshot && (
-                        <div className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-300">
-                          <span className="font-semibold text-stone-800 dark:text-stone-200">
-                            Examined Snapshot:{' '}
-                          </span>
-                          {r.target_snapshot}
-                        </div>
-                      )}
-
-                      {r.admin_comment && (
-                        <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
-                          Saved Admin Note: {r.admin_comment}
-                        </p>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                      {targetProfile && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await applyAdminDiscipline(
-                                targetProfile.id,
-                                'PENALTY',
-                                25,
-                                `Report ${r.report_code}: ${r.reason}`
-                              );
-                              await resolveUserReport(
-                                r.id,
-                                'Actioned',
-                                commentVal,
-                                'PENALTY (-25 pts)'
-                              );
-                            }}
-                            className="px-2.5 py-1 rounded border border-amber-400/60 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 font-medium"
-                          >
-                            Penalty 25 pts
-                          </button>
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await applyAdminDiscipline(
-                                targetProfile.id,
-                                'FREEZE',
-                                0,
-                                `Report ${r.report_code}: ${r.reason}`
-                              );
-                              await resolveUserReport(
-                                r.id,
-                                'Actioned',
-                                commentVal,
-                                'FREEZE Account'
-                              );
-                            }}
-                            className="px-2.5 py-1 rounded border border-rose-400/60 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10 font-medium"
-                          >
-                            Freeze UID
-                          </button>
-                        </>
-                      )}
-                      {(['Reviewed', 'Actioned', 'Dismissed'] as const).map((st) => (
                         <button
-                          key={st}
                           type="button"
-                          onClick={() => resolveUserReport(r.id, st, commentVal)}
-                          className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800"
+                          onClick={() =>
+                            recordVideoVerification(
+                              verifyTarget.id,
+                              'Flagged',
+                              verifyRoomUrl,
+                              verifyNote || 'Live face mismatch vs Picture Log History'
+                            )
+                          }
+                          className="px-3.5 py-2 rounded-lg bg-rose-600 text-white hover:bg-rose-700 font-semibold inline-flex items-center gap-1.5"
                         >
-                          {st}
+                          <XCircle className="w-3.5 h-3.5" />
+                          Flag Image Mismatch
                         </button>
-                      ))}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            applyAdminDiscipline(
+                              verifyTarget.id,
+                              'FREEZE',
+                              0,
+                              verifyNote || 'Frozen after source photo / video identity mismatch'
+                            )
+                          }
+                          className="px-3 py-2 rounded-lg border border-rose-400/60 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10 font-medium"
+                        >
+                          Freeze UID
+                        </button>
+                      </div>
                     </div>
-                  </div>
-
-                  {/* Persistent Admin Investigation Note */}
-                  <div className="flex flex-col sm:flex-row gap-2 pt-1">
-                    <input
-                      type="text"
-                      value={commentVal}
-                      onChange={(e) =>
-                        setReportCommentMap((prev) => ({ ...prev, [r.id]: e.target.value }))
-                      }
-                      placeholder="Add administrator follow-up note for later review..."
-                      className="flex-1 px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => resolveUserReport(r.id, r.status, commentVal)}
-                      className="px-3 py-1.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 font-medium inline-flex items-center gap-1.5 self-start"
-                    >
-                      <MessageSquare className="w-3.5 h-3.5" />
-                      Save Comment
-                    </button>
                   </div>
                 </div>
               );
-            })}
+            })()}
           </div>
-        )}
-      </div>
 
-      {/* Collected Platform Fees Pool Batch Transfer (Single / Multi Account · % or Points · Save Templates) */}
-      <AdminFeePoolTransferCard />
+          {/* Recognition Integrity & Similarity Monitor */}
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
+                  <Award className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                  Recognition UID Uniqueness &amp; Collusion Monitor ({recognitionFraudAlerts.length})
+                </h2>
+                <p className="text-xs text-stone-500 dark:text-stone-400">
+                  Tracks how unique each member&apos;s recognizers are and identifies identical recognizer overlap across UIDs to detect ring fraud.
+                </p>
+              </div>
+            </div>
 
-      {/* Community Project Standards Master Table Editor (23 Categories / 138+ Project Types) */}
-      <AdminProjectStandardsCard />
+            {recognitionFraudAlerts.length === 0 ? (
+              <p className="text-xs text-stone-500">No recognition votes recorded yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-start text-xs">
+                  <thead>
+                    <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500">
+                      <th className="py-2 pe-3 font-medium">Target UID</th>
+                      <th className="py-2 pe-3 font-medium">Uniqueness %</th>
+                      <th className="py-2 pe-3 font-medium">Recognizers</th>
+                      <th className="py-2 pe-3 font-medium">Identical Overlap / Cross-UID Match</th>
+                      <th className="py-2 text-end font-medium">Admin Audit</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
+                    {recognitionFraudAlerts.map((alert) => {
+                      const topMatch = alert.topMatches[0];
+                      return (
+                        <tr key={alert.targetUid}>
+                          <td className="py-2.5 pe-3">
+                            <button
+                              type="button"
+                              onClick={() => setInspectedUid(alert.targetUid)}
+                              className="notranslate font-mono-tabular font-semibold text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+                            >
+                              {alert.targetUid}
+                            </button>
+                          </td>
+                          <td className="py-2.5 pe-3 font-mono-tabular font-semibold">
+                            <span
+                              className={
+                                alert.uniquenessPct < 50
+                                  ? 'text-rose-700 dark:text-rose-400'
+                                  : 'text-emerald-700 dark:text-emerald-400'
+                              }
+                            >
+                              {alert.uniquenessPct}%
+                            </span>{' '}
+                            <span className="text-stone-500 font-normal">
+                              ({alert.uniqueExclusiveCount}/{alert.recognizerUids.length})
+                            </span>
+                          </td>
+                          <td className="py-2.5 pe-3 font-mono-tabular text-stone-600 dark:text-stone-300">
+                            {alert.recognizerUids.join(', ')}
+                          </td>
+                          <td className="py-2.5 pe-3 text-stone-600 dark:text-stone-300">
+                            {topMatch ? (
+                              <span>
+                                <span className="font-mono-tabular font-semibold text-amber-700 dark:text-amber-400">
+                                  {topMatch.identicalPct}% identical
+                                </span>{' '}
+                                to {topMatch.otherUid} (shared: {topMatch.sharedUids.join(', ')})
+                              </span>
+                            ) : (
+                              'Unique set (0% overlap)'
+                            )}
+                          </td>
+                          <td className="py-2.5 text-end">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openUidInVideoDesk(alert.targetUid)}
+                                className="px-2.5 py-1 rounded border border-[#B88B1E]/50 text-[#B88B1E] dark:text-[#D4AF37] hover:bg-[#B88B1E]/10"
+                              >
+                                Video Verify
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  submitUserReport(
+                                    'Recognition Fraud',
+                                    alert.targetUid,
+                                    `Auto-audit flag: ${alert.uniquenessPct}% recognizer uniqueness${
+                                      topMatch
+                                        ? `, ${topMatch.identicalPct}% identical to ${topMatch.otherUid} (shared: ${topMatch.sharedUids.join(', ')})`
+                                        : ''
+                                    }`,
+                                    {
+                                      reportedUid: alert.targetUid,
+                                      snapshot: `Target ${alert.targetUid} · Recognizers: ${alert.recognizerUids.join(', ')} · Uniqueness: ${alert.uniquenessPct}%`,
+                                    }
+                                  )
+                                }
+                                className="px-2.5 py-1 rounded border border-amber-400/50 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
+                              >
+                                Log Fraud Case
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+
+          {/* User Reports Queue */}
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
+            <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
+              User Reports Queue &amp; Examination Desk ({userReports.length})
+            </h2>
+            {userReports.length === 0 ? (
+              <p className="text-xs text-stone-500">No open user reports at this time.</p>
+            ) : (
+              <div className="divide-y divide-stone-200 dark:divide-stone-800 text-xs">
+                {userReports.map((r) => {
+                  const targetProfile = profiles.find(
+                    (p) =>
+                      p.universal_id.toUpperCase() === (r.reported_uid || r.target_id).toUpperCase()
+                  );
+                  const commentVal =
+                    reportCommentMap[r.id] !== undefined
+                      ? reportCommentMap[r.id]
+                      : r.admin_comment || '';
+
+                  return (
+                    <div key={r.id} className="py-4 space-y-3">
+                      <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-3">
+                        <div className="space-y-1.5 flex-1">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="font-mono-tabular font-bold text-stone-900 dark:text-stone-100">
+                              {r.report_code}
+                            </span>
+                            <span className="text-stone-500">·</span>
+                            <span
+                              className={`font-semibold ${
+                                r.target_type === 'Profile Image' || r.target_type === 'Recognition Fraud'
+                                  ? 'text-rose-700 dark:text-rose-400'
+                                  : 'text-[#B88B1E] dark:text-[#D4AF37]'
+                              }`}
+                            >
+                              {r.target_type} ({r.target_id})
+                            </span>
+                            <span className="text-stone-500">· Status:</span>
+                            <span className="font-semibold text-stone-900 dark:text-stone-100">
+                              {r.status}
+                            </span>
+                            {r.admin_action_taken && (
+                              <span className="font-mono-tabular text-rose-700 dark:text-rose-400">
+                                · Action: {r.admin_action_taken}
+                              </span>
+                            )}
+                          </div>
+
+                          <p className="text-stone-500 dark:text-stone-400">
+                            Reporter UID:{' '}
+                            {r.reporter_uid ? (
+                              <button
+                                type="button"
+                                onClick={() => setInspectedUid(r.reporter_uid!)}
+                                className="notranslate font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+                              >
+                                {r.reporter_uid}
+                              </button>
+                            ) : (
+                              r.reporter_email
+                            )}{' '}
+                            {r.reported_uid && (
+                              <>
+                                · Reported UID:{' '}
+                                <button
+                                  type="button"
+                                  onClick={() => setInspectedUid(r.reported_uid!)}
+                                  className="notranslate font-mono-tabular text-rose-700 dark:text-rose-400 hover:underline font-semibold"
+                                >
+                                  {r.reported_uid}
+                                </button>
+                              </>
+                            )}
+                          </p>
+
+                          <p className="text-stone-800 dark:text-stone-200">{r.reason}</p>
+
+                          {r.target_snapshot && (
+                            <div className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-300">
+                              <span className="font-semibold text-stone-800 dark:text-stone-200">
+                                Examined Snapshot:{' '}
+                              </span>
+                              {r.target_snapshot}
+                            </div>
+                          )}
+
+                          {r.admin_comment && (
+                            <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                              Saved Admin Note: {r.admin_comment}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          {targetProfile && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openUidInVideoDesk(targetProfile.universal_id)}
+                                className="px-2.5 py-1 rounded border border-[#B88B1E]/60 text-[#B88B1E] dark:text-[#D4AF37] hover:bg-[#B88B1E]/10 font-medium inline-flex items-center gap-1"
+                              >
+                                <Video className="w-3 h-3" />
+                                Video Call Desk
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await applyAdminDiscipline(
+                                    targetProfile.id,
+                                    'PENALTY',
+                                    25,
+                                    `Report ${r.report_code}: ${r.reason}`
+                                  );
+                                  await resolveUserReport(
+                                    r.id,
+                                    'Actioned',
+                                    commentVal,
+                                    'PENALTY (-25 pts)'
+                                  );
+                                }}
+                                className="px-2.5 py-1 rounded border border-amber-400/60 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 font-medium"
+                              >
+                                Penalty 25 pts
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await applyAdminDiscipline(
+                                    targetProfile.id,
+                                    'FREEZE',
+                                    0,
+                                    `Report ${r.report_code}: ${r.reason}`
+                                  );
+                                  await resolveUserReport(
+                                    r.id,
+                                    'Actioned',
+                                    commentVal,
+                                    'FREEZE Account'
+                                  );
+                                }}
+                                className="px-2.5 py-1 rounded border border-rose-400/60 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10 font-medium"
+                              >
+                                Freeze UID
+                              </button>
+                            </>
+                          )}
+                          {(['Reviewed', 'Actioned', 'Dismissed'] as const).map((st) => (
+                            <button
+                              key={st}
+                              type="button"
+                              onClick={() => resolveUserReport(r.id, st, commentVal)}
+                              className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800"
+                            >
+                              {st}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Persistent Admin Investigation Note */}
+                      <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                        <input
+                          type="text"
+                          value={commentVal}
+                          onChange={(e) =>
+                            setReportCommentMap((prev) => ({ ...prev, [r.id]: e.target.value }))
+                          }
+                          placeholder="Add administrator follow-up note for later review..."
+                          className="flex-1 px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => resolveUserReport(r.id, r.status, commentVal)}
+                          className="px-3 py-1.5 rounded-lg bg-stone-900 dark:bg-stone-100 text-white dark:text-stone-900 font-medium inline-flex items-center gap-1.5 self-start"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5" />
+                          Save Comment
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {adminTab === 'guide' && <AdminGuideCard onJumpToTab={(t) => setAdminTab(t)} />}
     </div>
   );
 };

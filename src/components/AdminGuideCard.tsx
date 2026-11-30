@@ -1,0 +1,280 @@
+import React, { useState } from 'react';
+import {
+  Award,
+  BookOpen,
+  Camera,
+  Coins,
+  FolderKanban,
+  Gavel,
+  Search,
+  ShieldAlert,
+  ShieldCheck,
+  UserPlus,
+  Video,
+} from 'lucide-react';
+
+interface AdminGuideCardProps {
+  onJumpToTab?: (tab: 'operations' | 'fraud') => void;
+}
+
+interface AdminGuideSection {
+  id: string;
+  title: string;
+  targetTab: 'operations' | 'fraud';
+  actionLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+  summary: string;
+  steps: string[];
+  criticalRules: string[];
+}
+
+const ADMIN_GUIDE_SECTIONS: AdminGuideSection[] = [
+  {
+    id: 'source-camera',
+    title: '1. Source Anti-Fraud: Real-Time Camera Portraits & Picture Log History',
+    targetTab: 'fraud',
+    actionLabel: 'Open Source Fraud Desk',
+    icon: Camera,
+    summary:
+      'Stop fake, stolen, or AI-generated profile avatars at onboarding and every portrait update.',
+    steps: [
+      'New members capture their initial portrait directly from their real-time camera during registration; manual photo URL spoofing is disabled.',
+      'Whenever a member updates their photo from their Profile Inspector, the new live snapshot is appended chronologically to their immutable Picture Log History.',
+      'Open any member in the Video Call Verification Desk or User Inspector to compare every saved live snapshot side-by-side along with its capture timestamp and verification status.',
+    ],
+    criticalRules: [
+      'When a member captures a fresh profile photo, their status resets to Pending until an Admin reviews or live video-verifies it.',
+      'Picture logs preserve prior images so an impersonator cannot erase visual history by swapping photos.',
+    ],
+  },
+  {
+    id: 'video-verify',
+    title: '2. Live Video Call Identity Verification SOP',
+    targetTab: 'fraud',
+    actionLabel: 'Launch Video Call Desk',
+    icon: Video,
+    summary:
+      'Verify any ID holder face-to-face over live video when onboarding, flagged, or reported.',
+    steps: [
+      'In Source Fraud & Video Call → Live Video Call ID Verification Desk, filter by Pending / Flagged or select any Target UID directly.',
+      'Click Generate Jitsi Room (or paste a verified https:// Google Meet / Zoom / Jitsi URL) and add an inspection note.',
+      'Click Send Video Call Invite. Alirada writes the active room link to the member’s profile and fires a high-priority Cooperative Alert notification with a direct Join Video Call link.',
+      'Click Open Video Call Room to meet the ID holder live, compare their live face against their Picture Log History thumbnails, and click Mark Live Video Verified or Flag Image Mismatch.',
+    ],
+    criticalRules: [
+      'Only accept live human confirmation during the call; if lighting or identity does not match the Picture Log History, click Flag Image Mismatch and optionally Freeze UID.',
+      'All verification decisions stamp video_verified_at, video_verified_by_uid, and update Picture Log History records.',
+    ],
+  },
+  {
+    id: 'mismatch-reports',
+    title: '3. Non-Identical Picture & Mismatch Report Triage',
+    targetTab: 'fraud',
+    actionLabel: 'Inspect Open Reports',
+    icon: ShieldAlert,
+    summary:
+      'Respond swiftly whenever counterparties report "Picture Not Identical to Dealer".',
+    steps: [
+      'Members inspecting or dealing with a user can submit a Profile Image mismatch report with one click inside User Inspector → Picture Log History or Report Dialog.',
+      'In the User Reports Queue, click Open in Video Call Desk next to any Profile Image report to inspect the suspect’s full Picture Log History and start a live verification call.',
+      'Save persistent investigation notes, apply Penalty (-25 pts) or Freeze UID if fraud is confirmed, and mark the report Actioned or Dismissed.',
+    ],
+    criticalRules: [
+      'Every report preserves an audit Target Snapshot so evidence remains clear even if profile text changes later.',
+    ],
+  },
+  {
+    id: 'recognition-uniqueness',
+    title: '4. Mandatory Counterparty Recognition & Collusion Ring Detection',
+    targetTab: 'fraud',
+    actionLabel: 'Audit Recognition Matrix',
+    icon: Award,
+    summary:
+      'Ensure every real transaction builds a unique human-verified trust graph rather than circular ring voting.',
+    steps: [
+      'Every pair of dealing members (Service Log, Requested Servant, Marketplace Order, P2P, C2P, Batch, or Point Exchange) is prompted to recognize each other at least once (Upward +1 or Compensate -1) and may update/change their recognition later if needed.',
+      'Inspect the Recognition UID Uniqueness & Collusion Monitor table: healthy real-world dealers maintain high Recognizer Uniqueness %, while sybil clusters share high identical overlap % across the same small set of UIDs.',
+      'If two or more UIDs show low uniqueness (< 50%) and high identical overlap, click Log Fraud Case or open them in Video Call Desk to verify they are distinct real individuals.',
+    ],
+    criticalRules: [
+      'Each (Recognizer UID, Target UID) pair maintains one unique upserted recognition record—changing an existing vote updates that pair instead of duplicating count.',
+    ],
+  },
+  {
+    id: 'discipline-fees',
+    title: '5. Member Discipline, Fee Pool Distributions & Charity Grants',
+    targetTab: 'operations',
+    actionLabel: 'Open Operations & Economy',
+    icon: Coins,
+    summary:
+      'Enforce fair credit rules, distribute collected platform micro-fees, and fund verified charity cases.',
+    steps: [
+      'Use Member Discipline & Compliance to apply PENALTY (point deduction), FREEZE (temporarily halt outgoing operations), LEGAL_BLOCK, or RESTORE Active status with an audit reason.',
+      'Use Platform Fee-Pool Batch Transfer to distribute collected micro-fees to single or multiple UIDs using fixed points or percentages (%), and save recurring payout templates.',
+      'For Charity / Vulnerable Entities, inspect submitted evidence first, select One-Time or Monthly grant cadence, and disburse approved cooperative aid.',
+    ],
+    criticalRules: [
+      'Never edit historical immutable ledger rows; always issue corrective penalties, fee-pool transfers, or restoration entries with clear audit reasons.',
+    ],
+  },
+  {
+    id: 'standards-delegation',
+    title: '6. Master Project Standards, Cycle Archiving & Admin Delegation',
+    targetTab: 'operations',
+    actionLabel: 'Manage Standards & Admins',
+    icon: UserPlus,
+    summary:
+      'Keep district demand models accurate, clean demo records before production, and delegate scoped admin authority.',
+    steps: [
+      'Root Admin can grant scoped Admin Task Delegation (Economy Settings, Member Discipline, Charity Approvals, Reports Queue, Cycle Archiving, Mock Data Purge) to trusted verified emails/UIDs.',
+      'Before opening to public live communities, run the 2-step Mock & Demo Data Purge so only real live accounts and transactions exist.',
+      'Adjust Negative Floor, Daily Warn/Max Hours, Daily Micro-Fee, Intro Video URL, Marketplace Categories, Custom Services, and Master Community Project Standards (20 categories / 110+ types) as the cooperative scales.',
+    ],
+    criticalRules: [
+      'Only the Root Admin account can grant or revoke admin task delegations.',
+      'Use Archive & Roll Cycle cleanly at period end to checkpoint cooperative cycles.',
+    ],
+  },
+];
+
+export const AdminGuideCard: React.FC<AdminGuideCardProps> = ({ onJumpToTab }) => {
+  const [query, setQuery] = useState('');
+
+  const filtered = ADMIN_GUIDE_SECTIONS.filter((item) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      item.title.toLowerCase().includes(q) ||
+      item.summary.toLowerCase().includes(q) ||
+      item.steps.some((s) => s.toLowerCase().includes(q)) ||
+      item.criticalRules.some((r) => r.toLowerCase().includes(q))
+    );
+  });
+
+  return (
+    <div className="space-y-5">
+      <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <h2 className="font-cinzel text-lg font-bold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+              <BookOpen className="w-5 h-5 text-[#B88B1E] dark:text-[#D4AF37]" />
+              Administrator Anti-Fraud &amp; Operations Guide
+            </h2>
+            <p className="text-xs text-stone-500 dark:text-stone-400 max-w-2xl">
+              Standard operating procedures for source real-time camera verification, live Video Call identity checks, recognition uniqueness audits, discipline, and cooperative governance.
+            </p>
+          </div>
+          <div className="relative w-full md:w-72">
+            <Search className="w-4 h-4 text-stone-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search admin SOP..."
+              className="w-full ps-9 pe-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+            />
+          </div>
+        </div>
+
+        {/* 100% Source Anti-Fraud Quick Flow Banner */}
+        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs">
+          {[
+            {
+              icon: Camera,
+              label: '1. Live Camera Source',
+              desc: 'Every portrait is captured in real time and saved in Picture Log History.',
+            },
+            {
+              icon: ShieldAlert,
+              label: '2. Dealer Mismatch Alert',
+              desc: 'Peers report immediately if a dealer does not match their portrait.',
+            },
+            {
+              icon: Award,
+              label: '3. Unique Recognitions',
+              desc: 'Required first-time counterparty recognition exposes sybil overlap.',
+            },
+            {
+              icon: Video,
+              label: '4. Live Video Verify',
+              desc: 'Admin sends room invite, compares face to log history & certifies UID.',
+            },
+          ].map((step) => {
+            const StepIcon = step.icon;
+            return (
+              <div
+                key={step.label}
+                className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1"
+              >
+                <p className="font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                  <StepIcon className="w-3.5 h-3.5 text-[#B88B1E] dark:text-[#D4AF37]" />
+                  {step.label}
+                </p>
+                <p className="text-[11px] text-stone-500 dark:text-stone-400 leading-relaxed">
+                  {step.desc}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {filtered.map((sec) => {
+          const Icon = sec.icon;
+          return (
+            <section
+              key={sec.id}
+              className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 flex flex-col justify-between gap-4 text-xs"
+            >
+              <div className="space-y-3">
+                <div className="space-y-0.5">
+                  <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+                    <Icon className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37] shrink-0" />
+                    <span>{sec.title}</span>
+                  </h3>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400">{sec.summary}</p>
+                </div>
+
+                <ul className="space-y-1.5 text-[11px] text-stone-600 dark:text-stone-300 leading-relaxed">
+                  {sec.steps.map((s) => (
+                    <li key={s}>· {s}</li>
+                  ))}
+                </ul>
+
+                <div className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1">
+                  <p className="text-[11px] font-semibold text-stone-800 dark:text-stone-200 flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                    Enforcement Rules
+                  </p>
+                  {sec.criticalRules.map((rule) => (
+                    <p key={rule} className="text-[11px] text-stone-500 dark:text-stone-400">
+                      · {rule}
+                    </p>
+                  ))}
+                </div>
+              </div>
+
+              {onJumpToTab && (
+                <div className="flex justify-end pt-2 border-t border-stone-100 dark:border-stone-800">
+                  <button
+                    type="button"
+                    onClick={() => onJumpToTab(sec.targetTab)}
+                    className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:border-[#B88B1E] dark:hover:border-[#D4AF37] font-semibold text-stone-800 dark:text-stone-100 inline-flex items-center gap-1.5"
+                  >
+                    {sec.targetTab === 'fraud' ? (
+                      <Gavel className="w-3.5 h-3.5 text-[#B88B1E] dark:text-[#D4AF37]" />
+                    ) : (
+                      <FolderKanban className="w-3.5 h-3.5 text-[#B88B1E] dark:text-[#D4AF37]" />
+                    )}
+                    {sec.actionLabel}
+                  </button>
+                </div>
+              )}
+            </section>
+          );
+        })}
+      </div>
+    </div>
+  );
+};

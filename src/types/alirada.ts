@@ -38,6 +38,9 @@ export interface AliradaProfile {
   carried_balance: number;
   absent_period_days: number;
   last_active_at?: string;
+  video_verified_at?: string;
+  video_verified_by_uid?: string;
+  video_call_room_url?: string;
   created_at: string;
   // Private fields (hydrated only for owner or admin from profiles_private)
   email?: string;
@@ -101,6 +104,21 @@ export interface RecognitionVote {
   reply?: string;
   replied_at?: string;
   created_at: string;
+  updated_at?: string;
+}
+
+export interface ProfilePictureLog {
+  id: string;
+  user_uid: string;
+  auth_uid: string;
+  image_data: string;
+  capture_source: 'LIVE_CAMERA' | 'INITIAL_DEFAULT';
+  verification_status: ImageVerifiedStatus;
+  verified_by_uid?: string;
+  video_call_ref?: string;
+  note?: string;
+  created_at: string;
+  updated_at?: string;
 }
 
 export interface Listing {

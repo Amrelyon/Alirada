@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, KeyRound, Mail, ShieldCheck } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
 import { EntityType } from '../types/alirada';
+import { LiveCameraCapture } from './LiveCameraCapture';
 
 export const AuthModal: React.FC = () => {
   const {
@@ -180,14 +181,12 @@ export const AuthModal: React.FC = () => {
               </div>
               <div>
                 <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
-                  Mandatory Profile Avatar URL
+                  Real-Time Camera Identity Portrait
                 </label>
-                <input
-                  type="text"
-                  required
-                  value={avatarUrl}
-                  onChange={(e) => setAvatarUrl(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
+                <LiveCameraCapture
+                  compact
+                  capturedUrl={avatarUrl.startsWith('data:image/') ? avatarUrl : undefined}
+                  onCapture={(img) => setAvatarUrl(img)}
                 />
               </div>
               <div>

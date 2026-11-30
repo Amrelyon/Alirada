@@ -1,10 +1,31 @@
 import React, { useEffect, useState } from 'react';
-import { X, ShieldAlert, ThumbsUp, AlertTriangle, MapPin, Award, Lock, Edit3, BookOpen, MessageSquareReply, Activity } from 'lucide-react';
+import {
+  X,
+  ShieldAlert,
+  ThumbsUp,
+  AlertTriangle,
+  MapPin,
+  Award,
+  Lock,
+  Edit3,
+  BookOpen,
+  MessageSquareReply,
+  Activity,
+  Camera,
+  Video,
+  CheckCircle2,
+  ExternalLink,
+} from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
 import { normalizeMediaImageUrl, sanitizeExternalLink } from '../lib/mediaUtils';
-import { buildUidUnifiedTransactions, computeRecognitionIntegrity } from '../lib/ledgerMath';
+import {
+  buildUidUnifiedTransactions,
+  computeRecognitionIntegrity,
+  hasDealtWithUid,
+} from '../lib/ledgerMath';
 import { EntityType } from '../types/alirada';
 import { UserAvatar } from './UserAvatar';
+import { LiveCameraCapture } from './LiveCameraCapture';
 
 export const UserInspectorModal: React.FC = () => {
   const {
@@ -12,6 +33,7 @@ export const UserInspectorModal: React.FC = () => {
     inspectedUid,
     setInspectedUid,
     profiles,
+    pictureLogs,
     metricsMap,
     serviceLogs,
     deductionLogs,
@@ -26,7 +48,9 @@ export const UserInspectorModal: React.FC = () => {
     castRecognitionVote,
     replyToRecognition,
     updateOwnProfile,
+    addCameraProfilePicture,
     setReportModalTarget,
+    setActiveSection,
   } = useAlirada();
 
   const [direction, setDirection] = useState<'UPWARD' | 'COMPENSATE'>('UPWARD');
@@ -35,6 +59,9 @@ export const UserInspectorModal: React.FC = () => {
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [editingReplyId, setEditingReplyId] = useState<string | null>(null);
   const [editingSelf, setEditingSelf] = useState(false);
+  const [showLiveCamera, setShowLiveCamera] = useState(false);
+  const [cameraNote, setCameraNote] = useState('');
+  const [savingCameraPic, setSavingCameraPic] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
 
   const normalizedUid = inspectedUid?.trim().toUpperCase() || '';
@@ -43,20 +70,33 @@ export const UserInspectorModal: React.FC = () => {
   const [editEntity, setEditEntity] = useState<EntityType>('Individual');
   const [editCountry, setEditCountry] = useState('');
   const [editCity, setEditCity] = useState('');
-  const [editAvatar, setEditAvatar] = useState('');
   const [editContact, setEditContact] = useState('');
+
+  const myExistingVote = recognitionVotes.find(
+    (v) =>
+      v.target_uid.toUpperCase() === normalizedUid &&
+      v.recognizer_uid.toUpperCase() === currentProfile.universal_id.toUpperCase()
+  );
 
   useEffect(() => {
     setEditingSelf(false);
+    setShowLiveCamera(false);
+    setCameraNote('');
     if (profile) {
       setEditName(profile.full_name || '');
       setEditEntity(profile.entity_type || 'Individual');
       setEditCountry(profile.country || '');
       setEditCity(profile.city || '');
-      setEditAvatar(profile.profile_image_url || '');
       setEditContact(profile.contact_info || '');
     }
-  }, [inspectedUid, profile?.uid]);
+    if (myExistingVote) {
+      setDirection(myExistingVote.direction);
+      setComment(myExistingVote.comment || '');
+    } else {
+      setDirection('UPWARD');
+      setComment('');
+    }
+  }, [inspectedUid, profile?.uid, myExistingVote?.id, myExistingVote?.direction, myExistingVote?.comment]);
 
   if (!inspectedUid) return null;
 
@@ -143,21 +183,27 @@ export const UserInspectorModal: React.FC = () => {
   const isSelf = Boolean(firebaseUser && currentProfile.universal_id === profile.universal_id);
   const canRecognizeTarget =
     !isSelf &&
-    serviceLogs.some(
-      (l) =>
-        l.provider_uid === profile.universal_id &&
-        l.recipient_uid === currentProfile.universal_id
-    );
+    hasDealtWithUid(currentProfile.universal_id, profile.universal_id, {
+      serviceLogs,
+      deductionLogs,
+      orders,
+      transactionRefs,
+      batchPayments,
+      pointExchanges,
+    });
   const canViewPrivate = isSelf || isAdmin;
   const avatarSrc = normalizeMediaImageUrl(profile.profile_image_url);
+  const userPictureHistory = pictureLogs.filter(
+    (pic) => pic.user_uid.toUpperCase() === profile.universal_id.toUpperCase()
+  );
+  const activeVideoRoomUrl = sanitizeExternalLink(profile.video_call_room_url);
 
   const handleSubmitVote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingVote) return;
     setSubmittingVote(true);
     try {
-      const ok = await castRecognitionVote(profile.universal_id, direction, comment);
-      if (ok) setComment('');
+      await castRecognitionVote(profile.universal_id, direction, comment);
     } finally {
       setSubmittingVote(false);
     }
@@ -168,18 +214,30 @@ export const UserInspectorModal: React.FC = () => {
     if (savingProfile) return;
     setSavingProfile(true);
     try {
-      const cleanImg = sanitizeExternalLink(editAvatar) || editAvatar.trim();
       const ok = await updateOwnProfile({
         full_name: editName.trim() || profile.full_name,
         entity_type: editEntity,
         country: editCountry.trim(),
         city: editCity.trim(),
-        profile_image_url: cleanImg || profile.profile_image_url,
         contact_info: editContact.trim(),
       });
       if (ok) setEditingSelf(false);
     } finally {
       setSavingProfile(false);
+    }
+  };
+
+  const handleLiveCameraCaptured = async (dataUrl: string) => {
+    if (savingCameraPic) return;
+    setSavingCameraPic(true);
+    try {
+      const ok = await addCameraProfilePicture(dataUrl, cameraNote || 'Live camera snapshot');
+      if (ok) {
+        setShowLiveCamera(false);
+        setCameraNote('');
+      }
+    } finally {
+      setSavingCameraPic(false);
     }
   };
 
@@ -228,15 +286,38 @@ export const UserInspectorModal: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             {isSelf && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowLiveCamera((v) => !v)}
+                  className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 inline-flex items-center gap-1"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  {showLiveCamera ? 'Hide Camera' : 'Add Live Camera Photo'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingSelf((v) => !v)}
+                  className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 inline-flex items-center gap-1"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  {editingSelf ? 'Cancel Edit' : 'Edit Profile'}
+                </button>
+              </>
+            )}
+            {isAdmin && (
               <button
                 type="button"
-                onClick={() => setEditingSelf((v) => !v)}
-                className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 inline-flex items-center gap-1"
+                onClick={() => {
+                  setInspectedUid(null);
+                  setActiveSection('admin');
+                }}
+                className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-[#B88B1E]/60 text-[#B88B1E] dark:text-[#D4AF37] hover:bg-[#B88B1E]/10 inline-flex items-center gap-1"
               >
-                <Edit3 className="w-3.5 h-3.5" />
-                {editingSelf ? 'Cancel Edit' : 'Edit Profile'}
+                <Video className="w-3.5 h-3.5" />
+                Video Verify Desk
               </button>
             )}
             <button
@@ -249,6 +330,54 @@ export const UserInspectorModal: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* Video Call Verification Banner (for Owner or Admin) */}
+        {(profile.video_verified_at || (canViewPrivate && activeVideoRoomUrl)) && (
+          <div className="p-3 rounded-xl bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2">
+              {profile.image_verified_status === 'Verified' ? (
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              ) : (
+                <Video className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37] shrink-0" />
+              )}
+              <span className="text-stone-700 dark:text-stone-200">
+                {profile.video_verified_at
+                  ? `Video Call Verified (${profile.image_verified_status}) on ${profile.video_verified_at.slice(0, 10)}${profile.video_verified_by_uid ? ` by ${profile.video_verified_by_uid}` : ''}`
+                  : 'Admin invited you to an identity verification video call'}
+              </span>
+            </div>
+            {canViewPrivate && activeVideoRoomUrl && (
+              <a
+                href={activeVideoRoomUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 text-white font-semibold inline-flex items-center gap-1.5 self-start shrink-0 hover:bg-emerald-700"
+              >
+                <Video className="w-3.5 h-3.5" />
+                Join Video Call
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            )}
+          </div>
+        )}
+
+        {/* Real-Time Camera Snapshot Panel (Self Only) */}
+        {isSelf && showLiveCamera && (
+          <div className="space-y-2.5">
+            <input
+              type="text"
+              value={cameraNote}
+              onChange={(e) => setCameraNote(e.target.value)}
+              placeholder="Optional note for this picture log (e.g. Updated daylight photo)..."
+              className="w-full px-3 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+            />
+            <LiveCameraCapture
+              onCapture={handleLiveCameraCaptured}
+              captureButtonLabel={savingCameraPic ? 'Saving...' : 'Save Live Camera Photo'}
+              onCancel={() => setShowLiveCamera(false)}
+            />
+          </div>
+        )}
 
         {isSelf && editingSelf && (
           <form
@@ -302,15 +431,6 @@ export const UserInspectorModal: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block font-medium mb-1">Profile Image URL</label>
-                <input
-                  type="text"
-                  value={editAvatar}
-                  onChange={(e) => setEditAvatar(e.target.value)}
-                  className="w-full px-3 py-1.5 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
-                />
-              </div>
-              <div>
                 <label className="block font-medium mb-1">Contact Info (Private)</label>
                 <input
                   type="text"
@@ -318,6 +438,11 @@ export const UserInspectorModal: React.FC = () => {
                   onChange={(e) => setEditContact(e.target.value)}
                   className="w-full px-3 py-1.5 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
                 />
+              </div>
+              <div className="flex items-end">
+                <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                  Anti-fraud policy: profile portraits must be taken via real-time camera (Add Live Camera Photo).
+                </p>
               </div>
             </div>
             <div className="flex justify-end gap-2">
@@ -331,6 +456,78 @@ export const UserInspectorModal: React.FC = () => {
             </div>
           </form>
         )}
+
+        {/* Picture Log History (Inspectable Anti-Fraud Camera Trail) */}
+        <div className="space-y-2.5 border-b border-stone-200 dark:border-stone-800 pb-4">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+              <Camera className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+              Picture Log History ({userPictureHistory.length > 0 ? userPictureHistory.length : avatarSrc ? 1 : 0})
+            </h3>
+            {!isSelf && (
+              <button
+                type="button"
+                onClick={() => {
+                  setInspectedUid(null);
+                  setReportModalTarget({ type: 'Profile Image', id: profile.universal_id });
+                }}
+                className="px-2.5 py-1 rounded-lg border border-rose-300 dark:border-rose-800 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10 text-xs font-medium inline-flex items-center gap-1"
+              >
+                <ShieldAlert className="w-3.5 h-3.5" />
+                Picture Not Identical to Dealer? Report
+              </button>
+            )}
+          </div>
+
+          {userPictureHistory.length > 0 ? (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              {userPictureHistory.map((pic) => {
+                const src = normalizeMediaImageUrl(pic.image_data);
+                return (
+                  <div
+                    key={pic.id}
+                    className="p-2 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1.5 text-[11px]"
+                  >
+                    <div className="aspect-square rounded-md overflow-hidden bg-stone-200 dark:bg-stone-900">
+                      {src && (
+                        <img
+                          src={src}
+                          alt={`${profile.universal_id} snapshot`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="font-mono-tabular text-stone-500">
+                        {pic.created_at.slice(0, 10)}
+                      </span>
+                      <span
+                        className={`font-semibold ${
+                          pic.verification_status === 'Verified'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : pic.verification_status === 'Flagged'
+                              ? 'text-rose-700 dark:text-rose-400'
+                              : 'text-amber-700 dark:text-amber-400'
+                        }`}
+                      >
+                        {pic.verification_status}
+                      </span>
+                    </div>
+                    <p className="text-[10px] text-stone-500 truncate">
+                      {pic.capture_source === 'LIVE_CAMERA' ? 'Live Camera' : 'Onboarding'}
+                      {pic.note ? ` · ${pic.note}` : ''}
+                    </p>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              Current portrait recorded on {profile.created_at.slice(0, 10)} · {profile.image_verified_status}. Additional real-time camera photos appear here chronologically for transparent inspection.
+            </p>
+          )}
+        </div>
 
         {/* Ledger Metrics Strip */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 border-b border-stone-200 dark:border-stone-800 pb-5">
@@ -662,13 +859,22 @@ export const UserInspectorModal: React.FC = () => {
             </div>
           )}
 
-          {/* Recognition Form — Strictly for members who received a service from target UID */}
+          {/* Recognition Form — Mandatory at least once for anyone you deal with, and changeable afterward */}
           {!isSelf && (
             canRecognizeTarget ? (
               <form onSubmit={handleSubmitVote} className="pt-3 border-t border-stone-200 dark:border-stone-800 space-y-3">
-                <p className="text-xs font-medium text-stone-700 dark:text-stone-300">
-                  Cast Peer Recognition for {profile.universal_id} (Verified Service Recipient)
-                </p>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <p className="text-xs font-medium text-stone-700 dark:text-stone-300">
+                    {myExistingVote
+                      ? `Update / Change Recognition for ${profile.universal_id} (1 unique vote per pair)`
+                      : `Recognize ${profile.universal_id} (Required at least once for dealing counterparties)`}
+                  </p>
+                  {!myExistingVote && (
+                    <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                      Not yet recognized
+                    </span>
+                  )}
+                </div>
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -709,13 +915,17 @@ export const UserInspectorModal: React.FC = () => {
                     disabled={submittingVote}
                     className="px-4 py-2 text-sm font-medium rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 hover:opacity-90 disabled:opacity-50 shrink-0"
                   >
-                    {submittingVote ? 'Saving...' : 'Submit Vote'}
+                    {submittingVote
+                      ? 'Saving...'
+                      : myExistingVote
+                        ? 'Change Recognition'
+                        : 'Submit Recognition'}
                   </button>
                 </div>
               </form>
             ) : (
               <p className="pt-3 border-t border-stone-200 dark:border-stone-800 text-xs text-stone-500 dark:text-stone-400">
-                Peer recognition is restricted strictly to recipients who have received a logged service from {profile.universal_id}.
+                Deal with {profile.universal_id} (via Service Log, Order, P2P/C2P, Batch, or Exchange) to unlock and submit your peer recognition.
               </p>
             )
           )}

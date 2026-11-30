@@ -13,6 +13,7 @@ import {
 import { AppSection, useAlirada } from '../context/AliradaContext';
 import { HARDSHIP_MATRIX } from '../data/masterData';
 import { WidgetGuideCard } from '../components/WidgetGuideCard';
+import { PlatformPaymentSetupCard } from '../components/PlatformPaymentSetupCard';
 
 type GuideTopicId =
   | 'all'
@@ -21,11 +22,12 @@ type GuideTopicId =
   | 'marketplace'
   | 'projects'
   | 'payments'
+  | 'platform_setup'
   | 'widget'
   | 'governance';
 
 interface GuideSectionItem {
-  id: Exclude<GuideTopicId, 'all' | 'widget'>;
+  id: Exclude<GuideTopicId, 'all' | 'widget' | 'platform_setup'>;
   title: string;
   subtitle: string;
   targetSection: AppSection;
@@ -124,18 +126,20 @@ const PLATFORM_GUIDE_SECTIONS: GuideSectionItem[] = [
   },
   {
     id: 'governance',
-    title: '6. People, Governance, Charity Grants & Safety',
-    subtitle: 'Peer recognition, delegated administration, inheritance, and reporting.',
+    title: '6. People, Anti-Fraud Verification, Governance & Safety',
+    subtitle: 'Real-time camera portraits, unique counterparty recognition, inheritance, and Video Call verification.',
     targetSection: 'governance',
     actionLabel: 'Open People & Gov',
     icon: Users,
     steps: [
-      'Submit Upward (+1) or Compensate (-1) recognition votes and inspect any member profile by UID.',
-      'Configure your Legacy Beneficiaries (percentage split) and Successor Email, or manage Charity/Vulnerable Entity grants.',
-      'Report suspicious activity or violations directly via the built-in Report Dialog for Admin Console review.',
+      'Capture your portrait directly from your live camera during registration or profile updates; every snapshot appends to your inspectable Picture Log History.',
+      'Whenever you deal with a counterparty (Service, Order, P2P, C2P, Batch, or Exchange), submit your required first-time recognition (+1 Upward or -1 Compensate)—and change/update it anytime afterward if needed.',
+      'If a member’s photo does not look identical to the real dealer, inspect their Picture Log History and report "Picture Not Identical to Dealer" so Admins can run a live Video Call identity verification.',
+      'Configure Legacy Beneficiaries (percentage split) and Successor Email, or manage Charity/Vulnerable Entity grants.',
     ],
     rules: [
-      'Admins govern standards, verify portraits/evidence, adjust fee-pool batches, and delegate scoped governance tasks without modifying past immutable receipts.',
+      'Recognition UID uniqueness and cross-UID overlap are monitored automatically to prevent collusion rings.',
+      'Admins run live Video Call verification against Picture Log History and stamp verified/flagged status across the user’s UID.',
     ],
   },
 ];
@@ -159,6 +163,14 @@ export const PlatformGuideView: React.FC = () => {
     });
   }, [topic, searchTerm]);
 
+  const showPlatformSetup =
+    topic === 'all' ||
+    topic === 'platform_setup' ||
+    (searchTerm.trim().length > 0 &&
+      'platform payment setup additional main method trigger client uid target account c2p webhook redirect'.includes(
+        searchTerm.trim().toLowerCase()
+      ));
+
   const showWidgetGuide =
     topic === 'all' ||
     topic === 'widget' ||
@@ -177,7 +189,7 @@ export const PlatformGuideView: React.FC = () => {
               Alirada Platform &amp; Widget Guide
             </h1>
             <p className="text-xs text-stone-500 dark:text-stone-400 max-w-2xl">
-              Complete step-by-step operating handbook covering the Cooperative Service Ledger, Marketplace Escrow, Community Project Needs, Batch &amp; C2P APIs, and the Two-Tier Public Quick-Pay Widget.
+              Complete step-by-step operating handbook covering the Cooperative Service Ledger, Marketplace Escrow, Community Project Needs, Batch &amp; C2P APIs, Alirada Platform Payment Setup (Additional or Main Method), and Source Anti-Fraud Verification.
             </p>
           </div>
           <div className="relative w-full lg:w-72">
@@ -197,13 +209,14 @@ export const PlatformGuideView: React.FC = () => {
           {(
             [
               ['all', 'All Topics'],
+              ['platform_setup', 'Platform Payment Setup'],
+              ['widget', 'Quick-Pay Widget'],
               ['overview', 'Identity & Balance'],
               ['ledger', 'Service Ledger'],
               ['marketplace', 'Marketplace'],
               ['projects', 'Projects & Needs'],
               ['payments', 'C2P, Batch & Swap'],
-              ['widget', 'Quick-Pay Widget'],
-              ['governance', 'People & Gov'],
+              ['governance', 'Anti-Fraud & Gov'],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -221,6 +234,14 @@ export const PlatformGuideView: React.FC = () => {
           ))}
         </div>
       </div>
+
+      {/* Alirada Platform Payment Setup (Additional vs Main Payment Method & All 4 Setup Modes) */}
+      {showPlatformSetup && (
+        <PlatformPaymentSetupCard
+          onTestPublic={() => setActiveGeneralWidgetCode('PUBLIC')}
+          onOpenBuilder={() => setActiveSection('payments')}
+        />
+      )}
 
       {/* Embeddable Public Quick-Pay Widget Guide (Single Reusable Source of Truth) */}
       {showWidgetGuide && (

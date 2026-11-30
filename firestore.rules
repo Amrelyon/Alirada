@@ -62,6 +62,7 @@ service cloud.firestore {
           'uid', 'universal_id', 'full_name', 'entity_type', 'country', 'city',
           'profile_image_url', 'image_verified_status', 'user_status',
           'penalty_score', 'carried_balance', 'absent_period_days', 'last_active_at',
+          'video_verified_at', 'video_verified_by_uid', 'video_call_room_url',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
@@ -70,13 +71,37 @@ service cloud.firestore {
         data.entity_type in ['Individual', 'Family', 'Organization', 'Governmental', 'Charity / Vulnerable Entity'] &&
         isOptStr(data.country, 80) &&
         isOptStr(data.city, 80) &&
-        isNonEmptyStr(data.profile_image_url, 512) &&
+        isNonEmptyStr(data.profile_image_url, 45000) &&
         data.image_verified_status in ['Pending', 'Verified', 'Flagged'] &&
         data.user_status in ['Active', 'Warning', 'Frozen', 'Blocked'] &&
         data.penalty_score is number && data.penalty_score >= 0 &&
         data.carried_balance is number &&
         data.absent_period_days is int && data.absent_period_days >= 30 && data.absent_period_days <= 3650 &&
         (!('last_active_at' in data) || isOptStr(data.last_active_at, 64)) &&
+        (!('video_verified_at' in data) || isOptStr(data.video_verified_at, 64)) &&
+        (!('video_verified_by_uid' in data) || isOptStr(data.video_verified_by_uid, 32)) &&
+        (!('video_call_room_url' in data) || isOptStr(data.video_call_room_url, 512)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProfilePicture(data) {
+      return data.keys().hasAll([
+          'user_uid', 'auth_uid', 'image_data', 'capture_source', 'verification_status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'user_uid', 'auth_uid', 'image_data', 'capture_source', 'verification_status',
+          'verified_by_uid', 'video_call_ref', 'note', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyStr(data.user_uid, 32) && data.user_uid.matches('^UID-[0-9]+$') &&
+        isValidId(data.auth_uid) &&
+        isNonEmptyStr(data.image_data, 45000) &&
+        data.capture_source in ['LIVE_CAMERA', 'INITIAL_DEFAULT'] &&
+        data.verification_status in ['Pending', 'Verified', 'Flagged'] &&
+        (!('verified_by_uid' in data) || isOptStr(data.verified_by_uid, 32)) &&
+        (!('video_call_ref' in data) || isOptStr(data.video_call_ref, 512)) &&
+        (!('note' in data) || isOptStr(data.note, 300)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
@@ -757,12 +782,32 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly([
-            'full_name', 'entity_type', 'country', 'city', 'profile_image_url',
-            'absent_period_days', 'last_active_at', 'updatedAt'
-          ]))
+          (isOwner(uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'full_name', 'entity_type', 'country', 'city', 'profile_image_url',
+              'image_verified_status', 'absent_period_days', 'last_active_at', 'updatedAt'
+            ]) &&
+            (incoming().image_verified_status == existing().image_verified_status || incoming().image_verified_status == 'Pending'))
         );
       allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /profile_pictures/{picId} {
+      allow get: if isVerifiedSignedIn() && isValidId(picId);
+      allow list: if isVerifiedSignedIn() && resource.data.capture_source in ['LIVE_CAMERA', 'INITIAL_DEFAULT'];
+      allow create: if isVerifiedSignedIn() && isValidId(picId) && isValidProfilePicture(incoming()) &&
+        incoming().auth_uid == request.auth.uid &&
+        incoming().verification_status == 'Pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/profiles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.universal_id == incoming().user_uid;
+      allow update: if isAdmin() && isValidId(picId) && isValidProfilePicture(incoming()) &&
+        incoming().auth_uid == existing().auth_uid &&
+        incoming().user_uid == existing().user_uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(picId);
     }
 
     match /profiles_private/{uid} {

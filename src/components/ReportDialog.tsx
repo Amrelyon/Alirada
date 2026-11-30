@@ -10,6 +10,7 @@ export const ReportDialog: React.FC = () => {
     submitUserReport,
     currentProfile,
     profiles,
+    pictureLogs,
     listings,
     orders,
     serviceLogs,
@@ -22,10 +23,16 @@ export const ReportDialog: React.FC = () => {
     const { type, id } = reportModalTarget;
     if (type === 'User' || type === 'Profile Image') {
       const p = profiles.find((u) => u.universal_id.toUpperCase() === id.toUpperCase());
+      const picCount = p
+        ? pictureLogs.filter((pic) => pic.user_uid.toUpperCase() === p.universal_id.toUpperCase()).length
+        : 0;
+      const imgSummary = p?.profile_image_url?.startsWith('data:image/')
+        ? '[Real-Time Camera Snapshot]'
+        : p?.profile_image_url || 'None';
       return {
         reportedUid: p?.universal_id || id,
         snapshot: p
-          ? `${p.universal_id} (${p.full_name}, ${p.entity_type}, Status: ${p.user_status}, Img: ${p.profile_image_url})`
+          ? `${p.universal_id} (${p.full_name}, ${p.entity_type}, Status: ${p.user_status}, Img Status: ${p.image_verified_status}, Img: ${imgSummary}, Picture Logs: ${picCount}${p.video_verified_at ? `, Video Verified: ${p.video_verified_at.slice(0, 10)}` : ''})`
           : `Profile Target: ${id}`,
       };
     }
@@ -69,7 +76,7 @@ export const ReportDialog: React.FC = () => {
       };
     }
     return { reportedUid: '', snapshot: `${type}: ${id}` };
-  }, [reportModalTarget, profiles, listings, orders, serviceLogs, recognitionVotes]);
+  }, [reportModalTarget, profiles, pictureLogs, listings, orders, serviceLogs, recognitionVotes]);
 
   if (!reportModalTarget) return null;
 
@@ -128,6 +135,21 @@ export const ReportDialog: React.FC = () => {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          {reportModalTarget.type === 'Profile Image' && (
+            <div className="flex flex-wrap gap-1.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() =>
+                  setReason(
+                    'The profile picture / picture log photo is NOT identical to the real dealer I met or transacted with. Requesting Admin video call identity verification.'
+                  )
+                }
+                className="px-2.5 py-1 rounded border border-amber-400/60 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 hover:opacity-90"
+              >
+                Use: Picture Not Identical to Dealer
+              </button>
+            </div>
+          )}
           <div>
             <label className="block text-xs font-medium text-stone-700 dark:text-stone-300 mb-1">
               Reason & Evidence Details

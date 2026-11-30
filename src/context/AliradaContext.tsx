@@ -56,6 +56,7 @@ import {
   EmploymentPosting,
   EntityType,
   GovernanceDelegate,
+  ImageVerifiedStatus,
   Investment,
   LedgerMetrics,
   LegacyBeneficiary,
@@ -66,6 +67,7 @@ import {
   PaymentWidgetServiceType,
   PlatformNotification,
   PointExchange,
+  ProfilePictureLog,
   Project,
   ProjectHierarchyItem,
   ProjectInvestmentReport,
@@ -80,8 +82,8 @@ import {
   WidgetRequiredField,
   WidgetTargetBusinessConfig,
 } from '../types/alirada';
-import { computeUserLedgerMetrics, sha256Hex } from '../lib/ledgerMath';
-import { sanitizeExternalLink } from '../lib/mediaUtils';
+import { computeUserLedgerMetrics, hasDealtWithUid, sha256Hex } from '../lib/ledgerMath';
+import { isSafeCameraDataImageUrl, sanitizeExternalLink } from '../lib/mediaUtils';
 import { normalizePlatformUrlInput } from '../lib/widgetPreview';
 
 export const ROOT_ADMIN_EMAIL = 'amrelyon@gmail.com';
@@ -125,6 +127,7 @@ interface AliradaContextValue {
   mockRecordCount: number;
   currentProfile: AliradaProfile;
   profiles: AliradaProfile[];
+  pictureLogs: ProfilePictureLog[];
   metricsMap: Record<string, LedgerMetrics>;
   serviceLogs: ServiceLog[];
   deductionLogs: RequestedServantLog[];
@@ -186,6 +189,7 @@ interface AliradaContextValue {
   ) => Promise<{ verified: boolean; message: string }>;
   signOutUser: () => Promise<void>;
   updateOwnProfile: (patch: Partial<AliradaProfile>) => Promise<boolean>;
+  addCameraProfilePicture: (imageDataUrl: string, note?: string) => Promise<boolean>;
   saveLegacyProtocol: (
     absentDays: number,
     successorEmail: string,
@@ -430,6 +434,13 @@ interface AliradaContextValue {
     penaltyPoints?: number,
     reason?: string
   ) => Promise<void>;
+  sendVideoCallInvite: (targetProfileId: string, roomUrl: string, note?: string) => Promise<boolean>;
+  recordVideoVerification: (
+    targetProfileId: string,
+    status: ImageVerifiedStatus,
+    roomUrl?: string,
+    note?: string
+  ) => Promise<boolean>;
   runDailyMicroFeeCycle: () => Promise<void>;
   approveCharityGrant: (
     targetProfileId: string,
@@ -601,6 +612,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [liveProfiles, setLiveProfiles] = useState<AliradaProfile[]>([]);
   const [privateProfileMap, setPrivateProfileMap] = useState<Record<string, Partial<AliradaProfile>>>({});
   const [localProfiles, setLocalProfiles] = useState<AliradaProfile[]>(SEED_PROFILES);
+  const [livePictureLogs, setLivePictureLogs] = useState<ProfilePictureLog[]>([]);
+  const [localPictureLogs, setLocalPictureLogs] = useState<ProfilePictureLog[]>([]);
 
   const [liveServiceLogs, setLiveServiceLogs] = useState<ServiceLog[]>([]);
   const [localServiceLogs, setLocalServiceLogs] = useState<ServiceLog[]>(SEED_SERVICE_LOGS);
@@ -805,6 +818,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
               // ignore malformed storage
             }
 
+            const initialAvatar = pendingMeta.cleanAvatar || defaultAvatar;
             await setDoc(profRef, {
               uid: user.uid,
               universal_id: assignedUid,
@@ -816,13 +830,27 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
               entity_type: pendingMeta.entityType || 'Individual',
               country: '',
               city: '',
-              profile_image_url: pendingMeta.cleanAvatar || defaultAvatar,
+              profile_image_url: initialAvatar,
               image_verified_status: 'Pending',
               user_status: 'Active',
               penalty_score: 0,
               carried_balance: 0,
               absent_period_days: 365,
               last_active_at: new Date().toISOString(),
+              createdAt: serverTimestamp(),
+              updatedAt: serverTimestamp(),
+            });
+
+            const initPicId = makeId('pic');
+            await setDoc(doc(db, 'profile_pictures', initPicId), {
+              user_uid: assignedUid,
+              auth_uid: user.uid,
+              image_data: initialAvatar.slice(0, 45000),
+              capture_source: isSafeCameraDataImageUrl(initialAvatar)
+                ? 'LIVE_CAMERA'
+                : 'INITIAL_DEFAULT',
+              verification_status: 'Pending',
+              note: 'Initial onboarding portrait',
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
             });
@@ -1061,6 +1089,15 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       query(collection(db, 'profiles'), where('user_status', 'in', ['Active', 'Warning', 'Frozen']))
     );
 
+    bindCollection<ProfilePictureLog>(
+      'profile_pictures',
+      setLivePictureLogs,
+      query(
+        collection(db, 'profile_pictures'),
+        where('capture_source', 'in', ['LIVE_CAMERA', 'INITIAL_DEFAULT'])
+      )
+    );
+
     // Owner/admin private profile subscription
     const privQuery = isAdmin
       ? collection(db, 'profiles_private')
@@ -1258,6 +1295,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ...(privateProfileMap[p.uid] || {}),
     }));
   }, [isLiveFirestore, liveProfiles, localProfiles, privateProfileMap]);
+
+  const pictureLogs = useMemo(() => {
+    const merged = isLiveFirestore ? mergeById(livePictureLogs, localPictureLogs) : localPictureLogs;
+    return [...merged].sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }, [isLiveFirestore, livePictureLogs, localPictureLogs]);
 
   const serviceLogs = useMemo(
     () => (isLiveFirestore ? mergeById(liveServiceLogs, localServiceLogs) : localServiceLogs),
@@ -1493,8 +1535,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const cred = await createUserWithEmailAndPassword(firebaseAuth, email.trim(), password);
       await sendEmailVerification(cred.user);
       const ansHash = securityAnswer ? await sha256Hex(securityAnswer) : '';
-      const cleanAvatar =
-        sanitizeExternalLink(avatarUrl) || '/src/assets/images/avatar_member_portrait_1795619024258.jpg';
+      const cleanAvatar = isSafeCameraDataImageUrl(avatarUrl)
+        ? avatarUrl.trim()
+        : sanitizeExternalLink(avatarUrl) || '/src/assets/images/avatar_member_portrait_1795619024258.jpg';
 
       // Store local/pending profile info for when verification completes
       localStorage.setItem(
@@ -1600,6 +1643,82 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     }
     pushToast('success', 'Profile updated.');
+    return true;
+  };
+
+  const addCameraProfilePicture: AliradaContextValue['addCameraProfilePicture'] = async (
+    imageDataUrl,
+    note
+  ) => {
+    if (!requireVerifiedAuth()) return false;
+    if (!isSafeCameraDataImageUrl(imageDataUrl)) {
+      pushToast('error', 'Real-time camera capture must produce a valid JPEG/PNG/WebP image snapshot.');
+      return false;
+    }
+    const uid = currentProfile.uid;
+    const nowIso = new Date().toISOString();
+    const picId = makeId('pic');
+    const cleanNote = (note || 'Live camera snapshot').trim().slice(0, 300);
+
+    const logEntry: ProfilePictureLog = {
+      id: picId,
+      user_uid: currentProfile.universal_id,
+      auth_uid: firebaseUser?.uid || uid,
+      image_data: imageDataUrl,
+      capture_source: 'LIVE_CAMERA',
+      verification_status: 'Pending',
+      note: cleanNote,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    const prevLogs = localPictureLogs;
+    const prevProfiles = localProfiles;
+    setLocalPictureLogs((prev) => [logEntry, ...prev]);
+    setLocalProfiles((prev) =>
+      prev.map((p) =>
+        p.uid === uid
+          ? {
+              ...p,
+              profile_image_url: imageDataUrl,
+              image_verified_status: 'Pending',
+              last_active_at: nowIso,
+            }
+          : p
+      )
+    );
+
+    if (isLiveFirestore && firebaseUser && firebaseUser.uid === uid) {
+      try {
+        await updateDoc(doc(db, 'profiles', uid), {
+          profile_image_url: imageDataUrl,
+          image_verified_status: 'Pending',
+          last_active_at: nowIso,
+          updatedAt: serverTimestamp(),
+        });
+        await setDoc(doc(db, 'profile_pictures', picId), {
+          user_uid: currentProfile.universal_id,
+          auth_uid: firebaseUser.uid,
+          image_data: imageDataUrl,
+          capture_source: 'LIVE_CAMERA',
+          verification_status: 'Pending',
+          note: cleanNote,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        setLocalPictureLogs(prevLogs);
+        setLocalProfiles(prevProfiles);
+        console.error('addCameraProfilePicture error:', err);
+        pushToast(
+          'error',
+          err instanceof Error ? err.message : 'Unable to save real-time camera picture.'
+        );
+        return false;
+      }
+    }
+
+    pushToast('success', 'Real-time camera photo saved to your portrait & Picture Log History.');
     return true;
   };
 
@@ -1849,15 +1968,18 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast('error', 'Self-recognition voting is strictly prohibited.');
       return false;
     }
-    const hasReceivedService = serviceLogs.some(
-      (l) =>
-        l.provider_uid.toUpperCase() === cleanTarget &&
-        l.recipient_uid.toUpperCase() === currentProfile.universal_id.toUpperCase()
-    );
-    if (!hasReceivedService) {
+    const dealtWithTarget = hasDealtWithUid(currentProfile.universal_id, cleanTarget, {
+      serviceLogs,
+      deductionLogs,
+      orders,
+      transactionRefs,
+      batchPayments,
+      pointExchanges,
+    });
+    if (!dealtWithTarget) {
       pushToast(
         'error',
-        `Only members who received a logged service from ${cleanTarget} can submit recognition.`
+        `You can recognize members you are dealing with (${cleanTarget} has no shared transaction/service record with you yet).`
       );
       return false;
     }
@@ -1866,9 +1988,16 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return false;
     }
     const voteId = `${cleanTarget}_${currentProfile.universal_id}`;
-    const existingVote = recognitionVotes.find((v) => v.id === voteId);
+    const existingVote = recognitionVotes.find(
+      (v) =>
+        v.id === voteId ||
+        (v.target_uid.toUpperCase() === cleanTarget &&
+          v.recognizer_uid.toUpperCase() === currentProfile.universal_id.toUpperCase())
+    );
+    const targetDocId = existingVote && !SEED_IDS.votes.has(existingVote.id) ? existingVote.id : voteId;
+    const nowIso = new Date().toISOString();
     const vote: RecognitionVote = {
-      id: voteId,
+      id: targetDocId,
       target_uid: cleanTarget,
       recognizer_uid: currentProfile.universal_id,
       recognizer_auth_uid: firebaseUser?.uid || currentProfile.uid,
@@ -1876,14 +2005,25 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       comment: comment.trim(),
       reply: existingVote?.reply,
       replied_at: existingVote?.replied_at,
-      created_at: existingVote?.created_at || new Date().toISOString(),
+      created_at: existingVote?.created_at || nowIso,
+      updated_at: nowIso,
     };
     const prevVotes = localVotes;
-    setLocalVotes((prev) => [vote, ...prev.filter((v) => v.id !== voteId)]);
+    setLocalVotes((prev) => [
+      vote,
+      ...prev.filter(
+        (v) =>
+          v.id !== targetDocId &&
+          !(
+            v.target_uid.toUpperCase() === cleanTarget &&
+            v.recognizer_uid.toUpperCase() === currentProfile.universal_id.toUpperCase()
+          )
+      ),
+    ]);
 
     if (isLiveFirestore && firebaseUser) {
       try {
-        const voteRef = doc(db, 'recognition_votes', voteId);
+        const voteRef = doc(db, 'recognition_votes', targetDocId);
         const snap = await getDoc(voteRef);
         if (snap.exists()) {
           await updateDoc(voteRef, {
@@ -1913,7 +2053,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     }
 
-    pushToast('success', `${direction === 'UPWARD' ? 'Upward' : 'Compensate'} recognition saved for ${cleanTarget}.`);
+    pushToast(
+      'success',
+      existingVote
+        ? `Recognition updated to ${direction === 'UPWARD' ? 'Upward' : 'Compensate'} for ${cleanTarget}.`
+        : `${direction === 'UPWARD' ? 'Upward' : 'Compensate'} recognition saved for ${cleanTarget}.`
+    );
     return true;
   };
 
@@ -4768,6 +4913,163 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pushToast('success', `Discipline "${action}" applied to ${target.universal_id}.`);
   };
 
+  const sendVideoCallInvite: AliradaContextValue['sendVideoCallInvite'] = async (
+    targetProfileId,
+    roomUrl,
+    note
+  ) => {
+    if (!requireVerifiedAuth() || !isAdmin) return false;
+    const target = profiles.find((p) => p.id === targetProfileId);
+    if (!target) return false;
+    const cleanRoom = sanitizeExternalLink(roomUrl);
+    if (!cleanRoom) {
+      pushToast('error', 'Please provide a valid https:// video call link (e.g. Jitsi / Google Meet / Zoom).');
+      return false;
+    }
+
+    setLocalProfiles((prev) =>
+      prev.map((p) => (p.id === targetProfileId ? { ...p, video_call_room_url: cleanRoom } : p))
+    );
+
+    const notifId = makeId('notif');
+    const cleanNote = (note || '').trim();
+    const notifRecord: PlatformNotification = {
+      id: notifId,
+      actor_uid: currentProfile.universal_id,
+      target_uid: target.universal_id,
+      target_auth_uid: target.uid,
+      title: 'Admin Video Call Identity Verification',
+      message: `Join live video verification with Admin (${currentProfile.universal_id}): ${cleanRoom}${cleanNote ? ` · Note: ${cleanNote}` : ''}`,
+      is_admin_alert: false,
+      read: false,
+      created_at: new Date().toISOString(),
+    };
+    setLocalNotifications((prev) => [notifRecord, ...prev]);
+
+    if (isLiveFirestore && firebaseUser && isAdmin) {
+      try {
+        if (!SEED_IDS.profiles.has(targetProfileId)) {
+          await updateDoc(doc(db, 'profiles', target.uid), {
+            video_call_room_url: cleanRoom,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await setDoc(doc(db, 'notifications', notifId), {
+          actor_uid: notifRecord.actor_uid,
+          target_uid: notifRecord.target_uid,
+          target_auth_uid: notifRecord.target_auth_uid,
+          title: notifRecord.title,
+          message: notifRecord.message,
+          is_admin_alert: false,
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `profiles/${target.uid}`);
+      }
+    }
+
+    pushToast('success', `Video call verification invite dispatched to ${target.universal_id}.`);
+    return true;
+  };
+
+  const recordVideoVerification: AliradaContextValue['recordVideoVerification'] = async (
+    targetProfileId,
+    status,
+    roomUrl,
+    note
+  ) => {
+    if (!requireVerifiedAuth() || !isAdmin) return false;
+    const target = profiles.find((p) => p.id === targetProfileId);
+    if (!target) return false;
+    const nowIso = new Date().toISOString();
+    const cleanRoom = roomUrl ? sanitizeExternalLink(roomUrl) || '' : target.video_call_room_url || '';
+    const cleanNote = (note || `Admin video call inspection: ${status}`).trim().slice(0, 300);
+
+    setLocalProfiles((prev) =>
+      prev.map((p) =>
+        p.id === targetProfileId
+          ? {
+              ...p,
+              image_verified_status: status,
+              video_verified_at: nowIso,
+              video_verified_by_uid: currentProfile.universal_id,
+              video_call_room_url: cleanRoom,
+            }
+          : p
+      )
+    );
+    setLocalPictureLogs((prev) =>
+      prev.map((pic) =>
+        pic.user_uid === target.universal_id
+          ? {
+              ...pic,
+              verification_status: status,
+              verified_by_uid: currentProfile.universal_id,
+              video_call_ref: cleanRoom,
+              note: cleanNote,
+              updated_at: nowIso,
+            }
+          : pic
+      )
+    );
+
+    const notifId = makeId('notif');
+    const notifRecord: PlatformNotification = {
+      id: notifId,
+      actor_uid: currentProfile.universal_id,
+      target_uid: target.universal_id,
+      target_auth_uid: target.uid,
+      title: `Identity Picture Status: ${status}`,
+      message: `Video call inspection by ${currentProfile.universal_id} marked your profile portrait as ${status}.${cleanNote ? ` Note: ${cleanNote}` : ''}`,
+      is_admin_alert: false,
+      read: false,
+      created_at: nowIso,
+    };
+    setLocalNotifications((prev) => [notifRecord, ...prev]);
+
+    if (isLiveFirestore && firebaseUser && isAdmin) {
+      try {
+        if (!SEED_IDS.profiles.has(targetProfileId)) {
+          await updateDoc(doc(db, 'profiles', target.uid), {
+            image_verified_status: status,
+            video_verified_at: nowIso,
+            video_verified_by_uid: currentProfile.universal_id,
+            video_call_room_url: cleanRoom,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        const liveTargetPics = livePictureLogs.filter(
+          (pic) => pic.user_uid === target.universal_id
+        );
+        for (const pic of liveTargetPics.slice(0, 5)) {
+          await updateDoc(doc(db, 'profile_pictures', pic.id), {
+            verification_status: status,
+            verified_by_uid: currentProfile.universal_id,
+            video_call_ref: cleanRoom,
+            note: cleanNote,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await setDoc(doc(db, 'notifications', notifId), {
+          actor_uid: notifRecord.actor_uid,
+          target_uid: notifRecord.target_uid,
+          target_auth_uid: notifRecord.target_auth_uid,
+          title: notifRecord.title,
+          message: notifRecord.message,
+          is_admin_alert: false,
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `profiles/${target.uid}`);
+      }
+    }
+
+    pushToast('success', `${target.universal_id} portrait & video verification set to ${status}.`);
+    return true;
+  };
+
   const runDailyMicroFeeCycle = async () => {
     if (!requireVerifiedAuth() || !isAdmin) return;
     const fee = systemConfig.daily_micro_fee;
@@ -5054,6 +5356,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         mockRecordCount,
         currentProfile,
         profiles,
+        pictureLogs,
         metricsMap,
         serviceLogs,
         deductionLogs,
@@ -5103,6 +5406,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         recoverViaSecurityQuestion,
         signOutUser,
         updateOwnProfile,
+        addCameraProfilePicture,
         saveLegacyProtocol,
         logService,
         logRequestedServant,
@@ -5155,6 +5459,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         resolveUserReport,
         updateSystemConfig,
         applyAdminDiscipline,
+        sendVideoCallInvite,
+        recordVideoVerification,
         runDailyMicroFeeCycle,
         approveCharityGrant,
         archiveCurrentCycle,

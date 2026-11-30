@@ -1,9 +1,22 @@
 import React, { useMemo, useState } from 'react';
-import { PlayCircle, EyeOff, Eye, ArrowRight, BookOpen, Compass, Layers, ShoppingBag, Repeat } from 'lucide-react';
+import {
+  PlayCircle,
+  EyeOff,
+  Eye,
+  ArrowRight,
+  BookOpen,
+  Compass,
+  Layers,
+  ShoppingBag,
+  Repeat,
+  Award,
+  Video,
+  ExternalLink,
+} from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
 import { HARDSHIP_MATRIX } from '../data/masterData';
-import { buildPlatformInvestmentSeries } from '../lib/ledgerMath';
-import { getEmbeddableVideoUrl } from '../lib/mediaUtils';
+import { buildPlatformInvestmentSeries, getPendingRecognitionUids } from '../lib/ledgerMath';
+import { getEmbeddableVideoUrl, sanitizeExternalLink } from '../lib/mediaUtils';
 import { UserAvatar } from '../components/UserAvatar';
 import { InvestmentAnalyticsChart } from '../components/InvestmentAnalyticsChart';
 
@@ -13,11 +26,16 @@ export const HomeOverviewView: React.FC = () => {
     currentProfile,
     metricsMap,
     serviceLogs,
+    deductionLogs,
     listings,
     projects,
     orders,
     investments,
     projectReports,
+    transactionRefs,
+    batchPayments,
+    pointExchanges,
+    recognitionVotes,
     systemConfig,
     setActiveSection,
     setInspectedUid,
@@ -33,6 +51,34 @@ export const HomeOverviewView: React.FC = () => {
   );
   const embedUrl = getEmbeddableVideoUrl(systemConfig.intro_video_url);
   const unreadAlerts = notifications.filter((n) => !n.read);
+  const pendingRecognitions = useMemo(
+    () =>
+      firebaseUser
+        ? getPendingRecognitionUids(
+            currentProfile.universal_id,
+            {
+              serviceLogs,
+              deductionLogs,
+              orders,
+              transactionRefs,
+              batchPayments,
+              pointExchanges,
+            },
+            recognitionVotes
+          )
+        : [],
+    [
+      firebaseUser,
+      currentProfile.universal_id,
+      serviceLogs,
+      deductionLogs,
+      orders,
+      transactionRefs,
+      batchPayments,
+      pointExchanges,
+      recognitionVotes,
+    ]
+  );
 
   return (
     <div className="space-y-8">
@@ -216,30 +262,74 @@ export const HomeOverviewView: React.FC = () => {
         )}
       </section>
 
-      {/* Unread Notices */}
-      {unreadAlerts.length > 0 && (
-        <section className="bg-white dark:bg-[#12151B] border border-amber-300/60 dark:border-amber-700/50 rounded-xl p-4 space-y-2">
-          <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
-            Cooperative Alerts ({unreadAlerts.length})
-          </p>
-          <div className="divide-y divide-stone-200 dark:divide-stone-800">
-            {unreadAlerts.slice(0, 3).map((n) => (
-              <div key={n.id} className="py-2 flex items-center justify-between gap-4 text-xs">
-                <div>
-                  <span className="font-medium text-stone-900 dark:text-stone-100">{n.title}</span>
-                  <span className="mx-1.5 text-stone-400">·</span>
-                  <span className="text-stone-600 dark:text-stone-300">{n.message}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => markNotificationRead(n.id)}
-                  className="text-stone-500 hover:text-stone-900 dark:hover:text-stone-100 shrink-0"
-                >
-                  Dismiss
-                </button>
+      {/* Unread Notices & Pending Recognition Prompt */}
+      {(unreadAlerts.length > 0 || pendingRecognitions.length > 0) && (
+        <section className="bg-white dark:bg-[#12151B] border border-amber-300/60 dark:border-amber-700/50 rounded-xl p-4 space-y-2.5">
+          {pendingRecognitions.length > 0 && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-stone-200 dark:border-stone-800 text-xs">
+              <div className="flex items-center gap-2 text-amber-900 dark:text-amber-200">
+                <Award className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37] shrink-0" />
+                <span>
+                  Recognize dealing counterparties at least once ({pendingRecognitions.length} pending:{' '}
+                  {pendingRecognitions.slice(0, 4).join(', ')}):
+                </span>
               </div>
-            ))}
-          </div>
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {pendingRecognitions.slice(0, 3).map((uid) => (
+                  <button
+                    key={uid}
+                    type="button"
+                    onClick={() => setInspectedUid(uid)}
+                    className="px-2.5 py-1 rounded border border-[#B88B1E]/60 text-[#B88B1E] dark:text-[#D4AF37] font-mono-tabular font-semibold hover:bg-[#B88B1E]/10"
+                  >
+                    {uid}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {unreadAlerts.length > 0 && (
+            <>
+              <p className="text-xs font-semibold text-amber-800 dark:text-amber-300">
+                Cooperative Alerts ({unreadAlerts.length})
+              </p>
+              <div className="divide-y divide-stone-200 dark:divide-stone-800">
+                {unreadAlerts.slice(0, 4).map((n) => {
+                  const urlMatch = n.message.match(/https?:\/\/[^\s]+/);
+                  const safeUrl = urlMatch ? sanitizeExternalLink(urlMatch[0]) : undefined;
+                  return (
+                    <div key={n.id} className="py-2 flex items-center justify-between gap-4 text-xs">
+                      <div className="min-w-0">
+                        <span className="font-medium text-stone-900 dark:text-stone-100">{n.title}</span>
+                        <span className="mx-1.5 text-stone-400">·</span>
+                        <span className="text-stone-600 dark:text-stone-300 break-words">{n.message}</span>
+                        {safeUrl && (
+                          <a
+                            href={safeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="ms-2 inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold hover:underline"
+                          >
+                            <Video className="w-3 h-3" />
+                            Join Call
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => markNotificationRead(n.id)}
+                        className="text-stone-500 hover:text-stone-900 dark:hover:text-stone-100 shrink-0"
+                      >
+                        Dismiss
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </section>
       )}
 

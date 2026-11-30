@@ -1,14 +1,23 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Search, Shield, User, Users, Vote } from 'lucide-react';
+import { Award, Plus, Search, Shield, User, Users, Vote } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
+import { getPendingRecognitionUids } from '../lib/ledgerMath';
 import { LegacyBeneficiary } from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
 
 export const GovernancePeopleView: React.FC = () => {
   const {
+    firebaseUser,
     currentProfile,
     profiles,
     metricsMap,
+    serviceLogs,
+    deductionLogs,
+    orders,
+    transactionRefs,
+    batchPayments,
+    pointExchanges,
+    recognitionVotes,
     governanceDelegates,
     saveGovernanceDelegate,
     voteForCeo,
@@ -49,6 +58,35 @@ export const GovernancePeopleView: React.FC = () => {
         p.country.toLowerCase().includes(q)
     );
   }, [profiles, search]);
+
+  const pendingRecognitions = useMemo(
+    () =>
+      firebaseUser
+        ? getPendingRecognitionUids(
+            currentProfile.universal_id,
+            {
+              serviceLogs,
+              deductionLogs,
+              orders,
+              transactionRefs,
+              batchPayments,
+              pointExchanges,
+            },
+            recognitionVotes
+          )
+        : [],
+    [
+      firebaseUser,
+      currentProfile.universal_id,
+      serviceLogs,
+      deductionLogs,
+      orders,
+      transactionRefs,
+      batchPayments,
+      pointExchanges,
+      recognitionVotes,
+    ]
+  );
 
   const handleSaveGov = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -108,6 +146,36 @@ export const GovernancePeopleView: React.FC = () => {
       </div>
 
       {subTab === 'people' && (
+        <div className="space-y-4">
+          {pendingRecognitions.length > 0 && (
+            <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800 rounded-xl p-4 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className="font-semibold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                  <Award className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                  Recognize Your Dealing Counterparties ({pendingRecognitions.length} pending)
+                </p>
+                <span className="text-[11px] text-amber-800 dark:text-amber-300">
+                  Required at least once per counterparty · Changeable anytime afterward
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {pendingRecognitions.map((uid) => (
+                  <button
+                    key={uid}
+                    type="button"
+                    onClick={() => setInspectedUid(uid)}
+                    className="px-2.5 py-1 rounded-lg bg-white dark:bg-[#12151B] border border-amber-400/60 text-stone-900 dark:text-stone-100 hover:border-[#B88B1E] dark:hover:border-[#D4AF37] font-mono-tabular font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <span>{uid}</span>
+                    <span className="text-[10px] font-sans text-[#B88B1E] dark:text-[#D4AF37]">
+                      Inspect &amp; Recognize
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
         <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
@@ -201,6 +269,7 @@ export const GovernancePeopleView: React.FC = () => {
               </tbody>
             </table>
           </div>
+        </div>
         </div>
       )}
 

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { AlertCircle, Search, Flag, Award, ThumbsUp, AlertTriangle, X, User } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
 import { HARDSHIP_MATRIX, UNIVERSAL_SERVICES_MASTER_LIST } from '../data/masterData';
+import { hasDealtWithUid } from '../lib/ledgerMath';
 import { UserAvatar } from '../components/UserAvatar';
 import { ServiceLog } from '../types/alirada';
 
@@ -12,6 +13,11 @@ export const ServiceLedgerView: React.FC = () => {
     metricsMap,
     serviceLogs,
     deductionLogs,
+    orders,
+    transactionRefs,
+    batchPayments,
+    pointExchanges,
+    recognitionVotes,
     systemConfig,
     logService,
     logRequestedServant,
@@ -127,23 +133,35 @@ export const ServiceLedgerView: React.FC = () => {
     }
   };
 
-  const hasReceivedServiceFrom = (targetProviderUid: string) =>
-    Boolean(
-      targetProviderUid &&
-        targetProviderUid !== currentProfile.universal_id &&
-        serviceLogs.some(
-          (l) =>
-            l.provider_uid === targetProviderUid &&
-            l.recipient_uid === currentProfile.universal_id
-        )
-    );
+  const hasDealtWithParticipant = (targetUid: string) =>
+    hasDealtWithUid(currentProfile.universal_id, targetUid, {
+      serviceLogs,
+      deductionLogs,
+      orders,
+      transactionRefs,
+      batchPayments,
+      pointExchanges,
+    });
 
   const openRecognitionModal = (log: ServiceLog) => {
-    const defaultTarget = hasReceivedServiceFrom(log.provider_uid) ? log.provider_uid : '';
+    const candidate =
+      log.provider_uid !== currentProfile.universal_id
+        ? log.provider_uid
+        : log.recipient_uid !== currentProfile.universal_id
+          ? log.recipient_uid
+          : '';
+    const defaultTarget = candidate && hasDealtWithParticipant(candidate) ? candidate : '';
+    const existingVote = defaultTarget
+      ? recognitionVotes.find(
+          (v) =>
+            v.target_uid.toUpperCase() === defaultTarget.toUpperCase() &&
+            v.recognizer_uid.toUpperCase() === currentProfile.universal_id.toUpperCase()
+        )
+      : undefined;
     setRecognitionModalLog(log);
     setRecognitionTargetUid(defaultTarget);
-    setRecognitionDirection('UPWARD');
-    setRecognitionComment('');
+    setRecognitionDirection(existingVote?.direction || 'UPWARD');
+    setRecognitionComment(existingVote?.comment || '');
   };
 
   const handleRecognitionSubmit = async (e: React.FormEvent) => {
@@ -674,7 +692,9 @@ export const ServiceLedgerView: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
                 {filteredLogs.map((log) => {
-                  const canRecognizeRow = hasReceivedServiceFrom(log.provider_uid);
+                  const canRecognizeRow =
+                    hasDealtWithParticipant(log.provider_uid) ||
+                    hasDealtWithParticipant(log.recipient_uid);
                   return (
                     <tr key={log.id} className="hover:bg-stone-50 dark:hover:bg-stone-900/40">
                       <td className="py-3 pe-3 font-mono-tabular whitespace-nowrap">
@@ -772,10 +792,10 @@ export const ServiceLedgerView: React.FC = () => {
                 {recognitionModalLog.service_type}
               </p>
               <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                Peer recognition is restricted strictly to recipients who received a logged service from the target member.
+                Recognize counterparties you have dealt with at least once. You can update or change your recognition anytime afterward.
               </p>
               <div className="flex items-center justify-between gap-2 pt-1">
-                <span>Select eligible service provider UID:</span>
+                <span>Select dealt counterparty UID:</span>
                 {recognitionTargetUid && (
                   <button
                     type="button"
@@ -786,7 +806,7 @@ export const ServiceLedgerView: React.FC = () => {
                     }}
                     className="text-[#B88B1E] dark:text-[#D4AF37] hover:underline font-medium"
                   >
-                    View {recognitionTargetUid} Profile
+                    View {recognitionTargetUid} Profile &amp; Pictures
                   </button>
                 )}
               </div>
@@ -799,7 +819,7 @@ export const ServiceLedgerView: React.FC = () => {
                   { role: 'Recipient', uid: recognitionModalLog.recipient_uid },
                 ].map((participant) => {
                   const isSelfParticipant = participant.uid === currentProfile.universal_id;
-                  const eligible = !isSelfParticipant && hasReceivedServiceFrom(participant.uid);
+                  const eligible = !isSelfParticipant && hasDealtWithParticipant(participant.uid);
                   const prof = profiles.find((p) => p.universal_id === participant.uid);
                   const selected = recognitionTargetUid === participant.uid;
                   return (
@@ -807,7 +827,16 @@ export const ServiceLedgerView: React.FC = () => {
                       key={`${participant.role}-${participant.uid}`}
                       type="button"
                       disabled={!eligible}
-                      onClick={() => setRecognitionTargetUid(participant.uid)}
+                      onClick={() => {
+                        setRecognitionTargetUid(participant.uid);
+                        const existingVote = recognitionVotes.find(
+                          (v) =>
+                            v.target_uid.toUpperCase() === participant.uid.toUpperCase() &&
+                            v.recognizer_uid.toUpperCase() === currentProfile.universal_id.toUpperCase()
+                        );
+                        setRecognitionDirection(existingVote?.direction || 'UPWARD');
+                        setRecognitionComment(existingVote?.comment || '');
+                      }}
                       className={`p-2.5 rounded-lg border text-start transition-colors ${
                         selected
                           ? 'border-[#B88B1E] dark:border-[#D4AF37] bg-[#B88B1E]/10 dark:bg-[#D4AF37]/10'
@@ -816,7 +845,7 @@ export const ServiceLedgerView: React.FC = () => {
                     >
                       <span className="block text-[11px] text-stone-500 dark:text-stone-400">
                         {participant.role}{' '}
-                        {isSelfParticipant ? '(You)' : !eligible ? '(Not Received From)' : ''}
+                        {isSelfParticipant ? '(You)' : !eligible ? '(No Dealing History)' : ''}
                       </span>
                       <span className="block font-medium text-stone-900 dark:text-stone-100 truncate">
                         {prof?.full_name || participant.uid}

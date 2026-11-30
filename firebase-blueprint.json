@@ -11,16 +11,36 @@
         "entity_type": { "type": "string", "enum": ["Individual", "Family", "Organization", "Governmental", "Charity / Vulnerable Entity"] },
         "country": { "type": "string", "maxLength": 80 },
         "city": { "type": "string", "maxLength": 80 },
-        "profile_image_url": { "type": "string", "maxLength": 512 },
+        "profile_image_url": { "type": "string", "maxLength": 45000 },
         "image_verified_status": { "type": "string", "enum": ["Pending", "Verified", "Flagged"] },
         "user_status": { "type": "string", "enum": ["Active", "Warning", "Frozen", "Blocked"] },
         "penalty_score": { "type": "number" },
         "carried_balance": { "type": "number" },
         "absent_period_days": { "type": "integer" },
         "last_active_at": { "type": "string", "maxLength": 64 },
+        "video_verified_at": { "type": "string", "maxLength": 64 },
+        "video_verified_by_uid": { "type": "string", "maxLength": 32 },
+        "video_call_room_url": { "type": "string", "maxLength": 512 },
         "created_at": { "type": "string", "maxLength": 64 }
       },
       "required": ["uid", "universal_id", "full_name", "entity_type", "profile_image_url", "image_verified_status", "user_status", "penalty_score", "carried_balance", "absent_period_days", "created_at"]
+    },
+    "ProfilePictureLog": {
+      "title": "ProfilePictureLog",
+      "description": "Immutable chronological picture history captured via real-time camera for identity inspection and video-call verification.",
+      "type": "object",
+      "properties": {
+        "user_uid": { "type": "string", "maxLength": 32 },
+        "auth_uid": { "type": "string", "maxLength": 128 },
+        "image_data": { "type": "string", "maxLength": 45000 },
+        "capture_source": { "type": "string", "enum": ["LIVE_CAMERA", "INITIAL_DEFAULT"] },
+        "verification_status": { "type": "string", "enum": ["Pending", "Verified", "Flagged"] },
+        "verified_by_uid": { "type": "string", "maxLength": 32 },
+        "video_call_ref": { "type": "string", "maxLength": 512 },
+        "note": { "type": "string", "maxLength": 300 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["user_uid", "auth_uid", "image_data", "capture_source", "verification_status", "created_at"]
     },
     "ProfilePrivate": {
       "title": "ProfilePrivate",
@@ -536,6 +556,10 @@
     "/profiles/{uid}": {
       "schema": { "$ref": "#/entities/Profile" },
       "description": "Public cooperative member profiles."
+    },
+    "/profile_pictures/{picId}": {
+      "schema": { "$ref": "#/entities/ProfilePictureLog" },
+      "description": "Chronological real-time camera picture log history for anti-fraud inspection and admin video verification."
     },
     "/profiles_private/{uid}": {
       "schema": { "$ref": "#/entities/ProfilePrivate" },
