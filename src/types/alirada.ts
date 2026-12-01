@@ -329,8 +329,8 @@ export interface Order {
   end_date?: string;
   google_map_link?: string;
   notes?: string;
-  order_status: 'Pending' | 'Confirmed' | 'Completed' | 'Rejected';
-  delivery_status: 'Awaiting' | 'Delivered' | 'Partially Delivered' | 'Rejected';
+  order_status: 'Pending' | 'Confirmed' | 'Completed' | 'Rejected' | 'Cancelled';
+  delivery_status: 'Awaiting' | 'Delivered' | 'Partially Delivered' | 'Rejected' | 'Cancelled';
   rejection_reason?: string;
   c2p_ref_code?: string;
   c2p_payment_link?: string;

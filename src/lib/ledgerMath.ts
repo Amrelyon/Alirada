@@ -108,14 +108,16 @@ export function computeUserLedgerMetrics(
       .reduce((acc, d) => acc + (Number(d.deducted_score) || 0), 0)
   );
 
-  // Exclude Rejected orders for buyer spend; credit seller strictly when Delivered & not Rejected
+  // Exclude Rejected/Cancelled orders for buyer spend; credit seller strictly when Delivered & not Rejected/Cancelled
   const ordersSpent = round2(
     orders
       .filter(
         (o) =>
           normUid(o.buyer_uid) === uidNorm &&
           o.order_status !== 'Rejected' &&
-          o.delivery_status !== 'Rejected'
+          o.order_status !== 'Cancelled' &&
+          o.delivery_status !== 'Rejected' &&
+          o.delivery_status !== 'Cancelled'
       )
       .reduce((acc, o) => acc + (Number(o.total_points) || 0), 0)
   );
@@ -126,6 +128,7 @@ export function computeUserLedgerMetrics(
         (o) =>
           normUid(o.seller_uid) === uidNorm &&
           o.order_status !== 'Rejected' &&
+          o.order_status !== 'Cancelled' &&
           o.delivery_status === 'Delivered'
       )
       .reduce((acc, o) => acc + (Number(o.total_points) || 0), 0)
@@ -133,7 +136,7 @@ export function computeUserLedgerMetrics(
 
   const investmentsOut = round2(
     investments
-      .filter((i) => normUid(i.investor_uid) === uidNorm && i.status !== 'Cancelled')
+      .filter((i) => normUid(i.investor_uid) === uidNorm && i.status === 'Active')
       .reduce((acc, i) => acc + (Number(i.invested_points) || 0), 0)
   );
 
@@ -302,7 +305,9 @@ export function computeUserLedgerMetrics(
 }
 
 export function computeListingDemandCount(listingId: string, orders: Order[]): number {
-  return orders.filter((o) => o.listing_id === listingId && o.order_status !== 'Rejected').length;
+  return orders.filter(
+    (o) => o.listing_id === listingId && o.order_status !== 'Rejected' && o.order_status !== 'Cancelled'
+  ).length;
 }
 
 export interface RecognitionSimilarityMatch {
@@ -752,6 +757,16 @@ export function buildPlatformInvestmentSeries(
 
 export interface UnifiedTransactionRecord {
   id: string;
+  rawId?: string;
+  recordType?:
+    | 'service_log'
+    | 'requested_servant'
+    | 'order'
+    | 'transaction_ref'
+    | 'batch_payment'
+    | 'point_exchange'
+    | 'investment'
+    | 'dividend';
   receipt_number: string;
   code: string;
   category: 'Service' | 'Deduction' | 'Order' | 'C2P' | 'P2P' | 'Batch' | 'Exchange' | 'Investment';
@@ -770,6 +785,11 @@ export interface UnifiedTransactionRecord {
   linked_order_number?: string;
   linked_listing_code?: string;
   linked_project_code?: string;
+  listingId?: string;
+  projectId?: string;
+  obligationStatus?: 'None' | 'HasObligations';
+  isUnfulfilled?: boolean;
+  isOrphanedListing?: boolean;
   delivery_number?: string;
   widget_name?: string;
   trigger_type?: string;
@@ -790,6 +810,8 @@ export interface UnifiedTransactionInput {
   transactionRefs: TransactionRef[];
   batchPayments: BatchPayment[];
   pointExchanges: PointExchange[];
+  listings?: { id: string; listing_code: string }[];
+  projects?: { id: string; project_code: string }[];
 }
 
 export function buildUidUnifiedTransactions(
@@ -801,6 +823,9 @@ export function buildUidUnifiedTransactions(
 
   const orderById = new Map(data.orders.map((o) => [o.id, o]));
   const deliveryByOrderId = new Map((data.deliveries || []).map((d) => [d.order_id, d]));
+  const listingIds = new Set((data.listings || []).map((l) => l.id));
+  const projectIds = new Set((data.projects || []).map((p) => p.id));
+  const hasListingsCatalog = Boolean(data.listings);
   const rows: UnifiedTransactionRecord[] = [];
 
   for (const l of data.serviceLogs) {
@@ -808,9 +833,12 @@ export function buildUidUnifiedTransactions(
     const confStatus = l.confirmation_status || 'Confirmed';
     const isConfirmed = confStatus === 'Confirmed';
     const isDisputed = confStatus === 'Disputed';
+    const isPendingConf = confStatus === 'Pending Confirmation';
     if (normUid(l.provider_uid) === normalized) {
       rows.push({
         id: `srv_p_${l.id}`,
+        rawId: l.id,
+        recordType: 'service_log',
         receipt_number: rcp,
         code: l.log_number,
         category: 'Service',
@@ -827,6 +855,8 @@ export function buildUidUnifiedTransactions(
         confirmed_at: l.confirmed_at,
         logged_date: l.logged_date,
         linked_project_code: l.project_context,
+        obligationStatus: isPendingConf ? 'HasObligations' : 'None',
+        isUnfulfilled: isPendingConf,
         evidence_link: l.evidence_link,
         google_map_link: l.google_map_link,
         notes: l.notes,
@@ -837,6 +867,8 @@ export function buildUidUnifiedTransactions(
     if (normUid(l.recipient_uid) === normalized) {
       rows.push({
         id: `srv_r_${l.id}`,
+        rawId: l.id,
+        recordType: 'service_log',
         receipt_number: rcp,
         code: l.log_number,
         category: 'Service',
@@ -853,6 +885,8 @@ export function buildUidUnifiedTransactions(
         confirmed_at: l.confirmed_at,
         logged_date: l.logged_date,
         linked_project_code: l.project_context,
+        obligationStatus: isPendingConf ? 'HasObligations' : 'None',
+        isUnfulfilled: isPendingConf,
         evidence_link: l.evidence_link,
         google_map_link: l.google_map_link,
         notes: l.notes,
@@ -867,6 +901,8 @@ export function buildUidUnifiedTransactions(
     if (normUid(d.requester_uid) === normalized) {
       rows.push({
         id: `ded_i_${d.id}`,
+        rawId: d.id,
+        recordType: 'requested_servant',
         receipt_number: rcp,
         code: d.request_number,
         category: 'Deduction',
@@ -881,6 +917,8 @@ export function buildUidUnifiedTransactions(
         confirmation_status: d.status,
         confirmed_by_uid: d.requester_uid,
         logged_date: d.logged_date,
+        obligationStatus: d.status === 'Disputed' ? 'HasObligations' : 'None',
+        isUnfulfilled: false,
         evidence_link: d.evidence_link,
         notes: d.notes,
         summary: `Requested servant deduction${d.related_service_log_id ? ` (${d.related_service_log_id})` : ''}`,
@@ -890,6 +928,8 @@ export function buildUidUnifiedTransactions(
     if (normUid(d.requested_servant_uid) === normalized) {
       rows.push({
         id: `ded_r_${d.id}`,
+        rawId: d.id,
+        recordType: 'requested_servant',
         receipt_number: rcp,
         code: d.request_number,
         category: 'Deduction',
@@ -904,6 +944,8 @@ export function buildUidUnifiedTransactions(
         confirmation_status: d.status,
         confirmed_by_uid: d.requester_uid,
         logged_date: d.logged_date,
+        obligationStatus: d.status === 'Disputed' ? 'HasObligations' : 'None',
+        isUnfulfilled: false,
         evidence_link: d.evidence_link,
         notes: d.notes,
         summary: d.status === 'Disputed' ? 'Servant deduction (Disputed)' : 'Servant deduction recorded',
@@ -913,7 +955,16 @@ export function buildUidUnifiedTransactions(
   }
 
   for (const o of data.orders) {
-    const isRejected = o.order_status === 'Rejected' || o.delivery_status === 'Rejected';
+    const isRejectedOrCancelled =
+      o.order_status === 'Rejected' ||
+      o.order_status === 'Cancelled' ||
+      o.delivery_status === 'Rejected' ||
+      o.delivery_status === 'Cancelled';
+    const isOrderUnfulfilled =
+      !isRejectedOrCancelled &&
+      o.order_status !== 'Completed' &&
+      (o.delivery_status === 'Awaiting' || o.delivery_status === 'Partially Delivered');
+    const isOrphaned = hasListingsCatalog && Boolean(o.listing_id) && !listingIds.has(o.listing_id);
     const deliv = deliveryByOrderId.get(o.id);
     const rcp = resolveReceiptNumber(o.receipt_number || deliv?.receipt_number, o.order_number);
     const confStatus =
@@ -921,11 +972,15 @@ export function buildUidUnifiedTransactions(
         ? `Confirmed by Receiver (${o.buyer_uid})`
         : o.delivery_status === 'Rejected'
           ? `Rejected by Receiver (${o.buyer_uid})`
-          : 'Awaiting Buyer Confirmation';
+          : o.order_status === 'Cancelled' || o.delivery_status === 'Cancelled'
+            ? 'Cancelled · Points Released'
+            : 'Awaiting Buyer Confirmation';
 
     if (normUid(o.buyer_uid) === normalized) {
       rows.push({
         id: `ord_b_${o.id}`,
+        rawId: o.id,
+        recordType: 'order',
         receipt_number: rcp,
         code: o.order_number,
         category: 'Order',
@@ -934,7 +989,7 @@ export function buildUidUnifiedTransactions(
         receiverUid: o.seller_uid,
         counterpartyUid: o.seller_uid,
         amount: o.total_points,
-        direction: isRejected ? 'Escrow' : '-',
+        direction: isRejectedOrCancelled ? 'Escrow' : '-',
         status: `${o.order_status} · ${o.delivery_status}`,
         payment_model: o.payment_model,
         confirmation_status: confStatus,
@@ -943,19 +998,25 @@ export function buildUidUnifiedTransactions(
         logged_date: o.order_date,
         linked_order_number: o.order_number,
         linked_listing_code: o.listing_code,
+        listingId: o.listing_id,
+        obligationStatus: o.obligation_status,
+        isUnfulfilled: isOrderUnfulfilled,
+        isOrphanedListing: isOrphaned,
         delivery_number: deliv?.delivery_number,
         trigger_type: o.trigger_type,
         trigger_payload: o.trigger_payload,
         evidence_link: deliv?.delivery_evidence,
         google_map_link: o.google_map_link,
         notes: o.notes || deliv?.notes,
-        summary: `Order ${o.listing_code} × ${o.quantity}${o.c2p_ref_code ? ` · Ref ${o.c2p_ref_code}` : ''}`,
+        summary: `Order ${o.listing_code} × ${o.quantity}${o.c2p_ref_code ? ` · Ref ${o.c2p_ref_code}` : ''}${isOrphaned ? ` · Orphaned listing_id: ${o.listing_id}` : ''}`,
         created_at: o.created_at,
       });
     }
     if (normUid(o.seller_uid) === normalized) {
       rows.push({
         id: `ord_s_${o.id}`,
+        rawId: o.id,
+        recordType: 'order',
         receipt_number: rcp,
         code: o.order_number,
         category: 'Order',
@@ -964,7 +1025,7 @@ export function buildUidUnifiedTransactions(
         receiverUid: o.seller_uid,
         counterpartyUid: o.buyer_uid,
         amount: o.total_points,
-        direction: !isRejected && o.delivery_status === 'Delivered' ? '+' : 'Escrow',
+        direction: !isRejectedOrCancelled && o.delivery_status === 'Delivered' ? '+' : 'Escrow',
         status: `${o.order_status} · ${o.delivery_status}`,
         payment_model: o.payment_model,
         confirmation_status: confStatus,
@@ -973,13 +1034,17 @@ export function buildUidUnifiedTransactions(
         logged_date: o.order_date,
         linked_order_number: o.order_number,
         linked_listing_code: o.listing_code,
+        listingId: o.listing_id,
+        obligationStatus: o.obligation_status,
+        isUnfulfilled: isOrderUnfulfilled,
+        isOrphanedListing: isOrphaned,
         delivery_number: deliv?.delivery_number,
         trigger_type: o.trigger_type,
         trigger_payload: o.trigger_payload,
         evidence_link: deliv?.delivery_evidence,
         google_map_link: o.google_map_link,
         notes: o.notes || deliv?.notes,
-        summary: `Sale ${o.listing_code} × ${o.quantity}${o.c2p_ref_code ? ` · Ref ${o.c2p_ref_code}` : ''}`,
+        summary: `Sale ${o.listing_code} × ${o.quantity}${o.c2p_ref_code ? ` · Ref ${o.c2p_ref_code}` : ''}${isOrphaned ? ` · Orphaned listing_id: ${o.listing_id}` : ''}`,
         created_at: o.created_at,
       });
     }
@@ -988,6 +1053,7 @@ export function buildUidUnifiedTransactions(
   for (const r of data.transactionRefs) {
     if (r.ref_type === 'P2P') {
       const rcp = resolveReceiptNumber(r.receipt_number, r.ref_code);
+      const isPendingP2P = r.status === 'Pending' && !r.is_deactivated;
       const confStatus =
         r.status === 'Confirmed'
           ? `Confirmed by Receiver (${r.counterparty_uid || 'Counterparty'})`
@@ -995,6 +1061,8 @@ export function buildUidUnifiedTransactions(
       if (normUid(r.issuer_uid) === normalized) {
         rows.push({
           id: `ref_i_${r.id}`,
+          rawId: r.id,
+          recordType: 'transaction_ref',
           receipt_number: rcp,
           code: r.ref_code,
           category: 'P2P',
@@ -1010,6 +1078,8 @@ export function buildUidUnifiedTransactions(
           confirmed_by_uid: r.status === 'Confirmed' ? r.counterparty_uid : undefined,
           confirmed_at: r.confirmed_at,
           linked_listing_code: r.linked_listing_code,
+          obligationStatus: r.obligation_status,
+          isUnfulfilled: isPendingP2P,
           widget_name: r.widget_name,
           trigger_type: r.trigger_type,
           trigger_payload: r.trigger_payload,
@@ -1021,6 +1091,8 @@ export function buildUidUnifiedTransactions(
       if (normUid(r.counterparty_uid) === normalized) {
         rows.push({
           id: `ref_c_${r.id}`,
+          rawId: r.id,
+          recordType: 'transaction_ref',
           receipt_number: rcp,
           code: r.ref_code,
           category: 'P2P',
@@ -1036,6 +1108,8 @@ export function buildUidUnifiedTransactions(
           confirmed_by_uid: r.status === 'Confirmed' ? r.counterparty_uid : undefined,
           confirmed_at: r.confirmed_at,
           linked_listing_code: r.linked_listing_code,
+          obligationStatus: r.obligation_status,
+          isUnfulfilled: isPendingP2P,
           widget_name: r.widget_name,
           trigger_type: r.trigger_type,
           trigger_payload: r.trigger_payload,
@@ -1044,143 +1118,172 @@ export function buildUidUnifiedTransactions(
           created_at: r.confirmed_at || r.created_at,
         });
       }
-    } else {
-      const settlements = r.c2p_settlements || [];
-      if (settlements.length > 0) {
-        settlements.forEach((s, idx) => {
-          const linkedOrd =
-            (s.order_id ? orderById.get(s.order_id) : undefined) ||
-            (!s.order_id && r.linked_order_id ? orderById.get(r.linked_order_id) : undefined) ||
-            (!s.order_id
-              ? data.orders.find(
-                  (o) =>
-                    o.c2p_ref_code === r.ref_code &&
-                    normUid(o.buyer_uid) === normUid(s.payer_uid) &&
-                    Math.abs((Number(o.total_points) || 0) - (Number(s.points_amount) || 0)) < 0.01
-                )
-              : undefined);
-          const rcp = resolveReceiptNumber(
-            s.receipt_number || linkedOrd?.receipt_number || r.receipt_number,
-            r.ref_code,
-            `S${idx + 1}`
-          );
-          if (normUid(r.issuer_uid) === normalized) {
-            rows.push({
-              id: `c2p_i_${r.id}_${idx}`,
-              receipt_number: rcp,
-              code: r.ref_code,
-              category: 'C2P',
-              role: 'Receiver / Counterparty',
-              issuerUid: s.payer_uid,
-              receiverUid: r.issuer_uid,
-              counterpartyUid: s.payer_uid,
-              amount: s.points_amount,
-              direction: linkedOrd ? 'Escrow' : '+',
-              status: linkedOrd
-                ? `Via ${linkedOrd.order_number} · ${linkedOrd.delivery_status}`
-                : `${r.status} · Settlement #${idx + 1}`,
-              payment_model: r.payment_model,
-              confirmation_status: linkedOrd ? linkedOrd.delivery_status : 'Settled by Payer',
-              confirmed_by_uid: r.issuer_uid,
-              confirmed_at: s.paid_at,
-              linked_order_number: linkedOrd?.order_number,
-              linked_listing_code: r.linked_listing_code,
-              widget_name: r.widget_name,
-              trigger_type: r.trigger_type,
-              trigger_payload: r.trigger_payload,
-              notes: r.description,
-              summary: `${r.widget_name || 'C2P Widget'}${linkedOrd ? ` · Counted under ${linkedOrd.order_number}` : ''}`,
-              created_at: s.paid_at,
-            });
-          }
-          if (normUid(s.payer_uid) === normalized) {
-            rows.push({
-              id: `c2p_p_${r.id}_${idx}`,
-              receipt_number: rcp,
-              code: r.ref_code,
-              category: 'C2P',
-              role: 'Issuer / Sender',
-              issuerUid: s.payer_uid,
-              receiverUid: r.issuer_uid,
-              counterpartyUid: r.issuer_uid,
-              amount: s.points_amount,
-              direction: linkedOrd ? 'Escrow' : '-',
-              status: linkedOrd ? `Via ${linkedOrd.order_number}` : `Paid · ${r.status}`,
-              payment_model: r.payment_model,
-              confirmation_status: linkedOrd ? linkedOrd.delivery_status : 'Settled by Payer',
-              confirmed_by_uid: r.issuer_uid,
-              confirmed_at: s.paid_at,
-              linked_order_number: linkedOrd?.order_number,
-              linked_listing_code: r.linked_listing_code,
-              widget_name: r.widget_name,
-              trigger_type: r.trigger_type,
-              trigger_payload: r.trigger_payload,
-              notes: r.description,
-              summary: `${r.widget_name || 'C2P Checkout'}${linkedOrd ? ` · Counted under ${linkedOrd.order_number}` : ''}`,
-              created_at: s.paid_at,
-            });
-          }
-        });
-      } else {
-        const linkedLegacyOrd =
-          (r.linked_order_id ? orderById.get(r.linked_order_id) : undefined) ||
-          data.orders.find((o) => o.c2p_ref_code === r.ref_code);
+    }
+  }
+
+  for (const r of data.transactionRefs.filter((x) => x.ref_type === 'C2P')) {
+    const settlements = r.c2p_settlements || [];
+    if (settlements.length > 0) {
+      settlements.forEach((s, idx) => {
+        const linkedOrd =
+          (s.order_id ? orderById.get(s.order_id) : undefined) ||
+          (!s.order_id && r.linked_order_id ? orderById.get(r.linked_order_id) : undefined) ||
+          (!s.order_id
+            ? data.orders.find(
+                (o) =>
+                  o.c2p_ref_code === r.ref_code &&
+                  normUid(o.buyer_uid) === normUid(s.payer_uid) &&
+                  Math.abs((Number(o.total_points) || 0) - (Number(s.points_amount) || 0)) < 0.01
+              )
+            : undefined);
         const rcp = resolveReceiptNumber(
-          r.receipt_number || linkedLegacyOrd?.receipt_number,
-          r.ref_code
+          s.receipt_number || linkedOrd?.receipt_number || r.receipt_number,
+          r.ref_code,
+          `S${idx + 1}`
+        );
+        const isUnfulfilledC2P = Boolean(
+          linkedOrd &&
+            linkedOrd.order_status !== 'Completed' &&
+            linkedOrd.order_status !== 'Rejected' &&
+            linkedOrd.order_status !== 'Cancelled' &&
+            (linkedOrd.delivery_status === 'Awaiting' || linkedOrd.delivery_status === 'Partially Delivered')
         );
         if (normUid(r.issuer_uid) === normalized) {
           rows.push({
-            id: `c2p_open_${r.id}`,
+            id: `c2p_i_${r.id}_${idx}`,
+            rawId: r.id,
+            recordType: 'transaction_ref',
             receipt_number: rcp,
             code: r.ref_code,
             category: 'C2P',
             role: 'Receiver / Counterparty',
-            issuerUid: r.counterparty_uid || 'ANY PAYER',
+            issuerUid: s.payer_uid,
             receiverUid: r.issuer_uid,
-            counterpartyUid: r.counterparty_uid || 'ANY PAYER',
-            amount: r.points_amount,
-            direction: r.status === 'Confirmed' && !linkedLegacyOrd ? '+' : 'Escrow',
-            status: linkedLegacyOrd ? `Via ${linkedLegacyOrd.order_number}` : r.status,
+            counterpartyUid: s.payer_uid,
+            amount: s.points_amount,
+            direction: linkedOrd ? 'Escrow' : '+',
+            status: linkedOrd
+              ? `Via ${linkedOrd.order_number} · ${linkedOrd.delivery_status}`
+              : `${r.status} · Settlement #${idx + 1}`,
             payment_model: r.payment_model,
-            confirmation_status: r.status,
-            confirmed_at: r.confirmed_at,
-            linked_order_number: linkedLegacyOrd?.order_number,
+            confirmation_status: linkedOrd ? linkedOrd.delivery_status : 'Settled by Payer',
+            confirmed_by_uid: r.issuer_uid,
+            confirmed_at: s.paid_at,
+            linked_order_number: linkedOrd?.order_number,
             linked_listing_code: r.linked_listing_code,
+            listingId: linkedOrd?.listing_id,
+            obligationStatus: isUnfulfilledC2P ? 'HasObligations' : 'None',
+            isUnfulfilled: isUnfulfilledC2P,
             widget_name: r.widget_name,
             trigger_type: r.trigger_type,
             trigger_payload: r.trigger_payload,
             notes: r.description,
-            summary: r.widget_name || r.description || 'C2P Checkout Widget',
-            created_at: r.created_at,
+            summary: `${r.widget_name || 'C2P Widget'}${linkedOrd ? ` · Counted under ${linkedOrd.order_number}` : ''}`,
+            created_at: s.paid_at,
           });
         }
-        if (normUid(r.counterparty_uid) === normalized) {
+        if (normUid(s.payer_uid) === normalized) {
           rows.push({
-            id: `c2p_pay_${r.id}`,
+            id: `c2p_p_${r.id}_${idx}`,
+            rawId: r.id,
+            recordType: 'transaction_ref',
             receipt_number: rcp,
             code: r.ref_code,
             category: 'C2P',
             role: 'Issuer / Sender',
-            issuerUid: r.counterparty_uid || normalized,
+            issuerUid: s.payer_uid,
             receiverUid: r.issuer_uid,
             counterpartyUid: r.issuer_uid,
-            amount: r.points_amount,
-            direction: r.status === 'Confirmed' && !linkedLegacyOrd ? '-' : 'Escrow',
-            status: linkedLegacyOrd ? `Via ${linkedLegacyOrd.order_number}` : r.status,
+            amount: s.points_amount,
+            direction: linkedOrd ? 'Escrow' : '-',
+            status: linkedOrd ? `Via ${linkedOrd.order_number}` : `Paid · ${r.status}`,
             payment_model: r.payment_model,
-            confirmation_status: r.status,
-            confirmed_at: r.confirmed_at,
-            linked_order_number: linkedLegacyOrd?.order_number,
+            confirmation_status: linkedOrd ? linkedOrd.delivery_status : 'Settled by Payer',
+            confirmed_by_uid: r.issuer_uid,
+            confirmed_at: s.paid_at,
+            linked_order_number: linkedOrd?.order_number,
             linked_listing_code: r.linked_listing_code,
+            listingId: linkedOrd?.listing_id,
+            obligationStatus: isUnfulfilledC2P ? 'HasObligations' : 'None',
+            isUnfulfilled: isUnfulfilledC2P,
             widget_name: r.widget_name,
             trigger_type: r.trigger_type,
             trigger_payload: r.trigger_payload,
             notes: r.description,
-            summary: r.widget_name || r.description || 'C2P Checkout',
-            created_at: r.confirmed_at || r.created_at,
+            summary: `${r.widget_name || 'C2P Checkout'}${linkedOrd ? ` · Counted under ${linkedOrd.order_number}` : ''}`,
+            created_at: s.paid_at,
           });
         }
+      });
+    } else {
+      const linkedLegacyOrd =
+        (r.linked_order_id ? orderById.get(r.linked_order_id) : undefined) ||
+        data.orders.find((o) => o.c2p_ref_code === r.ref_code);
+      const rcp = resolveReceiptNumber(
+        r.receipt_number || linkedLegacyOrd?.receipt_number,
+        r.ref_code
+      );
+      if (normUid(r.issuer_uid) === normalized) {
+        rows.push({
+          id: `c2p_open_${r.id}`,
+          rawId: r.id,
+          recordType: 'transaction_ref',
+          receipt_number: rcp,
+          code: r.ref_code,
+          category: 'C2P',
+          role: 'Receiver / Counterparty',
+          issuerUid: r.counterparty_uid || 'ANY PAYER',
+          receiverUid: r.issuer_uid,
+          counterpartyUid: r.counterparty_uid || 'ANY PAYER',
+          amount: r.points_amount,
+          direction: r.status === 'Confirmed' && !linkedLegacyOrd ? '+' : 'Escrow',
+          status: linkedLegacyOrd ? `Via ${linkedLegacyOrd.order_number}` : r.status,
+          payment_model: r.payment_model,
+          confirmation_status: r.status,
+          confirmed_at: r.confirmed_at,
+          linked_order_number: linkedLegacyOrd?.order_number,
+          linked_listing_code: r.linked_listing_code,
+          listingId: linkedLegacyOrd?.listing_id,
+          obligationStatus: r.obligation_status,
+          isUnfulfilled: false,
+          widget_name: r.widget_name,
+          trigger_type: r.trigger_type,
+          trigger_payload: r.trigger_payload,
+          notes: r.description,
+          summary: r.widget_name || r.description || 'C2P Checkout Widget',
+          created_at: r.created_at,
+        });
+      }
+      if (normUid(r.counterparty_uid) === normalized) {
+        rows.push({
+          id: `c2p_pay_${r.id}`,
+          rawId: r.id,
+          recordType: 'transaction_ref',
+          receipt_number: rcp,
+          code: r.ref_code,
+          category: 'C2P',
+          role: 'Issuer / Sender',
+          issuerUid: r.counterparty_uid || normalized,
+          receiverUid: r.issuer_uid,
+          counterpartyUid: r.issuer_uid,
+          amount: r.points_amount,
+          direction: r.status === 'Confirmed' && !linkedLegacyOrd ? '-' : 'Escrow',
+          status: linkedLegacyOrd ? `Via ${linkedLegacyOrd.order_number}` : r.status,
+          payment_model: r.payment_model,
+          confirmation_status: r.status,
+          confirmed_at: r.confirmed_at,
+          linked_order_number: linkedLegacyOrd?.order_number,
+          linked_listing_code: r.linked_listing_code,
+          listingId: linkedLegacyOrd?.listing_id,
+          obligationStatus: r.obligation_status,
+          isUnfulfilled: false,
+          widget_name: r.widget_name,
+          trigger_type: r.trigger_type,
+          trigger_payload: r.trigger_payload,
+          notes: r.description,
+          summary: r.widget_name || r.description || 'C2P Checkout',
+          created_at: r.confirmed_at || r.created_at,
+        });
       }
     }
   }
@@ -1193,6 +1296,8 @@ export function buildUidUnifiedTransactions(
     if (normUid(b.creator_uid) === normalized && b.send_count > 0) {
       rows.push({
         id: `bat_s_${b.id}`,
+        rawId: b.id,
+        recordType: 'batch_payment',
         receipt_number: rcp,
         code: b.batch_code,
         category: 'Batch',
@@ -1206,6 +1311,8 @@ export function buildUidUnifiedTransactions(
         payment_model: b.recurrence,
         confirmation_status: b.status,
         confirmed_at: b.last_sent_at,
+        obligationStatus: b.obligation_status,
+        isUnfulfilled: b.status === 'Scheduled',
         notes: b.notes,
         summary: isFeePool ? `Platform Fee Pool: ${b.batch_name}` : b.batch_name,
         created_at: b.last_sent_at || b.created_at,
@@ -1216,6 +1323,8 @@ export function buildUidUnifiedTransactions(
         if (normUid(rec.uid) === normalized) {
           rows.push({
             id: `bat_r_${b.id}_${idx}`,
+            rawId: b.id,
+            recordType: 'batch_payment',
             receipt_number: `${rcp}-${idx + 1}`,
             code: b.batch_code,
             category: 'Batch',
@@ -1229,6 +1338,8 @@ export function buildUidUnifiedTransactions(
             payment_model: b.recurrence,
             confirmation_status: b.status,
             confirmed_at: b.last_sent_at,
+            obligationStatus: b.obligation_status,
+            isUnfulfilled: false,
             notes: rec.note || b.notes,
             summary: `${b.batch_name}${rec.note ? ` · ${rec.note}` : ''}`,
             created_at: b.last_sent_at || b.created_at,
@@ -1242,6 +1353,7 @@ export function buildUidUnifiedTransactions(
     const rcp = resolveReceiptNumber(e.receipt_number, e.exchange_code);
     const sellerDeducted =
       e.status === 'Escrow Locked' || e.status === 'Proof Submitted' || e.status === 'Released';
+    const isUnfulfilledExc = e.status === 'Escrow Locked' || e.status === 'Proof Submitted';
     const confStatus =
       e.status === 'Released'
         ? `Cash Confirmed by Point Seller (${e.seller_uid})`
@@ -1251,6 +1363,8 @@ export function buildUidUnifiedTransactions(
     if (normUid(e.seller_uid) === normalized) {
       rows.push({
         id: `exc_s_${e.id}`,
+        rawId: e.id,
+        recordType: 'point_exchange',
         receipt_number: rcp,
         code: e.exchange_code,
         category: 'Exchange',
@@ -1264,6 +1378,8 @@ export function buildUidUnifiedTransactions(
         payment_model: `${e.cash_amount} ${e.currency}`,
         confirmation_status: confStatus,
         confirmed_by_uid: e.status === 'Released' ? e.seller_uid : undefined,
+        obligationStatus: e.obligation_status,
+        isUnfulfilled: isUnfulfilledExc,
         evidence_link: e.payment_proof,
         notes: e.notes,
         summary: `${e.points_requested} pts ↔ ${e.cash_amount} ${e.currency}`,
@@ -1273,6 +1389,8 @@ export function buildUidUnifiedTransactions(
     if (normUid(e.buyer_uid) === normalized) {
       rows.push({
         id: `exc_b_${e.id}`,
+        rawId: e.id,
+        recordType: 'point_exchange',
         receipt_number: rcp,
         code: e.exchange_code,
         category: 'Exchange',
@@ -1286,6 +1404,8 @@ export function buildUidUnifiedTransactions(
         payment_model: `${e.cash_amount} ${e.currency}`,
         confirmation_status: confStatus,
         confirmed_by_uid: e.status === 'Released' ? e.seller_uid : undefined,
+        obligationStatus: e.obligation_status,
+        isUnfulfilled: isUnfulfilledExc,
         evidence_link: e.payment_proof,
         notes: e.notes,
         summary: `${e.points_requested} pts ↔ ${e.cash_amount} ${e.currency}`,
@@ -1296,9 +1416,15 @@ export function buildUidUnifiedTransactions(
 
   for (const inv of data.investments) {
     const rcp = resolveReceiptNumber(inv.receipt_number, inv.investment_code);
+    const matchesProjectOrListing =
+      !data.projects && !data.listings
+        ? false
+        : !projectIds.has(inv.project_id || inv.listing_id) && !listingIds.has(inv.listing_id);
     if (normUid(inv.investor_uid) === normalized) {
       rows.push({
         id: `inv_${inv.id}`,
+        rawId: inv.id,
+        recordType: 'investment',
         receipt_number: rcp,
         code: inv.investment_code,
         category: 'Investment',
@@ -1307,19 +1433,30 @@ export function buildUidUnifiedTransactions(
         receiverUid: inv.project_code || inv.listing_code,
         counterpartyUid: inv.project_code || inv.listing_code,
         amount: inv.invested_points,
-        direction: inv.status === 'Cancelled' ? 'Escrow' : '-',
+        direction: inv.status === 'Active' ? '-' : 'Escrow',
         status: `${inv.status} (${inv.share_percentage}%)`,
         payment_model: 'Crowdfunding Share',
         confirmation_status: inv.status,
         linked_project_code: inv.project_code,
         linked_listing_code: inv.listing_code,
+        listingId: inv.listing_id,
+        projectId: inv.project_id || inv.listing_id,
+        obligationStatus: inv.obligation_status,
+        isUnfulfilled: inv.status === 'Active',
+        isOrphanedListing: matchesProjectOrListing,
         evidence_link: inv.budget_doc_link || inv.presentation_link,
-        summary: `Project investment · Principal locked`,
+        summary: inv.status === 'Returned'
+          ? `Project investment · Principal returned`
+          : inv.status === 'Cancelled'
+            ? `Project investment · Cancelled & refunded`
+            : `Project investment · Principal active`,
         created_at: inv.created_at,
       });
       if ((Number(inv.dividends_earned) || 0) > 0) {
         rows.push({
           id: `div_${inv.id}`,
+          rawId: inv.id,
+          recordType: 'dividend',
           receipt_number: `${rcp}-DIV`,
           code: inv.investment_code,
           category: 'Investment',
@@ -1334,11 +1471,390 @@ export function buildUidUnifiedTransactions(
           confirmation_status: 'Delivered Order Triggered',
           linked_project_code: inv.project_code,
           linked_listing_code: inv.listing_code,
+          listingId: inv.listing_id,
+          projectId: inv.project_id || inv.listing_id,
+          obligationStatus: 'None',
+          isUnfulfilled: false,
           summary: `Shareholder dividend payout (${inv.share_percentage}% share)`,
           created_at: inv.created_at,
         });
       }
     }
+  }
+
+  return rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
+}
+
+/**
+ * Canonical single-platform ledger builder: one clean row per issued service, order,
+ * payment ref settlement slice, batch run, exchange, or investment across the whole cooperative.
+ */
+export function buildAllUnifiedTransactions(
+  data: UnifiedTransactionInput
+): UnifiedTransactionRecord[] {
+  const orderById = new Map(data.orders.map((o) => [o.id, o]));
+  const deliveryByOrderId = new Map((data.deliveries || []).map((d) => [d.order_id, d]));
+  const listingIds = new Set((data.listings || []).map((l) => l.id));
+  const projectIds = new Set((data.projects || []).map((p) => p.id));
+  const hasListingsCatalog = Boolean(data.listings);
+  const rows: UnifiedTransactionRecord[] = [];
+
+  for (const l of data.serviceLogs) {
+    const rcp = resolveReceiptNumber(l.receipt_number, l.log_number);
+    const confStatus = l.confirmation_status || 'Confirmed';
+    const isPending = confStatus === 'Pending Confirmation';
+    rows.push({
+      id: `all_srv_${l.id}`,
+      rawId: l.id,
+      recordType: 'service_log',
+      receipt_number: rcp,
+      code: l.log_number,
+      category: 'Service',
+      role: 'Issuer / Sender',
+      issuerUid: l.provider_uid,
+      receiverUid: l.recipient_uid,
+      counterpartyUid: l.recipient_uid,
+      amount: l.final_score,
+      direction: confStatus === 'Confirmed' ? '+' : 'Escrow',
+      status: confStatus,
+      payment_model: 'Service Score (Hours × Hardship)',
+      confirmation_status: confStatus,
+      confirmed_by_uid: l.confirmed_by_uid || (confStatus === 'Confirmed' ? l.recipient_uid : undefined),
+      confirmed_at: l.confirmed_at,
+      logged_date: l.logged_date,
+      linked_project_code: l.project_context,
+      obligationStatus: isPending ? 'HasObligations' : 'None',
+      isUnfulfilled: isPending,
+      evidence_link: l.evidence_link,
+      google_map_link: l.google_map_link,
+      notes: l.notes,
+      summary: `${l.service_type} (${l.hours}h × H${l.hardship}) · ${confStatus}`,
+      created_at: l.created_at,
+    });
+  }
+
+  for (const d of data.deductionLogs) {
+    const rcp = resolveReceiptNumber(d.receipt_number, d.request_number);
+    rows.push({
+      id: `all_ded_${d.id}`,
+      rawId: d.id,
+      recordType: 'requested_servant',
+      receipt_number: rcp,
+      code: d.request_number,
+      category: 'Deduction',
+      role: 'Issuer / Sender',
+      issuerUid: d.requester_uid,
+      receiverUid: d.requested_servant_uid,
+      counterpartyUid: d.requested_servant_uid,
+      amount: d.deducted_score,
+      direction: d.status === 'Disputed' ? 'Escrow' : '-',
+      status: d.status,
+      payment_model: 'Requested Servant Deduction',
+      confirmation_status: d.status,
+      confirmed_by_uid: d.requester_uid,
+      logged_date: d.logged_date,
+      obligationStatus: d.status === 'Disputed' ? 'HasObligations' : 'None',
+      isUnfulfilled: false,
+      evidence_link: d.evidence_link,
+      notes: d.notes,
+      summary: `Requested servant deduction${d.related_service_log_id ? ` (${d.related_service_log_id})` : ''}`,
+      created_at: d.created_at,
+    });
+  }
+
+  for (const o of data.orders) {
+    const isRejectedOrCancelled =
+      o.order_status === 'Rejected' ||
+      o.order_status === 'Cancelled' ||
+      o.delivery_status === 'Rejected' ||
+      o.delivery_status === 'Cancelled';
+    const isUnfulfilled =
+      !isRejectedOrCancelled &&
+      o.order_status !== 'Completed' &&
+      (o.delivery_status === 'Awaiting' || o.delivery_status === 'Partially Delivered');
+    const isOrphaned = hasListingsCatalog && Boolean(o.listing_id) && !listingIds.has(o.listing_id);
+    const deliv = deliveryByOrderId.get(o.id);
+    const rcp = resolveReceiptNumber(o.receipt_number || deliv?.receipt_number, o.order_number);
+    const confStatus =
+      o.delivery_status === 'Delivered' || o.delivery_status === 'Partially Delivered'
+        ? `Confirmed by Receiver (${o.buyer_uid})`
+        : o.delivery_status === 'Rejected'
+          ? `Rejected by Receiver (${o.buyer_uid})`
+          : o.order_status === 'Cancelled' || o.delivery_status === 'Cancelled'
+            ? 'Cancelled · Points Released'
+            : 'Awaiting Buyer Confirmation';
+    rows.push({
+      id: `all_ord_${o.id}`,
+      rawId: o.id,
+      recordType: 'order',
+      receipt_number: rcp,
+      code: o.order_number,
+      category: 'Order',
+      role: 'Issuer / Sender',
+      issuerUid: o.buyer_uid,
+      receiverUid: o.seller_uid,
+      counterpartyUid: o.seller_uid,
+      amount: o.total_points,
+      direction: isRejectedOrCancelled ? 'Escrow' : o.delivery_status === 'Delivered' ? '+' : 'Escrow',
+      status: `${o.order_status} · ${o.delivery_status}`,
+      payment_model: o.payment_model,
+      confirmation_status: confStatus,
+      confirmed_by_uid: deliv?.receiver_uid || (o.delivery_status !== 'Awaiting' ? o.buyer_uid : undefined),
+      confirmed_at: deliv?.created_at,
+      logged_date: o.order_date,
+      linked_order_number: o.order_number,
+      linked_listing_code: o.listing_code,
+      listingId: o.listing_id,
+      obligationStatus: o.obligation_status,
+      isUnfulfilled,
+      isOrphanedListing: isOrphaned,
+      delivery_number: deliv?.delivery_number,
+      trigger_type: o.trigger_type,
+      trigger_payload: o.trigger_payload,
+      evidence_link: deliv?.delivery_evidence,
+      google_map_link: o.google_map_link,
+      notes: o.notes || deliv?.notes,
+      summary: `Order ${o.listing_code} × ${o.quantity}${o.c2p_ref_code ? ` · Ref ${o.c2p_ref_code}` : ''}${isOrphaned ? ` · Orphaned listing_id: ${o.listing_id}` : ''}`,
+      created_at: o.created_at,
+    });
+  }
+
+  for (const r of data.transactionRefs) {
+    if (r.ref_type === 'P2P') {
+      const rcp = resolveReceiptNumber(r.receipt_number, r.ref_code);
+      const isPending = r.status === 'Pending' && !r.is_deactivated;
+      rows.push({
+        id: `all_p2p_${r.id}`,
+        rawId: r.id,
+        recordType: 'transaction_ref',
+        receipt_number: rcp,
+        code: r.ref_code,
+        category: 'P2P',
+        role: 'Issuer / Sender',
+        issuerUid: r.issuer_uid,
+        receiverUid: r.counterparty_uid || 'OPEN',
+        counterpartyUid: r.counterparty_uid || 'OPEN',
+        amount: r.points_amount,
+        direction: r.status === 'Confirmed' ? '+' : 'Escrow',
+        status: r.status,
+        payment_model: r.payment_model,
+        confirmation_status:
+          r.status === 'Confirmed'
+            ? `Confirmed by Receiver (${r.counterparty_uid || 'Counterparty'})`
+            : r.status,
+        confirmed_by_uid: r.status === 'Confirmed' ? r.counterparty_uid : undefined,
+        confirmed_at: r.confirmed_at,
+        linked_listing_code: r.linked_listing_code,
+        obligationStatus: r.obligation_status,
+        isUnfulfilled: isPending,
+        widget_name: r.widget_name,
+        trigger_type: r.trigger_type,
+        trigger_payload: r.trigger_payload,
+        notes: r.description,
+        summary: r.description || `P2P Ref (${r.trigger_type})`,
+        created_at: r.confirmed_at || r.created_at,
+      });
+    } else {
+      const settlements = r.c2p_settlements || [];
+      if (settlements.length > 0) {
+        settlements.forEach((s, idx) => {
+          const linkedOrd =
+            (s.order_id ? orderById.get(s.order_id) : undefined) ||
+            (!s.order_id && r.linked_order_id ? orderById.get(r.linked_order_id) : undefined) ||
+            data.orders.find(
+              (o) =>
+                o.c2p_ref_code === r.ref_code &&
+                normUid(o.buyer_uid) === normUid(s.payer_uid) &&
+                Math.abs((Number(o.total_points) || 0) - (Number(s.points_amount) || 0)) < 0.01
+            );
+          const rcp = resolveReceiptNumber(
+            s.receipt_number || linkedOrd?.receipt_number || r.receipt_number,
+            r.ref_code,
+            `S${idx + 1}`
+          );
+          const isUnfulfilledC2P = Boolean(
+            linkedOrd &&
+              linkedOrd.order_status !== 'Completed' &&
+              linkedOrd.order_status !== 'Rejected' &&
+              linkedOrd.order_status !== 'Cancelled' &&
+              (linkedOrd.delivery_status === 'Awaiting' || linkedOrd.delivery_status === 'Partially Delivered')
+          );
+          rows.push({
+            id: `all_c2p_${r.id}_${idx}`,
+            rawId: r.id,
+            recordType: 'transaction_ref',
+            receipt_number: rcp,
+            code: r.ref_code,
+            category: 'C2P',
+            role: 'Issuer / Sender',
+            issuerUid: s.payer_uid,
+            receiverUid: r.issuer_uid,
+            counterpartyUid: r.issuer_uid,
+            amount: s.points_amount,
+            direction: linkedOrd ? 'Escrow' : '+',
+            status: linkedOrd
+              ? `Via ${linkedOrd.order_number} · ${linkedOrd.delivery_status}`
+              : `${r.status} · Settlement #${idx + 1}`,
+            payment_model: r.payment_model,
+            confirmation_status: linkedOrd ? linkedOrd.delivery_status : 'Settled by Payer',
+            confirmed_by_uid: r.issuer_uid,
+            confirmed_at: s.paid_at,
+            linked_order_number: linkedOrd?.order_number,
+            linked_listing_code: r.linked_listing_code,
+            listingId: linkedOrd?.listing_id,
+            obligationStatus: isUnfulfilledC2P ? 'HasObligations' : 'None',
+            isUnfulfilled: isUnfulfilledC2P,
+            widget_name: r.widget_name,
+            trigger_type: r.trigger_type,
+            trigger_payload: r.trigger_payload,
+            notes: r.description,
+            summary: `${r.widget_name || 'C2P Widget'}${linkedOrd ? ` · Counted under ${linkedOrd.order_number}` : ''}`,
+            created_at: s.paid_at,
+          });
+        });
+      } else {
+        const linkedLegacyOrd =
+          (r.linked_order_id ? orderById.get(r.linked_order_id) : undefined) ||
+          data.orders.find((o) => o.c2p_ref_code === r.ref_code);
+        const rcp = resolveReceiptNumber(
+          r.receipt_number || linkedLegacyOrd?.receipt_number,
+          r.ref_code
+        );
+        rows.push({
+          id: `all_c2p_open_${r.id}`,
+          rawId: r.id,
+          recordType: 'transaction_ref',
+          receipt_number: rcp,
+          code: r.ref_code,
+          category: 'C2P',
+          role: 'Receiver / Counterparty',
+          issuerUid: r.counterparty_uid || 'ANY PAYER',
+          receiverUid: r.issuer_uid,
+          counterpartyUid: r.counterparty_uid || 'ANY PAYER',
+          amount: r.points_amount,
+          direction: r.status === 'Confirmed' && !linkedLegacyOrd ? '+' : 'Escrow',
+          status: linkedLegacyOrd ? `Via ${linkedLegacyOrd.order_number}` : r.status,
+          payment_model: r.payment_model,
+          confirmation_status: r.status,
+          confirmed_at: r.confirmed_at,
+          linked_order_number: linkedLegacyOrd?.order_number,
+          linked_listing_code: r.linked_listing_code,
+          listingId: linkedLegacyOrd?.listing_id,
+          obligationStatus: r.obligation_status,
+          isUnfulfilled: false,
+          widget_name: r.widget_name,
+          trigger_type: r.trigger_type,
+          trigger_payload: r.trigger_payload,
+          notes: r.description,
+          summary: r.widget_name || r.description || 'C2P Checkout Widget',
+          created_at: r.created_at,
+        });
+      }
+    }
+  }
+
+  for (const b of data.batchPayments) {
+    const isFeePool = b.funding_source === 'PLATFORM_FEES';
+    const rcp = resolveReceiptNumber(b.receipt_number, b.batch_code);
+    const totalBatch =
+      b.recipients.reduce((acc, r) => acc + (Number(r.points) || 0), 0) * Math.max(1, b.send_count);
+    rows.push({
+      id: `all_bat_${b.id}`,
+      rawId: b.id,
+      recordType: 'batch_payment',
+      receipt_number: rcp,
+      code: b.batch_code,
+      category: 'Batch',
+      role: 'Issuer / Sender',
+      issuerUid: isFeePool ? 'PLATFORM-FEES' : b.creator_uid,
+      receiverUid: `${b.recipients.length} UIDs`,
+      counterpartyUid: b.recipients.map((r) => r.uid).join(', '),
+      amount: round2(totalBatch),
+      direction: b.send_count > 0 ? (isFeePool ? 'Escrow' : '-') : 'Escrow',
+      status: `${isFeePool ? 'Fee Pool · ' : ''}${b.status} (${b.send_count}×)`,
+      payment_model: b.recurrence,
+      confirmation_status: b.status,
+      confirmed_at: b.last_sent_at,
+      obligationStatus: b.obligation_status,
+      isUnfulfilled: b.status === 'Scheduled',
+      notes: b.notes,
+      summary: `${b.batch_name} → ${b.recipients.map((r) => `${r.uid}:${r.points}`).join(', ')}`,
+      created_at: b.last_sent_at || b.created_at,
+    });
+  }
+
+  for (const e of data.pointExchanges) {
+    const rcp = resolveReceiptNumber(e.receipt_number, e.exchange_code);
+    const isUnfulfilledExc = e.status === 'Escrow Locked' || e.status === 'Proof Submitted';
+    rows.push({
+      id: `all_exc_${e.id}`,
+      rawId: e.id,
+      recordType: 'point_exchange',
+      receipt_number: rcp,
+      code: e.exchange_code,
+      category: 'Exchange',
+      role: 'Issuer / Sender',
+      issuerUid: e.seller_uid,
+      receiverUid: e.buyer_uid || 'OPEN',
+      counterpartyUid: e.buyer_uid || 'OPEN',
+      amount: e.points_requested,
+      direction: e.status === 'Released' ? '+' : 'Escrow',
+      status: e.status,
+      payment_model: `${e.cash_amount} ${e.currency}`,
+      confirmation_status:
+        e.status === 'Released'
+          ? `Cash Confirmed by Point Seller (${e.seller_uid})`
+          : e.status === 'Proof Submitted'
+            ? 'Proof Submitted · Awaiting Seller Confirmation'
+            : e.status,
+      confirmed_by_uid: e.status === 'Released' ? e.seller_uid : undefined,
+      obligationStatus: e.obligation_status,
+      isUnfulfilled: isUnfulfilledExc,
+      evidence_link: e.payment_proof,
+      notes: e.notes,
+      summary: `${e.points_requested} pts ↔ ${e.cash_amount} ${e.currency}`,
+      created_at: e.created_at,
+    });
+  }
+
+  for (const inv of data.investments) {
+    const rcp = resolveReceiptNumber(inv.receipt_number, inv.investment_code);
+    const isOrphaned =
+      Boolean(data.projects || data.listings) &&
+      !projectIds.has(inv.project_id || inv.listing_id) &&
+      !listingIds.has(inv.listing_id);
+    rows.push({
+      id: `all_inv_${inv.id}`,
+      rawId: inv.id,
+      recordType: 'investment',
+      receipt_number: rcp,
+      code: inv.investment_code,
+      category: 'Investment',
+      role: 'Issuer / Sender',
+      issuerUid: inv.investor_uid,
+      receiverUid: inv.project_code || inv.listing_code,
+      counterpartyUid: inv.project_code || inv.listing_code,
+      amount: inv.invested_points,
+      direction: inv.status === 'Active' ? '-' : 'Escrow',
+      status: `${inv.status} (${inv.share_percentage}%)`,
+      payment_model: 'Crowdfunding Share',
+      confirmation_status: inv.status,
+      linked_project_code: inv.project_code,
+      linked_listing_code: inv.listing_code,
+      listingId: inv.listing_id,
+      projectId: inv.project_id || inv.listing_id,
+      obligationStatus: inv.obligation_status,
+      isUnfulfilled: inv.status === 'Active',
+      isOrphanedListing: isOrphaned,
+      evidence_link: inv.budget_doc_link || inv.presentation_link,
+      summary:
+        inv.status === 'Returned'
+          ? `Project investment · Principal returned (+${inv.dividends_earned} div)`
+          : inv.status === 'Cancelled'
+            ? `Project investment · Cancelled & refunded`
+            : `Project investment · Active (+${inv.dividends_earned} div)`,
+      created_at: inv.created_at,
+    });
   }
 
   return rows.sort((a, b) => b.created_at.localeCompare(a.created_at));
@@ -1351,66 +1867,27 @@ export function trackTransactionsByCodeOrReceipt(
   const q = queryStr.trim().toUpperCase();
   if (!q) return [];
 
-  const candidateUids = new Set<string>();
-  data.serviceLogs.forEach((l) => {
-    candidateUids.add(l.provider_uid);
-    candidateUids.add(l.recipient_uid);
+  return buildAllUnifiedTransactions(data).filter((row) => {
+    const haystack = [
+      row.receipt_number,
+      row.code,
+      row.linked_order_number,
+      row.linked_listing_code,
+      row.linked_project_code,
+      row.listingId,
+      row.projectId,
+      row.delivery_number,
+      row.issuerUid,
+      row.receiverUid,
+      row.widget_name,
+      row.notes,
+      row.summary,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toUpperCase();
+    return haystack.includes(q);
   });
-  data.deductionLogs.forEach((d) => {
-    candidateUids.add(d.requester_uid);
-    candidateUids.add(d.requested_servant_uid);
-  });
-  data.orders.forEach((o) => {
-    candidateUids.add(o.buyer_uid);
-    candidateUids.add(o.seller_uid);
-  });
-  data.investments.forEach((i) => candidateUids.add(i.investor_uid));
-  data.pointExchanges.forEach((e) => {
-    candidateUids.add(e.seller_uid);
-    if (e.buyer_uid) candidateUids.add(e.buyer_uid);
-  });
-  data.batchPayments.forEach((b) => {
-    candidateUids.add(b.creator_uid);
-    b.recipients.forEach((r) => candidateUids.add(r.uid));
-  });
-  data.transactionRefs.forEach((r) => {
-    candidateUids.add(r.issuer_uid);
-    if (r.counterparty_uid) candidateUids.add(r.counterparty_uid);
-    (r.c2p_settlements || []).forEach((s) => candidateUids.add(s.payer_uid));
-  });
-
-  const allRecords: UnifiedTransactionRecord[] = [];
-  const seenKeys = new Set<string>();
-
-  for (const uid of candidateUids) {
-    if (!uid) continue;
-    for (const row of buildUidUnifiedTransactions(uid, data)) {
-      const dedupeKey = `${row.receipt_number}|${row.code}|${row.issuerUid}|${row.receiverUid}|${row.category}|${row.direction}|${row.amount}`;
-      if (seenKeys.has(dedupeKey)) continue;
-      seenKeys.add(dedupeKey);
-
-      const haystack = [
-        row.receipt_number,
-        row.code,
-        row.linked_order_number,
-        row.linked_listing_code,
-        row.linked_project_code,
-        row.delivery_number,
-        row.issuerUid,
-        row.receiverUid,
-        row.widget_name,
-      ]
-        .filter(Boolean)
-        .join(' ')
-        .toUpperCase();
-
-      if (haystack.includes(q)) {
-        allRecords.push(row);
-      }
-    }
-  }
-
-  return allRecords.sort((a, b) => b.created_at.localeCompare(a.created_at));
 }
 
 export interface DealingGraphInput {

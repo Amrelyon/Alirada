@@ -106,6 +106,15 @@ export type AppSection =
   | 'guide'
   | 'admin';
 
+export interface LedgerPreset {
+  scope?: 'all' | 'uid';
+  uid?: string;
+  search?: string;
+  category?: string;
+  fulfillment?: 'ALL' | 'UNFULFILLED' | 'FULFILLED' | 'CANCELLED' | 'HAS_OBLIGATIONS' | 'ORPHANED';
+  nonce?: number;
+}
+
 interface ToastMessage {
   id: string;
   kind: 'success' | 'warning' | 'error';
@@ -262,6 +271,17 @@ interface AliradaContextValue {
     notes?: string;
     rejection_reason?: string;
   }) => Promise<boolean>;
+  cancelPendingOrder: (orderId: string, reason?: string) => Promise<boolean>;
+  settleOrCancelInvestment: (investmentId: string, nextStatus: 'Returned' | 'Cancelled') => Promise<boolean>;
+  adminResolveObligation: (
+    targetKind: 'order' | 'service_log' | 'transaction_ref' | 'point_exchange' | 'investment' | 'listing' | 'project',
+    id: string,
+    resolution: 'FULFILL' | 'CANCEL_AND_UNLOCK' | 'UNLOCK_ONLY',
+    note?: string
+  ) => Promise<boolean>;
+  ledgerPreset: LedgerPreset | null;
+  setLedgerPreset: React.Dispatch<React.SetStateAction<LedgerPreset | null>>;
+  openUnifiedLedger: (preset?: Omit<LedgerPreset, 'nonce'>) => void;
   investInProject: (project: Project, amountPoints: number) => Promise<boolean>;
   updateProjectInvestmentConfig: (
     projectId: string,
@@ -538,6 +558,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [authReady, setAuthReady] = useState(false);
 
   const [activeSection, setActiveSection] = useState<AppSection>('home');
+  const [ledgerPreset, setLedgerPreset] = useState<LedgerPreset | null>(null);
+  const openUnifiedLedger = (preset?: Omit<LedgerPreset, 'nonce'>) => {
+    setLedgerPreset({ ...(preset || {}), nonce: Date.now() });
+    setActiveSection('ledger');
+  };
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     if (typeof window !== 'undefined') {
       const param = new URLSearchParams(window.location.search).get('theme');
@@ -685,7 +710,20 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const [localExchanges, setLocalExchanges] = useState<PointExchange[]>(SEED_POINT_EXCHANGES);
 
   const [liveRefs, setLiveRefs] = useState<TransactionRef[]>([]);
-  const [localRefs, setLocalRefs] = useState<TransactionRef[]>(SEED_TRANSACTION_REFS);
+  const [localRefs, setLocalRefs] = useState<TransactionRef[]>(() => {
+    try {
+      const raw = typeof window !== 'undefined' ? localStorage.getItem('alirada_seed_ref_overrides') : null;
+      if (raw) {
+        const overrides = JSON.parse(raw) as Record<string, Partial<TransactionRef>>;
+        return SEED_TRANSACTION_REFS.map((r) =>
+          overrides[r.id] ? { ...r, ...overrides[r.id] } : r
+        );
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return SEED_TRANSACTION_REFS;
+  });
 
   const [liveBatches, setLiveBatches] = useState<BatchPayment[]>([]);
   const [localBatches, setLocalBatches] = useState<BatchPayment[]>(SEED_BATCH_PAYMENTS);
@@ -1053,7 +1091,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const createdIso =
         raw.createdAt && typeof (raw.createdAt as { toDate?: () => Date }).toDate === 'function'
           ? (raw.createdAt as { toDate: () => Date }).toDate().toISOString()
-          : (raw.created_at as string) || new Date().toISOString();
+          : (raw.created_at as string) || '1970-01-01T00:00:00.000Z';
       const updatedIso =
         raw.updatedAt && typeof (raw.updatedAt as { toDate?: () => Date }).toDate === 'function'
           ? (raw.updatedAt as { toDate: () => Date }).toDate().toISOString()
@@ -2843,6 +2881,81 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return order;
   };
 
+  const saveSeedRefOverride = (refId: string, patch: Partial<TransactionRef>) => {
+    if (!SEED_IDS.refs.has(refId) || typeof window === 'undefined') return;
+    try {
+      const raw = localStorage.getItem('alirada_seed_ref_overrides');
+      const map = raw ? (JSON.parse(raw) as Record<string, Partial<TransactionRef>>) : {};
+      map[refId] = { ...(map[refId] || {}), ...patch };
+      localStorage.setItem('alirada_seed_ref_overrides', JSON.stringify(map));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const recalculateListingObligation = async (
+    listingId: string,
+    overrideOrders?: Order[]
+  ): Promise<'None' | 'HasObligations'> => {
+    const sourceOrders = overrideOrders || orders;
+    const hasOpenOrders = sourceOrders.some(
+      (o) =>
+        o.listing_id === listingId &&
+        o.order_status !== 'Completed' &&
+        o.order_status !== 'Rejected' &&
+        o.order_status !== 'Cancelled' &&
+        o.delivery_status !== 'Delivered' &&
+        o.delivery_status !== 'Rejected' &&
+        o.delivery_status !== 'Cancelled'
+    );
+    const nextObligation: 'None' | 'HasObligations' = hasOpenOrders ? 'HasObligations' : 'None';
+    setLocalListings((prev) =>
+      prev.map((l) => (l.id === listingId ? { ...l, obligation_status: nextObligation } : l))
+    );
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.listings.has(listingId)) {
+      const existsInListings = listings.some((l) => l.id === listingId);
+      if (existsInListings) {
+        try {
+          await updateDoc(doc(db, 'listings', listingId), {
+            obligation_status: nextObligation,
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Non-fatal if listing was deleted (orphaned order)
+        }
+      }
+    }
+    return nextObligation;
+  };
+
+  const recalculateProjectObligation = async (
+    projectId: string,
+    overrideInvestments?: Investment[]
+  ): Promise<'None' | 'HasObligations'> => {
+    const sourceInvestments = overrideInvestments || investments;
+    const hasActiveInvs = sourceInvestments.some(
+      (i) => (i.project_id === projectId || i.listing_id === projectId) && i.status === 'Active'
+    );
+    const nextObligation: 'None' | 'HasObligations' = hasActiveInvs ? 'HasObligations' : 'None';
+    setLocalProjects((prev) =>
+      prev.map((p) => (p.id === projectId ? { ...p, obligation_status: nextObligation } : p))
+    );
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.projects.has(projectId)) {
+      const existsInProjects = projects.some((p) => p.id === projectId);
+      if (existsInProjects) {
+        try {
+          await updateDoc(doc(db, 'projects', projectId), {
+            obligation_status: nextObligation,
+            updatedAt: serverTimestamp(),
+          });
+        } catch {
+          // Non-fatal if project was deleted
+        }
+      }
+    }
+    return nextObligation;
+  };
+
   const confirmOrderDelivery: AliradaContextValue['confirmOrderDelivery'] = async ({
     order,
     status,
@@ -2854,8 +2967,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (
       order.order_status === 'Completed' ||
       order.order_status === 'Rejected' ||
+      order.order_status === 'Cancelled' ||
       order.delivery_status === 'Delivered' ||
-      order.delivery_status === 'Rejected'
+      order.delivery_status === 'Rejected' ||
+      order.delivery_status === 'Cancelled'
     ) {
       pushToast(
         'warning',
@@ -2869,6 +2984,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     const delId = makeId('del');
     const receiptNumber = order.receipt_number || generateReceiptNumber('RCP');
+    const nextObligation: 'None' | 'HasObligations' =
+      status === 'Partially Delivered' ? 'HasObligations' : 'None';
     const delRecord: Delivery = {
       id: delId,
       delivery_number: `DEL-${new Date().getFullYear()}-${String(deliveries.length + 101).padStart(4, '0')}`,
@@ -2881,7 +2998,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       delivery_status: status,
       notes: notes?.trim() || '',
       rejection_reason: rejection_reason?.trim() || '',
-      obligation_status: 'HasObligations',
+      obligation_status: nextObligation,
       created_at: new Date().toISOString(),
     };
     setLocalDeliveries((prev) => [delRecord, ...prev]);
@@ -2889,6 +3006,17 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const nextOrderStatus: Order['order_status'] =
       status === 'Delivered' ? 'Completed' : status === 'Rejected' ? 'Rejected' : 'Confirmed';
 
+    const nextOrders = orders.map((o) =>
+      o.id === order.id
+        ? {
+            ...o,
+            order_status: nextOrderStatus,
+            delivery_status: status,
+            obligation_status: nextObligation,
+            rejection_reason: rejection_reason || o.rejection_reason,
+          }
+        : o
+    );
     setLocalOrders((prev) =>
       prev.map((o) =>
         o.id === order.id
@@ -2896,6 +3024,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
               ...o,
               order_status: nextOrderStatus,
               delivery_status: status,
+              obligation_status: nextObligation,
               rejection_reason: rejection_reason || o.rejection_reason,
             }
           : o
@@ -2946,13 +3075,14 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           delivery_status: delRecord.delivery_status,
           notes: delRecord.notes || '',
           rejection_reason: delRecord.rejection_reason || '',
-          obligation_status: 'HasObligations',
+          obligation_status: nextObligation,
           createdAt: serverTimestamp(),
         });
         if (!SEED_IDS.orders.has(order.id)) {
           await updateDoc(doc(db, 'orders', order.id), {
             order_status: nextOrderStatus,
             delivery_status: status,
+            obligation_status: nextObligation,
             rejection_reason: rejection_reason || '',
             updatedAt: serverTimestamp(),
           });
@@ -2970,13 +3100,416 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     }
 
+    await recalculateListingObligation(order.listing_id, nextOrders);
+    if (order.c2p_ref_code) {
+      const stillOpenOnRef = nextOrders.some(
+        (o) =>
+          o.c2p_ref_code === order.c2p_ref_code &&
+          o.order_status !== 'Completed' &&
+          o.order_status !== 'Rejected' &&
+          o.order_status !== 'Cancelled' &&
+          o.delivery_status === 'Awaiting'
+      );
+      if (!stillOpenOnRef) {
+        setLocalRefs((prev) =>
+          prev.map((r) =>
+            r.ref_code === order.c2p_ref_code ? { ...r, obligation_status: 'None' } : r
+          )
+        );
+        saveSeedRefOverride(order.c2p_ref_code, { obligation_status: 'None' });
+        if (isLiveFirestore && firebaseUser && !SEED_IDS.refs.has(order.c2p_ref_code) && isAdmin) {
+          try {
+            await updateDoc(doc(db, 'transaction_refs', order.c2p_ref_code), {
+              obligation_status: 'None',
+              updatedAt: serverTimestamp(),
+            });
+          } catch {
+            // ignore non-fatal ref unlock failure
+          }
+        }
+      }
+    }
+
     pushToast(
       status === 'Rejected' ? 'warning' : 'success',
       status === 'Delivered'
-        ? `Delivery confirmed for ${order.order_number} (Receipt ${receiptNumber}). Seller settled & project dividends distributed.`
+        ? `Delivery confirmed for ${order.order_number} (Receipt ${receiptNumber}). Obligations unlocked & dividends distributed.`
         : `Order ${order.order_number} marked ${status}.`
     );
     return true;
+  };
+
+  const cancelPendingOrder: AliradaContextValue['cancelPendingOrder'] = async (orderId, reason) => {
+    if (!requireVerifiedAuth()) return false;
+    const ord = orders.find((o) => o.id === orderId);
+    if (!ord) return false;
+    const isParticipant =
+      ord.buyer_uid.toUpperCase() === currentProfile.universal_id.toUpperCase() ||
+      ord.seller_uid.toUpperCase() === currentProfile.universal_id.toUpperCase() ||
+      isAdmin;
+    if (!isParticipant) {
+      pushToast('error', 'Only the buyer, seller, or an administrator can cancel an awaiting order.');
+      return false;
+    }
+    if (
+      ord.delivery_status !== 'Awaiting' ||
+      ord.order_status === 'Completed' ||
+      ord.order_status === 'Rejected' ||
+      ord.order_status === 'Cancelled'
+    ) {
+      pushToast('warning', `Order ${ord.order_number} cannot be cancelled (${ord.order_status} · ${ord.delivery_status}).`);
+      return false;
+    }
+    const cleanReason =
+      reason?.trim() || `Cancelled cleanly by ${currentProfile.universal_id} before fulfillment`;
+    const nextOrders: Order[] = orders.map((o) =>
+      o.id === orderId
+        ? {
+            ...o,
+            order_status: 'Cancelled',
+            delivery_status: 'Cancelled',
+            obligation_status: 'None',
+            rejection_reason: cleanReason,
+          }
+        : o
+    );
+    setLocalOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              order_status: 'Cancelled',
+              delivery_status: 'Cancelled',
+              obligation_status: 'None',
+              rejection_reason: cleanReason,
+            }
+          : o
+      )
+    );
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.orders.has(orderId)) {
+      try {
+        await updateDoc(doc(db, 'orders', orderId), {
+          order_status: 'Cancelled',
+          delivery_status: 'Cancelled',
+          obligation_status: 'None',
+          rejection_reason: cleanReason,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
+      }
+    }
+    await recalculateListingObligation(ord.listing_id, nextOrders);
+    if (ord.c2p_ref_code) {
+      const stillOpenOnRef = nextOrders.some(
+        (o) =>
+          o.c2p_ref_code === ord.c2p_ref_code &&
+          o.order_status !== 'Completed' &&
+          o.order_status !== 'Rejected' &&
+          o.order_status !== 'Cancelled' &&
+          o.delivery_status === 'Awaiting'
+      );
+      if (!stillOpenOnRef) {
+        setLocalRefs((prev) =>
+          prev.map((r) =>
+            r.ref_code === ord.c2p_ref_code ? { ...r, obligation_status: 'None' } : r
+          )
+        );
+        saveSeedRefOverride(ord.c2p_ref_code, { obligation_status: 'None' });
+      }
+    }
+    pushToast(
+      'success',
+      `Pending order ${ord.order_number} cancelled, ${ord.total_points} pts released to buyer, and listing obligation unlocked.`
+    );
+    return true;
+  };
+
+  const settleOrCancelInvestment: AliradaContextValue['settleOrCancelInvestment'] = async (
+    investmentId,
+    nextStatus
+  ) => {
+    if (!requireVerifiedAuth()) return false;
+    const inv = investments.find((i) => i.id === investmentId);
+    if (!inv) return false;
+    const project = projects.find((p) => p.id === (inv.project_id || inv.listing_id));
+    const canAct =
+      isAdmin ||
+      (project &&
+        (project.owner_uid.toUpperCase() === currentProfile.universal_id.toUpperCase() ||
+          (project.elected_ceo_uid || '').toUpperCase() === currentProfile.universal_id.toUpperCase())) ||
+      (nextStatus === 'Cancelled' && inv.investor_uid.toUpperCase() === currentProfile.universal_id.toUpperCase());
+    if (!canAct) {
+      pushToast('error', 'Only the project steward/CEO or administrator can return or close this investment.');
+      return false;
+    }
+    const nextInvestments: Investment[] = investments.map((i) =>
+      i.id === investmentId ? { ...i, status: nextStatus, obligation_status: 'None' } : i
+    );
+    setLocalInvestments((prev) =>
+      prev.map((i) =>
+        i.id === investmentId ? { ...i, status: nextStatus, obligation_status: 'None' } : i
+      )
+    );
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.investments.has(investmentId)) {
+      try {
+        await updateDoc(doc(db, 'investments', investmentId), {
+          status: nextStatus,
+          obligation_status: 'None',
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `investments/${investmentId}`);
+      }
+    }
+    await recalculateProjectObligation(inv.project_id || inv.listing_id, nextInvestments);
+    pushToast(
+      'success',
+      `Investment ${inv.investment_code} (${inv.invested_points} pts) marked ${nextStatus} and obligation unlocked.`
+    );
+    return true;
+  };
+
+  const adminResolveObligation: AliradaContextValue['adminResolveObligation'] = async (
+    targetKind,
+    id,
+    resolution,
+    note
+  ) => {
+    if (!requireVerifiedAuth() || !isAdmin) {
+      pushToast('error', 'Administrator privilege required for forced obligation resolution.');
+      return false;
+    }
+    const adminNote = note?.trim() || `Resolved by Admin (${currentProfile.universal_id})`;
+
+    if (targetKind === 'order') {
+      const ord = orders.find((o) => o.id === id);
+      if (!ord) return false;
+      if (resolution === 'CANCEL_AND_UNLOCK') {
+        return cancelPendingOrder(id, adminNote);
+      }
+      const nextOrderStatus: Order['order_status'] =
+        resolution === 'FULFILL' ? 'Completed' : ord.order_status;
+      const nextDeliveryStatus: Order['delivery_status'] =
+        resolution === 'FULFILL' ? 'Delivered' : ord.delivery_status;
+      const nextOrders = orders.map((o) =>
+        o.id === id
+          ? {
+              ...o,
+              order_status: nextOrderStatus,
+              delivery_status: nextDeliveryStatus,
+              obligation_status: 'None' as const,
+            }
+          : o
+      );
+      setLocalOrders((prev) =>
+        prev.map((o) =>
+          o.id === id
+            ? {
+                ...o,
+                order_status: nextOrderStatus,
+                delivery_status: nextDeliveryStatus,
+                obligation_status: 'None',
+              }
+            : o
+        )
+      );
+      if (isLiveFirestore && firebaseUser && !SEED_IDS.orders.has(id)) {
+        try {
+          await updateDoc(doc(db, 'orders', id), {
+            order_status: nextOrderStatus,
+            delivery_status: nextDeliveryStatus,
+            obligation_status: 'None',
+            notes: ord.notes ? `${ord.notes} · [Admin]: ${adminNote}` : `[Admin]: ${adminNote}`,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `orders/${id}`);
+        }
+      }
+      await recalculateListingObligation(ord.listing_id, nextOrders);
+      pushToast('success', `Admin resolved ${ord.order_number} (${resolution}) and unlocked obligations.`);
+      return true;
+    }
+
+    if (targetKind === 'service_log') {
+      const log = serviceLogs.find((l) => l.id === id);
+      if (!log) return false;
+      const nextConf: ServiceLog['confirmation_status'] =
+        resolution === 'CANCEL_AND_UNLOCK' ? 'Disputed' : 'Confirmed';
+      const nowIso = new Date().toISOString();
+      setLocalServiceLogs((prev) =>
+        prev.map((l) =>
+          l.id === id
+            ? {
+                ...l,
+                confirmation_status: nextConf,
+                confirmed_by_uid: currentProfile.universal_id,
+                confirmed_at: nowIso,
+                notes: l.notes ? `${l.notes} · [Admin]: ${adminNote}` : `[Admin]: ${adminNote}`,
+              }
+            : l
+        )
+      );
+      if (isLiveFirestore && firebaseUser && !SEED_IDS.serviceLogs.has(id)) {
+        try {
+          await updateDoc(doc(db, 'service_logs', id), {
+            confirmation_status: nextConf,
+            confirmed_by_uid: currentProfile.universal_id,
+            confirmed_at: nowIso,
+            notes: log.notes ? `${log.notes} · [Admin]: ${adminNote}` : `[Admin]: ${adminNote}`,
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `service_logs/${id}`);
+        }
+      }
+      pushToast('success', `Admin marked service ${log.log_number} ${nextConf}.`);
+      return true;
+    }
+
+    if (targetKind === 'transaction_ref') {
+      const ref = transactionRefs.find((r) => r.id === id || r.ref_code === id);
+      if (!ref) return false;
+      const nextStatus: TransactionRef['status'] =
+        resolution === 'FULFILL'
+          ? 'Confirmed'
+          : resolution === 'CANCEL_AND_UNLOCK'
+            ? 'Cancelled'
+            : ref.status;
+      const isDeactivated = resolution === 'CANCEL_AND_UNLOCK' ? true : ref.is_deactivated;
+      const nowIso = new Date().toISOString();
+      const patch: Partial<TransactionRef> = {
+        status: nextStatus,
+        is_deactivated: isDeactivated,
+        obligation_status: 'None',
+        confirmed_at: resolution === 'FULFILL' ? nowIso : ref.confirmed_at,
+      };
+      setLocalRefs((prev) =>
+        prev.map((r) => (r.id === ref.id ? { ...r, ...patch } : r))
+      );
+      saveSeedRefOverride(ref.id, patch);
+      if (isLiveFirestore && firebaseUser && !SEED_IDS.refs.has(ref.id)) {
+        try {
+          await updateDoc(doc(db, 'transaction_refs', ref.id), {
+            ...patch,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `transaction_refs/${ref.id}`);
+        }
+      }
+      pushToast('success', `Admin updated ${ref.ref_code} (${resolution}) and unlocked obligation.`);
+      return true;
+    }
+
+    if (targetKind === 'point_exchange') {
+      const exc = pointExchanges.find((e) => e.id === id);
+      if (!exc) return false;
+      const nextStatus: PointExchange['status'] =
+        resolution === 'FULFILL'
+          ? 'Released'
+          : resolution === 'CANCEL_AND_UNLOCK'
+            ? 'Deactivated'
+            : exc.status;
+      const patch: Partial<PointExchange> = {
+        status: nextStatus,
+        is_deactivated: resolution === 'CANCEL_AND_UNLOCK' ? true : exc.is_deactivated,
+        obligation_status: 'None',
+      };
+      setLocalExchanges((prev) =>
+        prev.map((e) => (e.id === id ? { ...e, ...patch } : e))
+      );
+      if (isLiveFirestore && firebaseUser && !SEED_IDS.exchanges.has(id)) {
+        try {
+          await updateDoc(doc(db, 'point_exchanges', id), {
+            ...patch,
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `point_exchanges/${id}`);
+        }
+      }
+      pushToast('success', `Admin resolved exchange ${exc.exchange_code} (${nextStatus}).`);
+      return true;
+    }
+
+    if (targetKind === 'investment') {
+      const inv = investments.find((i) => i.id === id);
+      if (!inv) return false;
+      if (resolution === 'UNLOCK_ONLY') {
+        setLocalInvestments((prev) =>
+          prev.map((i) => (i.id === id ? { ...i, obligation_status: 'None' } : i))
+        );
+        if (isLiveFirestore && firebaseUser && !SEED_IDS.investments.has(id)) {
+          await updateDoc(doc(db, 'investments', id), {
+            obligation_status: 'None',
+            updatedAt: serverTimestamp(),
+          });
+        }
+        await recalculateProjectObligation(inv.project_id || inv.listing_id);
+        return true;
+      }
+      return settleOrCancelInvestment(id, resolution === 'FULFILL' ? 'Returned' : 'Cancelled');
+    }
+
+    if (targetKind === 'listing') {
+      if (resolution === 'CANCEL_AND_UNLOCK') {
+        const awaiting = orders.filter(
+          (o) =>
+            o.listing_id === id &&
+            o.delivery_status === 'Awaiting' &&
+            o.order_status !== 'Completed' &&
+            o.order_status !== 'Rejected' &&
+            o.order_status !== 'Cancelled'
+        );
+        for (const o of awaiting) {
+          await cancelPendingOrder(o.id, adminNote);
+        }
+      }
+      setLocalListings((prev) =>
+        prev.map((l) => (l.id === id ? { ...l, obligation_status: 'None' } : l))
+      );
+      if (isLiveFirestore && firebaseUser && !SEED_IDS.listings.has(id)) {
+        try {
+          await updateDoc(doc(db, 'listings', id), {
+            obligation_status: 'None',
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `listings/${id}`);
+        }
+      }
+      pushToast('success', `Listing ${id} obligations resolved & unlocked.`);
+      return true;
+    }
+
+    if (targetKind === 'project') {
+      if (resolution === 'CANCEL_AND_UNLOCK' || resolution === 'FULFILL') {
+        const activeInvs = investments.filter(
+          (i) => (i.project_id === id || i.listing_id === id) && i.status === 'Active'
+        );
+        for (const inv of activeInvs) {
+          await settleOrCancelInvestment(inv.id, resolution === 'FULFILL' ? 'Returned' : 'Cancelled');
+        }
+      }
+      setLocalProjects((prev) =>
+        prev.map((p) => (p.id === id ? { ...p, obligation_status: 'None' } : p))
+      );
+      if (isLiveFirestore && firebaseUser && !SEED_IDS.projects.has(id)) {
+        try {
+          await updateDoc(doc(db, 'projects', id), {
+            obligation_status: 'None',
+            updatedAt: serverTimestamp(),
+          });
+        } catch (err) {
+          handleFirestoreError(err, OperationType.UPDATE, `projects/${id}`);
+        }
+      }
+      pushToast('success', `Project ${id} obligations resolved & unlocked.`);
+      return true;
+    }
+
+    return false;
   };
 
   // Project Investments & Shareholder Reports
@@ -4041,6 +4574,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const nextStatus: TransactionRef['status'] = ref.ref_type === 'C2P' ? 'Open' : 'Confirmed';
     const nextPaymentsCount = (ref.payments_count || 0) + 1;
 
+    const nextObligation: 'None' | 'HasObligations' =
+      ref.ref_type === 'C2P' && createdOrder ? 'HasObligations' : 'None';
+
     setLocalRefs((prev) =>
       prev.map((r) =>
         r.ref_code === code
@@ -4056,11 +4592,24 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
               last_paid_by_uid: currentProfile.universal_id,
               c2p_settlements: nextSettlements,
               confirmed_at: confirmedAt,
-              obligation_status: 'HasObligations',
+              obligation_status: nextObligation,
             }
           : r
       )
     );
+    saveSeedRefOverride(code, {
+      counterparty_uid: currentProfile.universal_id,
+      counterparty_auth_uid: payerAuthUid,
+      participant_auth_uids: nextParticipants,
+      linked_order_id: createdOrder?.id || ref.linked_order_id,
+      payer_email: currentProfile.email || '',
+      status: nextStatus,
+      payments_count: nextPaymentsCount,
+      last_paid_by_uid: currentProfile.universal_id,
+      c2p_settlements: nextSettlements,
+      confirmed_at: confirmedAt,
+      obligation_status: nextObligation,
+    });
 
     if (isLiveFirestore && firebaseUser && !SEED_IDS.refs.has(code)) {
       try {
@@ -4075,7 +4624,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           last_paid_by_uid: currentProfile.universal_id,
           c2p_settlements: nextSettlements,
           confirmed_at: confirmedAt,
-          obligation_status: 'HasObligations',
+          obligation_status: nextObligation,
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
@@ -4181,16 +4730,33 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return false;
     }
     const isDeactivated = nextStatus === 'Deactivated' || nextStatus === 'Cancelled';
+    const hasAwaitingOrders = orders.some(
+      (o) =>
+        (o.c2p_ref_code === existing.ref_code || o.id === existing.linked_order_id) &&
+        o.order_status !== 'Completed' &&
+        o.order_status !== 'Rejected' &&
+        o.order_status !== 'Cancelled' &&
+        o.delivery_status === 'Awaiting'
+    );
+    const nextObligation: 'None' | 'HasObligations' = hasAwaitingOrders ? 'HasObligations' : 'None';
     setLocalRefs((prev) =>
       prev.map((r) =>
-        r.id === id ? { ...r, status: nextStatus, is_deactivated: isDeactivated } : r
+        r.id === id
+          ? { ...r, status: nextStatus, is_deactivated: isDeactivated, obligation_status: nextObligation }
+          : r
       )
     );
+    saveSeedRefOverride(id, {
+      status: nextStatus,
+      is_deactivated: isDeactivated,
+      obligation_status: nextObligation,
+    });
     if (isLiveFirestore && firebaseUser && !SEED_IDS.refs.has(id)) {
       try {
         await updateDoc(doc(db, 'transaction_refs', id), {
           status: nextStatus,
           is_deactivated: isDeactivated,
+          obligation_status: nextObligation,
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
@@ -4619,19 +5185,22 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return false;
     }
     setLocalExchanges((prev) =>
-      prev.map((e) => (e.id === exchangeId ? { ...e, status: 'Released' } : e))
+      prev.map((e) =>
+        e.id === exchangeId ? { ...e, status: 'Released', obligation_status: 'None' } : e
+      )
     );
     if (isLiveFirestore && firebaseUser && !SEED_IDS.exchanges.has(exchangeId)) {
       try {
         await updateDoc(doc(db, 'point_exchanges', exchangeId), {
           status: 'Released',
+          obligation_status: 'None',
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `point_exchanges/${exchangeId}`);
       }
     }
-    pushToast('success', 'Escrow released to buyer.');
+    pushToast('success', 'Escrow released to buyer and exchange obligation cleared.');
     return true;
   };
 
@@ -4652,7 +5221,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     setLocalExchanges((prev) =>
       prev.map((e) =>
-        e.id === exchangeId ? { ...e, status: 'Deactivated', is_deactivated: true } : e
+        e.id === exchangeId
+          ? { ...e, status: 'Deactivated', is_deactivated: true, obligation_status: 'None' }
+          : e
       )
     );
     if (isLiveFirestore && firebaseUser && !SEED_IDS.exchanges.has(exchangeId)) {
@@ -4660,6 +5231,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         await updateDoc(doc(db, 'point_exchanges', exchangeId), {
           status: 'Deactivated',
           is_deactivated: true,
+          obligation_status: 'None',
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
@@ -5798,6 +6370,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     try {
       localStorage.setItem('alirada_mock_cleared', 'true');
       localStorage.removeItem('alirada_activated_seed_listings');
+      localStorage.removeItem('alirada_seed_ref_overrides');
     } catch {
       // ignore storage errors
     }
@@ -5866,6 +6439,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         systemConfig,
         activeSection,
         setActiveSection,
+        ledgerPreset,
+        setLedgerPreset,
+        openUnifiedLedger,
         theme,
         setTheme,
         toggleTheme,
@@ -5910,6 +6486,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         activateListingForOrders,
         placeOrder,
         confirmOrderDelivery,
+        cancelPendingOrder,
+        settleOrCancelInvestment,
+        adminResolveObligation,
         investInProject,
         updateProjectInvestmentConfig,
         submitProjectInvestmentReport,

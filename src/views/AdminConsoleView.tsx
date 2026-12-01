@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Archive,
   Award,
   BookOpen,
@@ -10,20 +11,25 @@ import {
   ExternalLink,
   Gavel,
   HeartHandshake,
+  Layers,
   Lock,
   Mail,
   MessageSquare,
+  Pause,
+  Play,
+  Receipt,
   Send,
   Settings,
   ShieldAlert,
   ShieldCheck,
   Trash2,
+  Unlock,
   UserPlus,
   Video,
   XCircle,
 } from 'lucide-react';
 import { ROOT_ADMIN_EMAIL, useAlirada } from '../context/AliradaContext';
-import { computeAllRecognitionFraudAlerts } from '../lib/ledgerMath';
+import { computeAllRecognitionFraudAlerts, resolveReceiptNumber } from '../lib/ledgerMath';
 import { normalizeMediaImageUrl, sanitizeExternalLink } from '../lib/mediaUtils';
 import { AdminFeePoolTransferCard } from '../components/AdminFeePoolTransferCard';
 import { AdminProjectStandardsCard } from '../components/AdminProjectStandardsCard';
@@ -52,6 +58,15 @@ export const AdminConsoleView: React.FC = () => {
     recognitionVotes,
     userReports,
     directMessages,
+    serviceLogs,
+    orders,
+    listings,
+    projects,
+    investments,
+    transactionRefs,
+    pointExchanges,
+    paymentWidgets,
+    widgetTargetConfigs,
     systemConfig,
     updateSystemConfig,
     applyAdminDiscipline,
@@ -67,6 +82,18 @@ export const AdminConsoleView: React.FC = () => {
     deleteMockData,
     sendDirectMessage,
     setInspectedUid,
+    openUnifiedLedger,
+    adminResolveObligation,
+    deactivateListing,
+    deleteListing,
+    updateProjectInvestmentConfig,
+    deactivateTransactionRef,
+    deleteTransactionRef,
+    deactivatePaymentWidget,
+    deletePaymentWidget,
+    deactivateWidgetTargetConfig,
+    deleteWidgetTargetConfig,
+    deactivatePointExchange,
   } = useAlirada();
 
   const [adminTab, setAdminTab] = useState<'operations' | 'fraud' | 'oversight' | 'guide'>('operations');
@@ -121,10 +148,70 @@ export const AdminConsoleView: React.FC = () => {
   const [verifyNote, setVerifyNote] = useState('');
   const [showAdminCameraPreview, setShowAdminCameraPreview] = useState(false);
 
+  // Obligation & Content Control & Participation Roster state
+  const [obligationFilter, setObligationFilter] = useState<
+    'ALL' | 'ORPHANED' | 'ORDERS' | 'STALE_LOCKS' | 'EXCHANGES' | 'REFS' | 'SERVICES' | 'INVESTMENTS'
+  >('ALL');
+  const [contentModTab, setContentModTab] = useState<
+    'listings' | 'projects' | 'widgets' | 'business_configs' | 'refs' | 'exchanges'
+  >('listings');
+  const [contentModSearch, setContentModSearch] = useState('');
+  const [rosterSearch, setRosterSearch] = useState('');
+  const [rosterFilter, setRosterFilter] = useState<'all' | 'flagged' | 'with_obligations'>('all');
+
   const recognitionFraudAlerts = useMemo(
     () => computeAllRecognitionFraudAlerts(recognitionVotes),
     [recognitionVotes]
   );
+
+  const obligationDesk = useMemo(() => {
+    const listingIdSet = new Set(listings.map((l) => l.id));
+    const projectIdSet = new Set(projects.map((p) => p.id));
+
+    const pendingOrders = orders.filter(
+      (o) =>
+        o.delivery_status === 'Awaiting' &&
+        o.order_status !== 'Cancelled' &&
+        o.order_status !== 'Rejected'
+    );
+    const orphanedOrders = pendingOrders.filter((o) => !listingIdSet.has(o.listing_id));
+    const pendingServices = serviceLogs.filter(
+      (s) => s.confirmation_status === 'Pending Confirmation'
+    );
+    const openRefs = transactionRefs.filter(
+      (r) =>
+        r.status === 'Pending' ||
+        r.status === 'Open' ||
+        r.obligation_status === 'HasObligations'
+    );
+    const openExchanges = pointExchanges.filter(
+      (e) => e.status === 'Escrow Locked' || e.status === 'Proof Submitted'
+    );
+    const activeInvestments = investments.filter((i) => i.status === 'Active');
+    const lockedListings = listings.filter((l) => l.obligation_status === 'HasObligations');
+    const lockedProjects = projects.filter((p) => p.obligation_status === 'HasObligations');
+
+    const totalUnresolved =
+      pendingOrders.length +
+      pendingServices.length +
+      openRefs.length +
+      openExchanges.length +
+      activeInvestments.length;
+
+    return {
+      listingIdSet,
+      projectIdSet,
+      pendingOrders,
+      orphanedOrders,
+      pendingServices,
+      openRefs,
+      openExchanges,
+      activeInvestments,
+      lockedListings,
+      lockedProjects,
+      totalUnresolved,
+    };
+  }, [listings, projects, orders, serviceLogs, transactionRefs, pointExchanges, investments]);
 
   const openFraudCount = useMemo(() => {
     const openReports = userReports.filter((r) => r.status === 'Open').length;
@@ -297,6 +384,11 @@ export const AdminConsoleView: React.FC = () => {
         >
           <Settings className="w-3.5 h-3.5" />
           Operations &amp; Economy
+          {obligationDesk.orphanedOrders.length > 0 && (
+            <span className="px-1.5 py-0.5 rounded bg-amber-600 text-white text-[10px] font-mono-tabular">
+              {obligationDesk.orphanedOrders.length} orphan
+            </span>
+          )}
         </button>
         <button
           type="button"
@@ -786,6 +878,1031 @@ export const AdminConsoleView: React.FC = () => {
 
           {/* Collected Platform Fees Pool Batch Transfer (Single / Multi Account · % or Points · Save Templates) */}
           <AdminFeePoolTransferCard />
+
+          {/* 1. Pending Obligations, Unfulfilled Payments & Orphaned listing_id Resolution Queue */}
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4 text-xs">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                  Admin Obligations, Unfulfilled Payments &amp; Orphaned Trace Queue ({obligationDesk.totalUnresolved} active)
+                </h2>
+                <p className="text-stone-500 dark:text-stone-400">
+                  Resolve stuck pending orders, orphaned <code className="font-mono-tabular">listing_id</code> traces, stale <code className="font-mono-tabular">HasObligations</code> locks blocking closure/deletion, open P2P/C2P refs, escrow swaps, and investments.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => openUnifiedLedger({ fulfillment: 'UNFULFILLED' })}
+                className="px-3 py-1.5 rounded-lg border border-[#B88B1E]/50 text-[#B88B1E] dark:text-[#D4AF37] font-semibold inline-flex items-center gap-1.5 self-start hover:bg-[#B88B1E]/10"
+              >
+                <Receipt className="w-3.5 h-3.5" /> Open Unfulfilled in Unified Ledger →
+              </button>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['ALL', `All Queues (${obligationDesk.totalUnresolved})`],
+                  ['ORPHANED', `Orphaned listing_id (${obligationDesk.orphanedOrders.length})`],
+                  ['ORDERS', `Pending Orders (${obligationDesk.pendingOrders.length})`],
+                  [
+                    'STALE_LOCKS',
+                    `Locked Listings/Projects (${obligationDesk.lockedListings.length + obligationDesk.lockedProjects.length})`,
+                  ],
+                  ['REFS', `Open P2P / C2P (${obligationDesk.openRefs.length})`],
+                  ['EXCHANGES', `Escrowed Swaps (${obligationDesk.openExchanges.length})`],
+                  ['SERVICES', `Pending Services (${obligationDesk.pendingServices.length})`],
+                  ['INVESTMENTS', `Active Investments (${obligationDesk.activeInvestments.length})`],
+                ] as const
+              ).map(([fid, label]) => (
+                <button
+                  key={fid}
+                  type="button"
+                  onClick={() => setObligationFilter(fid)}
+                  className={`px-2.5 py-1 rounded-md border font-medium transition-colors ${
+                    obligationFilter === fid
+                      ? 'border-[#B88B1E] bg-[#B88B1E]/15 text-[#B88B1E] dark:text-[#D4AF37]'
+                      : 'border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="space-y-2.5 max-h-[460px] overflow-y-auto pe-1">
+              {/* Pending & Orphaned Orders */}
+              {(obligationFilter === 'ALL' ||
+                obligationFilter === 'ORDERS' ||
+                obligationFilter === 'ORPHANED') &&
+                (obligationFilter === 'ORPHANED'
+                  ? obligationDesk.orphanedOrders
+                  : obligationDesk.pendingOrders
+                ).map((o) => {
+                  const isOrphan = !obligationDesk.listingIdSet.has(o.listing_id);
+                  const rcp = resolveReceiptNumber(o.receipt_number, o.order_number);
+                  return (
+                    <div
+                      key={`adm_ord_${o.id}`}
+                      className={`p-3 rounded-lg border flex flex-col md:flex-row md:items-center justify-between gap-2 ${
+                        isOrphan
+                          ? 'border-rose-500/40 bg-rose-500/5'
+                          : 'border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10]'
+                      }`}
+                    >
+                      <div className="space-y-0.5">
+                        <div className="flex items-center gap-2 flex-wrap font-mono-tabular">
+                          <span className="font-semibold text-stone-900 dark:text-stone-100">
+                            ORDER · {rcp}
+                          </span>
+                          <span className="text-stone-500">({o.order_number})</span>
+                          <span className="font-semibold text-[#B88B1E] dark:text-[#D4AF37]">
+                            {o.total_points} pts
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px]">
+                            listing_id: {o.listing_id}
+                          </span>
+                          {isOrphan && (
+                            <span className="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-semibold">
+                              {obligationDesk.projectIdSet.has(o.listing_id)
+                                ? 'Project ID Trace (No Marketplace Listing)'
+                                : 'Orphaned listing_id (Parent Deleted)'}
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-stone-600 dark:text-stone-300">
+                          Buyer: {o.buyer_uid} → Seller: {o.seller_uid} · {o.listing_code} ({o.listing_type})
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminResolveObligation(
+                              'order',
+                              o.id,
+                              'FULFILL',
+                              'Admin fulfilled & cleared obligation'
+                            )
+                          }
+                          className="px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700 font-medium"
+                        >
+                          Force Fulfill &amp; Unlock
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminResolveObligation(
+                              'order',
+                              o.id,
+                              'CANCEL_AND_UNLOCK',
+                              'Admin cancelled & unlocked pending order'
+                            )
+                          }
+                          className="px-2.5 py-1 rounded border border-rose-500/40 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10"
+                        >
+                          Cancel &amp; Unlock
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openUnifiedLedger({ search: rcp })}
+                          className="px-2 py-1 rounded border border-stone-300 dark:border-stone-700"
+                        >
+                          Ledger →
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+              {/* Stale Locked Listings & Projects */}
+              {(obligationFilter === 'ALL' || obligationFilter === 'STALE_LOCKS') && (
+                <>
+                  {obligationDesk.lockedListings.map((lst) => {
+                    const activeCount = obligationDesk.pendingOrders.filter(
+                      (o) => o.listing_id === lst.id
+                    ).length;
+                    return (
+                      <div
+                        key={`adm_lst_lock_${lst.id}`}
+                        className="p-3 rounded-lg border border-amber-500/40 bg-amber-500/5 flex flex-col md:flex-row md:items-center justify-between gap-2"
+                      >
+                        <div className="space-y-0.5">
+                          <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
+                            LISTING LOCK · {lst.listing_code} ({lst.id}) · {lst.title}
+                          </p>
+                          <p className="text-[11px] text-stone-600 dark:text-stone-300">
+                            Owner: {lst.owner_uid} · Awaiting Orders: {activeCount}{' '}
+                            {activeCount === 0 && '· Stale lock (safe to unlock for closure)'}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              adminResolveObligation(
+                                'listing',
+                                lst.id,
+                                'UNLOCK_ONLY',
+                                'Admin unlocked listing obligation status'
+                              )
+                            }
+                            className="px-2.5 py-1 rounded bg-amber-600 text-white hover:bg-amber-700 inline-flex items-center gap-1 font-medium"
+                          >
+                            <Unlock className="w-3 h-3" /> Unlock Listing
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openUnifiedLedger({ search: lst.listing_code })}
+                            className="px-2 py-1 rounded border border-stone-300 dark:border-stone-700"
+                          >
+                            Ledger →
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {obligationDesk.lockedProjects.map((prj) => (
+                    <div
+                      key={`adm_prj_lock_${prj.id}`}
+                      className="p-3 rounded-lg border border-amber-500/40 bg-amber-500/5 flex flex-col md:flex-row md:items-center justify-between gap-2"
+                    >
+                      <div className="space-y-0.5">
+                        <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
+                          PROJECT LOCK · {prj.project_code} ({prj.id}) · {prj.name}
+                        </p>
+                        <p className="text-[11px] text-stone-600 dark:text-stone-300">
+                          Owner: {prj.owner_uid} · Active Investments:{' '}
+                          {
+                            obligationDesk.activeInvestments.filter(
+                              (i) => i.project_id === prj.id || i.listing_id === prj.id
+                            ).length
+                          }
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminResolveObligation(
+                              'project',
+                              prj.id,
+                              'UNLOCK_ONLY',
+                              'Admin unlocked project obligation status'
+                            )
+                          }
+                          className="px-2.5 py-1 rounded bg-amber-600 text-white hover:bg-amber-700 inline-flex items-center gap-1 font-medium"
+                        >
+                          <Unlock className="w-3 h-3" /> Unlock Project
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </>
+              )}
+
+              {/* Open P2P / C2P Transaction Refs */}
+              {(obligationFilter === 'ALL' || obligationFilter === 'REFS') &&
+                obligationDesk.openRefs.map((ref) => {
+                  const rcp = resolveReceiptNumber(ref.receipt_number, ref.ref_code);
+                  return (
+                    <div
+                      key={`adm_ref_${ref.id}`}
+                      className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] flex flex-col md:flex-row md:items-center justify-between gap-2"
+                    >
+                      <div className="space-y-0.5">
+                        <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
+                          {ref.ref_type} · {rcp} ({ref.ref_code}) · {ref.points_amount} pts ·{' '}
+                          <span className="text-amber-700 dark:text-amber-400">{ref.status}</span>
+                        </p>
+                        <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                          Issuer: {ref.issuer_uid} → Receiver:{' '}
+                          {ref.counterparty_uid || 'Open Voucher (Any UID)'} · Model:{' '}
+                          {ref.payment_model}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminResolveObligation(
+                              'transaction_ref',
+                              ref.id,
+                              'CANCEL_AND_UNLOCK',
+                              'Admin cancelled ref & unlocked obligation'
+                            )
+                          }
+                          className="px-2.5 py-1 rounded border border-rose-500/40 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10"
+                        >
+                          Cancel &amp; Unlock
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openUnifiedLedger({ search: rcp })}
+                          className="px-2 py-1 rounded border border-stone-300 dark:border-stone-700"
+                        >
+                          Ledger →
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+              {/* Open Point Exchanges */}
+              {(obligationFilter === 'ALL' || obligationFilter === 'EXCHANGES') &&
+                obligationDesk.openExchanges.map((exc) => {
+                  const rcp = resolveReceiptNumber(exc.receipt_number, exc.exchange_code);
+                  return (
+                    <div
+                      key={`adm_exc_${exc.id}`}
+                      className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] flex flex-col md:flex-row md:items-center justify-between gap-2"
+                    >
+                      <div className="space-y-0.5">
+                        <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
+                          SWAP · {rcp} ({exc.exchange_code}) · {exc.points_requested} pts ↔{' '}
+                          {exc.cash_amount} {exc.currency} · {exc.status}
+                        </p>
+                        <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                          Seller: {exc.seller_uid} · Buyer: {exc.buyer_uid || 'Open Order'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminResolveObligation(
+                              'point_exchange',
+                              exc.id,
+                              'FULFILL',
+                              'Admin released escrowed points'
+                            )
+                          }
+                          className="px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700"
+                        >
+                          Release Escrow
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminResolveObligation(
+                              'point_exchange',
+                              exc.id,
+                              'CANCEL_AND_UNLOCK',
+                              'Admin cancelled swap & unlocked'
+                            )
+                          }
+                          className="px-2.5 py-1 rounded border border-rose-500/40 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10"
+                        >
+                          Cancel &amp; Unlock
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+              {/* Pending Service Logs */}
+              {(obligationFilter === 'ALL' || obligationFilter === 'SERVICES') &&
+                obligationDesk.pendingServices.map((srv) => {
+                  const rcp = resolveReceiptNumber(srv.receipt_number, srv.log_number);
+                  return (
+                    <div
+                      key={`adm_srv_${srv.id}`}
+                      className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] flex flex-col md:flex-row md:items-center justify-between gap-2"
+                    >
+                      <div className="space-y-0.5">
+                        <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
+                          SERVICE · {rcp} · {srv.final_score} pts · Pending Confirmation
+                        </p>
+                        <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                          Provider: {srv.provider_uid} → Recipient: {srv.recipient_uid} ·{' '}
+                          {srv.service_type}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminResolveObligation(
+                              'service_log',
+                              srv.id,
+                              'FULFILL',
+                              'Admin confirmed pending service receipt'
+                            )
+                          }
+                          className="px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700"
+                        >
+                          Force Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminResolveObligation(
+                              'service_log',
+                              srv.id,
+                              'CANCEL_AND_UNLOCK',
+                              'Admin disputed pending service'
+                            )
+                          }
+                          className="px-2.5 py-1 rounded border border-rose-500/40 text-rose-700 dark:text-rose-400"
+                        >
+                          Dispute
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+              {/* Active Project Investments */}
+              {(obligationFilter === 'ALL' || obligationFilter === 'INVESTMENTS') &&
+                obligationDesk.activeInvestments.map((inv) => {
+                  const rcp = resolveReceiptNumber(inv.receipt_number, inv.investment_code);
+                  return (
+                    <div
+                      key={`adm_inv_${inv.id}`}
+                      className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] flex flex-col md:flex-row md:items-center justify-between gap-2"
+                    >
+                      <div className="space-y-0.5">
+                        <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
+                          INVESTMENT · {rcp} ({inv.investment_code}) · {inv.invested_points} pts ·{' '}
+                          listing_id: {inv.listing_id}
+                        </p>
+                        <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                          Investor: {inv.investor_uid} → Project: {inv.project_code}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminResolveObligation(
+                              'investment',
+                              inv.id,
+                              'FULFILL',
+                              'Admin returned investment principal & unlocked'
+                            )
+                          }
+                          className="px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700"
+                        >
+                          Return Principal
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            adminResolveObligation(
+                              'investment',
+                              inv.id,
+                              'CANCEL_AND_UNLOCK',
+                              'Admin cancelled investment & unlocked'
+                            )
+                          }
+                          className="px-2.5 py-1 rounded border border-rose-500/40 text-rose-700 dark:text-rose-400"
+                        >
+                          Cancel &amp; Refund
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+              {obligationDesk.totalUnresolved === 0 &&
+                obligationDesk.lockedListings.length === 0 &&
+                obligationDesk.lockedProjects.length === 0 && (
+                  <p className="text-emerald-700 dark:text-emerald-400 font-medium py-4 text-center">
+                    All pending obligations, orphaned traces, and escrowed locks are clear.
+                  </p>
+                )}
+            </div>
+          </div>
+
+          {/* 2. Full Platform Content Control (Listings, Projects, Widgets, Business Configs, Refs, Swaps) */}
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4 text-xs">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
+                  <Layers className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                  Full Platform Content Control
+                </h2>
+                <p className="text-stone-500 dark:text-stone-400">
+                  Moderate, pause, deactivate, unlock, or safely remove any Marketplace Listing, Cooperative Project round, Embed Widget, Business Setup, P2P/C2P Ref, or Swap Offer.
+                </p>
+              </div>
+              <input
+                type="text"
+                value={contentModSearch}
+                onChange={(e) => setContentModSearch(e.target.value)}
+                placeholder="Filter by UID, code, title..."
+                className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  ['listings', `Listings (${listings.length})`],
+                  ['projects', `Projects (${projects.length})`],
+                  ['widgets', `Platform Widgets (${paymentWidgets.length})`],
+                  ['business_configs', `Business Setups (${widgetTargetConfigs.length})`],
+                  ['refs', `P2P / C2P Refs (${transactionRefs.length})`],
+                  ['exchanges', `Point Exchanges (${pointExchanges.length})`],
+                ] as const
+              ).map(([tabId, label]) => (
+                <button
+                  key={tabId}
+                  type="button"
+                  onClick={() => setContentModTab(tabId)}
+                  className={`px-3 py-1.5 rounded-lg border font-medium ${
+                    contentModTab === tabId
+                      ? 'border-[#B88B1E] bg-[#B88B1E]/15 text-[#B88B1E] dark:text-[#D4AF37]'
+                      : 'border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            <div className="divide-y divide-stone-200 dark:divide-stone-800 max-h-96 overflow-y-auto">
+              {contentModTab === 'listings' &&
+                listings
+                  .filter((l) => {
+                    const q = contentModSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      l.title.toLowerCase().includes(q) ||
+                      l.listing_code.toLowerCase().includes(q) ||
+                      l.owner_uid.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((lst) => (
+                    <div
+                      key={lst.id}
+                      className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="font-semibold text-stone-900 dark:text-stone-100">
+                          {lst.title}{' '}
+                          <span className="font-mono-tabular text-stone-500">
+                            ({lst.listing_code} · Owner: {lst.owner_uid})
+                          </span>
+                        </p>
+                        <p className="text-[11px] font-mono-tabular text-stone-500">
+                          Status: {lst.is_deactivated ? 'Deactivated' : lst.availability_status} ·{' '}
+                          {lst.obligation_status} · {lst.price_points} pts
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => deactivateListing(lst.id, !lst.is_deactivated)}
+                          className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-700 inline-flex items-center gap-1"
+                        >
+                          {lst.is_deactivated ? (
+                            <>
+                              <Play className="w-3 h-3 text-emerald-600" /> Reactivate
+                            </>
+                          ) : (
+                            <>
+                              <Pause className="w-3 h-3 text-amber-600" /> Pause
+                            </>
+                          )}
+                        </button>
+                        {lst.obligation_status === 'HasObligations' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              adminResolveObligation('listing', lst.id, 'UNLOCK_ONLY')
+                            }
+                            className="px-2.5 py-1 rounded border border-amber-500/40 text-amber-700 dark:text-amber-400"
+                          >
+                            Unlock
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => deleteListing(lst.id)}
+                          className="px-2.5 py-1 rounded border border-rose-500/40 text-rose-700 dark:text-rose-400"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
+              {contentModTab === 'projects' &&
+                projects
+                  .filter((p) => {
+                    const q = contentModSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      p.name.toLowerCase().includes(q) ||
+                      p.project_code.toLowerCase().includes(q) ||
+                      p.owner_uid.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((prj) => (
+                    <div
+                      key={prj.id}
+                      className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="font-semibold text-stone-900 dark:text-stone-100">
+                          {prj.name}{' '}
+                          <span className="font-mono-tabular text-stone-500">
+                            ({prj.project_code} · Owner: {prj.owner_uid})
+                          </span>
+                        </p>
+                        <p className="text-[11px] font-mono-tabular text-stone-500">
+                          Round: {prj.investment_status || 'Open'} · {prj.obligation_status} ·{' '}
+                          {prj.visibility}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateProjectInvestmentConfig(prj.id, {
+                              investment_status:
+                                prj.investment_status === 'Deactivated' ? 'Open' : 'Deactivated',
+                            })
+                          }
+                          className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-700"
+                        >
+                          {prj.investment_status === 'Deactivated' ? 'Reopen Round' : 'Pause Round'}
+                        </button>
+                        {prj.obligation_status === 'HasObligations' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              adminResolveObligation('project', prj.id, 'UNLOCK_ONLY')
+                            }
+                            className="px-2.5 py-1 rounded border border-amber-500/40 text-amber-700 dark:text-amber-400"
+                          >
+                            Unlock
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+
+              {contentModTab === 'widgets' &&
+                paymentWidgets
+                  .filter((w) => {
+                    const q = contentModSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      w.title.toLowerCase().includes(q) ||
+                      w.widget_code.toLowerCase().includes(q) ||
+                      w.owner_uid.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((w) => (
+                    <div
+                      key={w.id}
+                      className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="font-semibold text-stone-900 dark:text-stone-100">
+                          {w.title}{' '}
+                          <span className="font-mono-tabular text-stone-500">
+                            ({w.widget_code} · {w.owner_uid})
+                          </span>
+                        </p>
+                        <p className="text-[11px] font-mono-tabular text-stone-500">
+                          Status: {w.status} · Uses: {w.usage_count}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            deactivatePaymentWidget(w.id, w.status !== 'Deactivated')
+                          }
+                          className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-700"
+                        >
+                          {w.status === 'Deactivated' ? 'Activate' : 'Deactivate'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deletePaymentWidget(w.id)}
+                          className="px-2.5 py-1 rounded border border-rose-500/40 text-rose-700 dark:text-rose-400"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
+              {contentModTab === 'business_configs' &&
+                widgetTargetConfigs
+                  .filter((c) => {
+                    const q = contentModSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      (c.business_title || '').toLowerCase().includes(q) ||
+                      c.target_uid.toLowerCase().includes(q) ||
+                      c.widget_code.toLowerCase().includes(q)
+                    );
+                  })
+                  .map((c) => (
+                    <div
+                      key={c.id}
+                      className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="font-semibold text-stone-900 dark:text-stone-100">
+                          {c.business_title}{' '}
+                          <span className="font-mono-tabular text-stone-500">
+                            ({c.target_uid} · Widget: {c.widget_code})
+                          </span>
+                        </p>
+                        <p className="text-[11px] font-mono-tabular text-stone-500">
+                          Status: {c.status} · Platform: {c.platform_url || 'Any'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            deactivateWidgetTargetConfig(c.id, c.status !== 'Deactivated')
+                          }
+                          className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-700"
+                        >
+                          {c.status === 'Deactivated' ? 'Activate' : 'Deactivate'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => deleteWidgetTargetConfig(c.id)}
+                          className="px-2.5 py-1 rounded border border-rose-500/40 text-rose-700 dark:text-rose-400"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
+              {contentModTab === 'refs' &&
+                transactionRefs
+                  .filter((r) => {
+                    const q = contentModSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      r.ref_code.toLowerCase().includes(q) ||
+                      r.issuer_uid.toLowerCase().includes(q) ||
+                      (r.counterparty_uid || '').toLowerCase().includes(q)
+                    );
+                  })
+                  .map((r) => (
+                    <div
+                      key={r.id}
+                      className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
+                          {r.ref_type} · {r.ref_code} ({r.points_amount} pts) · {r.status}
+                        </p>
+                        <p className="text-[11px] text-stone-500">
+                          Issuer: {r.issuer_uid} → Receiver:{' '}
+                          {r.counterparty_uid || 'Open Claim Voucher'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(r.status === 'Open' || r.status === 'Pending') && (
+                          <button
+                            type="button"
+                            onClick={() => deactivateTransactionRef(r.id, 'Cancelled')}
+                            className="px-2.5 py-1 rounded border border-amber-500/40 text-amber-700 dark:text-amber-400"
+                          >
+                            Cancel Ref
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => deleteTransactionRef(r.id)}
+                          className="px-2.5 py-1 rounded border border-rose-500/40 text-rose-700 dark:text-rose-400"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+
+              {contentModTab === 'exchanges' &&
+                pointExchanges
+                  .filter((e) => {
+                    const q = contentModSearch.trim().toLowerCase();
+                    if (!q) return true;
+                    return (
+                      e.exchange_code.toLowerCase().includes(q) ||
+                      e.seller_uid.toLowerCase().includes(q) ||
+                      (e.buyer_uid || '').toLowerCase().includes(q)
+                    );
+                  })
+                  .map((e) => (
+                    <div
+                      key={e.id}
+                      className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    >
+                      <div>
+                        <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
+                          {e.exchange_code} · {e.points_requested} pts ↔ {e.cash_amount}{' '}
+                          {e.currency} · {e.status}
+                        </p>
+                        <p className="text-[11px] text-stone-500">
+                          Seller: {e.seller_uid} · Buyer: {e.buyer_uid || 'Open'}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(e.status === 'Escrow Locked' || e.status === 'Proof Submitted') && (
+                          <button
+                            type="button"
+                            onClick={() => deactivatePointExchange(e.id)}
+                            className="px-2.5 py-1 rounded border border-amber-500/40 text-amber-700 dark:text-amber-400"
+                          >
+                            Deactivate Escrow
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+            </div>
+          </div>
+
+          {/* 3. Safe Participation & Verification Control Roster */}
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4 text-xs">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
+                  <ShieldCheck className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                  Safe Participation &amp; Picture Compliance Roster ({profiles.length})
+                </h2>
+                <p className="text-stone-500 dark:text-stone-400">
+                  Monitor every participant&apos;s account status, real-time camera portrait status, recognition uniqueness, and open obligations with instant 1-click governance controls.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={rosterSearch}
+                  onChange={(e) => setRosterSearch(e.target.value)}
+                  placeholder="Search UID or name..."
+                  className="px-3 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+                {(
+                  [
+                    ['all', 'All Members'],
+                    ['flagged', 'Frozen / Unverified Pics'],
+                    ['with_obligations', 'With Open Obligations'],
+                  ] as const
+                ).map(([rf, label]) => (
+                  <button
+                    key={rf}
+                    type="button"
+                    onClick={() => setRosterFilter(rf)}
+                    className={`px-2.5 py-1.5 rounded-lg border font-medium ${
+                      rosterFilter === rf
+                        ? 'border-[#B88B1E] bg-[#B88B1E]/15 text-[#B88B1E] dark:text-[#D4AF37]'
+                        : 'border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-400'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="overflow-x-auto max-h-96 overflow-y-auto">
+              <table className="w-full text-start">
+                <thead>
+                  <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500">
+                    <th className="py-2 pe-3 font-medium">UID &amp; Member</th>
+                    <th className="py-2 pe-3 font-medium">Account Status</th>
+                    <th className="py-2 pe-3 font-medium">Portrait Verification</th>
+                    <th className="py-2 pe-3 text-end font-medium">Recog. Uniqueness</th>
+                    <th className="py-2 pe-3 text-end font-medium">Open Obligations</th>
+                    <th className="py-2 text-end font-medium">Safe Participation Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
+                  {profiles
+                    .filter((p) => {
+                      const q = rosterSearch.trim().toLowerCase();
+                      if (
+                        q &&
+                        !p.universal_id.toLowerCase().includes(q) &&
+                        !p.full_name.toLowerCase().includes(q) &&
+                        !(p.email || '').toLowerCase().includes(q)
+                      ) {
+                        return false;
+                      }
+                      if (
+                        rosterFilter === 'flagged' &&
+                        p.user_status === 'Active' &&
+                        p.image_verified_status === 'Verified'
+                      ) {
+                        return false;
+                      }
+                      const uidUpper = p.universal_id.toUpperCase();
+                      const openCount =
+                        obligationDesk.pendingOrders.filter(
+                          (o) =>
+                            o.buyer_uid.toUpperCase() === uidUpper ||
+                            o.seller_uid.toUpperCase() === uidUpper
+                        ).length +
+                        obligationDesk.openRefs.filter(
+                          (r) =>
+                            r.issuer_uid.toUpperCase() === uidUpper ||
+                            (r.counterparty_uid || '').toUpperCase() === uidUpper
+                        ).length +
+                        obligationDesk.pendingServices.filter(
+                          (s) =>
+                            s.provider_uid.toUpperCase() === uidUpper ||
+                            s.recipient_uid.toUpperCase() === uidUpper
+                        ).length;
+                      if (rosterFilter === 'with_obligations' && openCount === 0) return false;
+                      return true;
+                    })
+                    .map((p) => {
+                      const uidUpper = p.universal_id.toUpperCase();
+                      const fraudInfo = recognitionFraudAlerts.find(
+                        (a) => a.targetUid.toUpperCase() === uidUpper
+                      );
+                      const openCount =
+                        obligationDesk.pendingOrders.filter(
+                          (o) =>
+                            o.buyer_uid.toUpperCase() === uidUpper ||
+                            o.seller_uid.toUpperCase() === uidUpper
+                        ).length +
+                        obligationDesk.openRefs.filter(
+                          (r) =>
+                            r.issuer_uid.toUpperCase() === uidUpper ||
+                            (r.counterparty_uid || '').toUpperCase() === uidUpper
+                        ).length +
+                        obligationDesk.pendingServices.filter(
+                          (s) =>
+                            s.provider_uid.toUpperCase() === uidUpper ||
+                            s.recipient_uid.toUpperCase() === uidUpper
+                        ).length;
+                      return (
+                        <tr key={`roster_${p.id}`}>
+                          <td className="py-2.5 pe-3">
+                            <button
+                              type="button"
+                              onClick={() => setInspectedUid(p.universal_id)}
+                              className="notranslate font-mono-tabular font-semibold text-[#B88B1E] dark:text-[#D4AF37] hover:underline block"
+                            >
+                              {p.universal_id}
+                            </button>
+                            <span className="text-stone-700 dark:text-stone-300">
+                              {p.full_name}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pe-3 font-mono-tabular">
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[11px] ${
+                                p.user_status === 'Active'
+                                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                                  : 'bg-rose-500/10 text-rose-700 dark:text-rose-400 font-semibold'
+                              }`}
+                            >
+                              {p.user_status}
+                            </span>
+                          </td>
+                          <td className="py-2.5 pe-3 font-mono-tabular">
+                            {p.image_verified_status || 'Pending'}
+                          </td>
+                          <td className="py-2.5 pe-3 text-end font-mono-tabular">
+                            {fraudInfo ? `${fraudInfo.uniquenessPct}%` : '100%'}
+                          </td>
+                          <td className="py-2.5 pe-3 text-end font-mono-tabular font-semibold">
+                            {openCount}
+                          </td>
+                          <td className="py-2.5 text-end">
+                            <div className="flex flex-wrap justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  applyAdminDiscipline(
+                                    p.id,
+                                    'PENALTY',
+                                    25,
+                                    'Participation roster penalty (-25)'
+                                  )
+                                }
+                                className="px-2 py-1 rounded border border-amber-500/40 text-amber-700 dark:text-amber-400"
+                              >
+                                -25 pts
+                              </button>
+                              {p.user_status === 'Active' ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      applyAdminDiscipline(
+                                        p.id,
+                                        'FREEZE',
+                                        0,
+                                        'Admin froze participation'
+                                      )
+                                    }
+                                    className="px-2 py-1 rounded border border-rose-500/40 text-rose-700 dark:text-rose-400"
+                                  >
+                                    Freeze
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      applyAdminDiscipline(
+                                        p.id,
+                                        'LEGAL_BLOCK',
+                                        0,
+                                        'Admin legal block'
+                                      )
+                                    }
+                                    className="px-2 py-1 rounded bg-rose-600 text-white"
+                                  >
+                                    Block
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    applyAdminDiscipline(
+                                      p.id,
+                                      'RESTORE',
+                                      0,
+                                      'Admin restored participation'
+                                    )
+                                  }
+                                  className="px-2 py-1 rounded bg-emerald-600 text-white"
+                                >
+                                  Restore
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openUidInVideoDesk(p.universal_id)}
+                                className="px-2 py-1 rounded border border-stone-300 dark:border-stone-700"
+                              >
+                                Video
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openUnifiedLedger({ scope: 'uid', uid: p.universal_id })}
+                                className="px-2 py-1 rounded border border-[#B88B1E]/40 text-[#B88B1E] dark:text-[#D4AF37]"
+                              >
+                                Ledger
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
+            </div>
+          </div>
 
           {/* Community Project Standards Master Table Editor (23 Categories / 138+ Project Types) */}
           <AdminProjectStandardsCard />

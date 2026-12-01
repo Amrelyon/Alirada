@@ -1,18 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowRight,
   Check,
-  ChevronDown,
-  ChevronUp,
   Code2,
   Copy,
   ExternalLink,
   PauseCircle,
   Percent,
   Plus,
-  Receipt,
   Save,
-  Search,
   Send,
+  ShieldCheck,
   Trash2,
   X,
 } from 'lucide-react';
@@ -20,12 +18,7 @@ import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaC
 import { BatchPayment, BatchRecipient, PaymentModel, TransactionRef, TriggerType } from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
 import { GeneralWidgetBuilder } from '../components/GeneralWidgetBuilder';
-import {
-  buildUidUnifiedTransactions,
-  resolveReceiptNumber,
-  trackTransactionsByCodeOrReceipt,
-} from '../lib/ledgerMath';
-import { sanitizeExternalLink } from '../lib/mediaUtils';
+import { resolveReceiptNumber } from '../lib/ledgerMath';
 import { encodeWidgetPreview } from '../lib/widgetPreview';
 
 export const PaymentsExchangeView: React.FC = () => {
@@ -33,14 +26,10 @@ export const PaymentsExchangeView: React.FC = () => {
     currentProfile,
     isAdmin,
     profiles,
-    metricsMap,
     listings,
     projects,
-    serviceLogs,
-    deductionLogs,
     orders,
     deliveries,
-    investments,
     transactionRefs,
     batchPayments,
     pointExchanges,
@@ -49,6 +38,9 @@ export const PaymentsExchangeView: React.FC = () => {
     redeemTransactionRef,
     deactivateTransactionRef,
     deleteTransactionRef,
+    confirmOrderDelivery,
+    cancelPendingOrder,
+    adminResolveObligation,
     saveBatchPayment,
     sendBatchPayment,
     deleteBatchPayment,
@@ -56,6 +48,7 @@ export const PaymentsExchangeView: React.FC = () => {
     submitExchangeProof,
     releasePointExchange,
     deactivatePointExchange,
+    openUnifiedLedger,
     pushToast,
     setInspectedUid,
     setActiveCheckoutRefCode,
@@ -63,7 +56,7 @@ export const PaymentsExchangeView: React.FC = () => {
     clearPendingPayRef,
   } = useAlirada();
 
-  const [subTab, setSubTab] = useState<'refs' | 'widgets' | 'batches' | 'exchange' | 'transactions'>('refs');
+  const [subTab, setSubTab] = useState<'refs' | 'widgets' | 'batches' | 'exchange'>('refs');
 
   // C2P / P2P Issue Form
   const [refType, setRefType] = useState<'C2P' | 'P2P'>('C2P');
@@ -71,6 +64,10 @@ export const PaymentsExchangeView: React.FC = () => {
   const [paymentModel, setPaymentModel] = useState<PaymentModel>(
     listings[0]?.payment_model || 'One-Time'
   );
+  const [p2pTargetUid, setP2pTargetUid] = useState(
+    profiles.find((p) => p.universal_id !== currentProfile.universal_id)?.universal_id || ''
+  );
+  const [p2pOpenVoucher, setP2pOpenVoucher] = useState(false);
   const [endDate, setEndDate] = useState('');
   const [linkedListingCode, setLinkedListingCode] = useState(listings[0]?.listing_code || '');
   const [widgetName, setWidgetName] = useState('Alirada Direct Checkout');
@@ -80,21 +77,22 @@ export const PaymentsExchangeView: React.FC = () => {
   const [issuedRef, setIssuedRef] = useState<TransactionRef | null>(null);
   const [selectedApiRefCode, setSelectedApiRefCode] = useState<string | null>(null);
   const [apiTab, setApiTab] = useState<'sdk' | 'embed' | 'url'>('sdk');
+  const [refFilter, setRefFilter] = useState<'ALL' | 'UNFULFILLED' | 'C2P' | 'P2P'>('ALL');
 
-  // Redeem Ref Form & Tracking
+  // Redeem Ref Form
   const [redeemCode, setRedeemCode] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [txLookupUid, setTxLookupUid] = useState(currentProfile.universal_id || 'UID-1');
-  const [trackCodeQuery, setTrackCodeQuery] = useState('');
-  const [txFilterQuery, setTxFilterQuery] = useState('');
-  const [txCategoryFilter, setTxCategoryFilter] = useState<string>('ALL');
-  const [expandedTxId, setExpandedTxId] = useState<string | null>(null);
+
+  const otherMembers = useMemo(
+    () => profiles.filter((p) => p.universal_id !== currentProfile.universal_id),
+    [profiles, currentProfile.universal_id]
+  );
 
   useEffect(() => {
-    if (currentProfile.universal_id && currentProfile.universal_id !== 'GUEST') {
-      setTxLookupUid(currentProfile.universal_id);
+    if (otherMembers.length > 0 && (!p2pTargetUid || p2pTargetUid === currentProfile.universal_id)) {
+      setP2pTargetUid(otherMembers[0].universal_id);
     }
-  }, [currentProfile.universal_id]);
+  }, [otherMembers, p2pTargetUid, currentProfile.universal_id]);
 
   useEffect(() => {
     if (pendingPayRef) {
@@ -118,75 +116,24 @@ export const PaymentsExchangeView: React.FC = () => {
     selectedLinkedListing && getEffectiveListingAvailability(selectedLinkedListing) === 'Deactivated'
   );
 
-  const txLookupMetrics = metricsMap[txLookupUid];
-
-  const unifiedTransactions = useMemo(
-    () =>
-      buildUidUnifiedTransactions(txLookupUid, {
-        serviceLogs,
-        deductionLogs,
-        orders,
-        deliveries,
-        investments,
-        transactionRefs,
-        batchPayments,
-        pointExchanges,
-      }),
-    [
-      txLookupUid,
-      serviceLogs,
-      deductionLogs,
-      orders,
-      deliveries,
-      investments,
-      transactionRefs,
-      batchPayments,
-      pointExchanges,
-    ]
-  );
-
-  const filteredUnifiedTransactions = useMemo(() => {
-    const q = txFilterQuery.trim().toLowerCase();
-    return unifiedTransactions.filter((tx) => {
-      if (txCategoryFilter !== 'ALL' && tx.category !== txCategoryFilter) return false;
-      if (!q) return true;
-      return (
-        tx.receipt_number.toLowerCase().includes(q) ||
-        tx.code.toLowerCase().includes(q) ||
-        tx.issuerUid.toLowerCase().includes(q) ||
-        tx.receiverUid.toLowerCase().includes(q) ||
-        tx.summary.toLowerCase().includes(q) ||
-        (tx.linked_order_number || '').toLowerCase().includes(q) ||
-        (tx.linked_listing_code || '').toLowerCase().includes(q) ||
-        (tx.linked_project_code || '').toLowerCase().includes(q)
-      );
+  const filteredRefs = useMemo(() => {
+    return transactionRefs.filter((r) => {
+      if (refFilter === 'C2P') return r.ref_type === 'C2P';
+      if (refFilter === 'P2P') return r.ref_type === 'P2P';
+      if (refFilter === 'UNFULFILLED') {
+        const linkedOrders = orders.filter(
+          (o) => o.c2p_ref_code === r.ref_code || o.id === r.linked_order_id
+        );
+        const hasAwaiting = linkedOrders.some((o) => o.delivery_status === 'Awaiting');
+        return (
+          r.obligation_status === 'HasObligations' ||
+          (r.ref_type === 'P2P' && r.status === 'Pending') ||
+          hasAwaiting
+        );
+      }
+      return true;
     });
-  }, [unifiedTransactions, txFilterQuery, txCategoryFilter]);
-
-  const trackedRecords = useMemo(
-    () =>
-      trackTransactionsByCodeOrReceipt(trackCodeQuery, {
-        serviceLogs,
-        deductionLogs,
-        orders,
-        deliveries,
-        investments,
-        transactionRefs,
-        batchPayments,
-        pointExchanges,
-      }),
-    [
-      trackCodeQuery,
-      serviceLogs,
-      deductionLogs,
-      orders,
-      deliveries,
-      investments,
-      transactionRefs,
-      batchPayments,
-      pointExchanges,
-    ]
-  );
+  }, [transactionRefs, refFilter, orders]);
 
   // Batch Payments Form
   const [editingBatchId, setEditingBatchId] = useState<string | undefined>(undefined);
@@ -216,6 +163,12 @@ export const PaymentsExchangeView: React.FC = () => {
 
   const handleIssueRef = async (e: React.FormEvent) => {
     e.preventDefault();
+    const targetReceiver =
+      refType === 'P2P' && !p2pOpenVoucher ? p2pTargetUid.trim().toUpperCase() : '';
+    if (refType === 'P2P' && !p2pOpenVoucher && !targetReceiver) {
+      pushToast('warning', 'Select a Receiver UID for P2P or enable Open Claim Voucher.');
+      return;
+    }
     const created = await issueTransactionRef({
       ref_type: refType,
       points_amount:
@@ -226,6 +179,7 @@ export const PaymentsExchangeView: React.FC = () => {
         refType === 'C2P' && selectedLinkedListing
           ? selectedLinkedListing.payment_model
           : paymentModel,
+      counterparty_uid: targetReceiver || undefined,
       end_date: endDate || undefined,
       linked_listing_code: refType === 'C2P' && linkedListingCode ? linkedListingCode : undefined,
       widget_name: refType === 'C2P' ? widgetName : undefined,
@@ -377,7 +331,6 @@ export const PaymentsExchangeView: React.FC = () => {
               ['widgets', `Quick-Pay Widget (${paymentWidgets.length})`],
               ['batches', `Batches (${batchPayments.length})`],
               ['exchange', `Point Exchange (${pointExchanges.length})`],
-              ['transactions', `All Transactions (UID)`],
             ] as const
           ).map(([k, label]) => (
             <button
@@ -393,6 +346,19 @@ export const PaymentsExchangeView: React.FC = () => {
               {label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={() =>
+              openUnifiedLedger(
+                currentProfile.universal_id && currentProfile.universal_id !== 'GUEST'
+                  ? { scope: 'uid', uid: currentProfile.universal_id }
+                  : { scope: 'all' }
+              )
+            }
+            className="px-3 py-1.5 text-xs font-semibold rounded-md text-[#B88B1E] dark:text-[#D4AF37] hover:bg-white dark:hover:bg-[#1D222C] transition-colors inline-flex items-center gap-1 whitespace-nowrap"
+          >
+            Unified Ledger <ArrowRight className="w-3.5 h-3.5" />
+          </button>
         </div>
       </div>
 
@@ -438,6 +404,54 @@ export const PaymentsExchangeView: React.FC = () => {
                 />
               </div>
             </div>
+
+            {refType === 'P2P' && (
+              <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <label className="font-medium text-stone-800 dark:text-stone-200">
+                    Intended Receiver UID {p2pOpenVoucher ? '(Optional Voucher Mode)' : '(Required)'}
+                  </label>
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-amber-700 dark:text-amber-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={p2pOpenVoucher}
+                      onChange={(e) => setP2pOpenVoucher(e.target.checked)}
+                      className="accent-[#B88B1E]"
+                    />
+                    Issue as Open Claim Voucher (No Fixed Receiver UID)
+                  </label>
+                </div>
+                {!p2pOpenVoucher ? (
+                  otherMembers.length > 0 ? (
+                    <select
+                      required
+                      value={p2pTargetUid}
+                      onChange={(e) => setP2pTargetUid(e.target.value)}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+                    >
+                      {otherMembers.map((m) => (
+                        <option key={m.universal_id} value={m.universal_id}>
+                          {m.universal_id} — {m.full_name}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      required
+                      value={p2pTargetUid}
+                      onChange={(e) => setP2pTargetUid(e.target.value)}
+                      placeholder="Receiver UID (e.g. UID-2)"
+                      className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+                    />
+                  )
+                ) : (
+                  <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                    Open voucher mode: any verified member other than you may claim this P2P code until redeemed or recalled/cancelled.
+                  </p>
+                )}
+              </div>
+            )}
 
             {refType === 'C2P' && (
               <div className="grid grid-cols-2 gap-3">
@@ -677,11 +691,36 @@ export const PaymentsExchangeView: React.FC = () => {
             </form>
 
             <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-3">
-              <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
-                Reference Registry
-              </h2>
-              <div className="divide-y divide-stone-100 dark:divide-stone-800/70 max-h-96 overflow-y-auto">
-                {transactionRefs.map((ref) => {
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
+                  Reference Registry ({filteredRefs.length})
+                </h2>
+                <div className="flex items-center gap-1 flex-wrap text-[11px]">
+                  {(
+                    [
+                      ['ALL', 'All'],
+                      ['UNFULFILLED', 'Pending / Obligations'],
+                      ['C2P', 'C2P'],
+                      ['P2P', 'P2P'],
+                    ] as const
+                  ).map(([fk, fl]) => (
+                    <button
+                      key={fk}
+                      type="button"
+                      onClick={() => setRefFilter(fk)}
+                      className={`px-2 py-1 rounded border font-medium ${
+                        refFilter === fk
+                          ? 'bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 border-transparent'
+                          : 'border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300'
+                      }`}
+                    >
+                      {fl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="divide-y divide-stone-100 dark:divide-stone-800/70 max-h-[680px] overflow-y-auto pe-1">
+                {filteredRefs.map((ref) => {
                   const isOwnerOrAdmin = ref.issuer_uid === currentProfile.universal_id || isAdmin;
                   const canPay =
                     (ref.status === 'Open' || ref.status === 'Pending') &&
@@ -692,109 +731,234 @@ export const PaymentsExchangeView: React.FC = () => {
                   const canDeactivateOrCancel =
                     isOwnerOrAdmin && (ref.status === 'Open' || ref.status === 'Pending');
                   const refReceipt = resolveReceiptNumber(ref.receipt_number, ref.ref_code);
+                  const linkedRefOrders = orders.filter(
+                    (o) =>
+                      (o.c2p_ref_code && o.c2p_ref_code.toUpperCase() === ref.ref_code.toUpperCase()) ||
+                      (ref.linked_order_id && o.id === ref.linked_order_id)
+                  );
+                  const settlements = ref.c2p_settlements || [];
+                  const hasOpenObligation = ref.obligation_status === 'HasObligations';
+
                   return (
-                    <div key={ref.id} className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                      <div className="space-y-0.5">
-                        <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                          {ref.ref_code} · {ref.ref_type} · {ref.points_amount} pts
-                          {ref.linked_listing_code ? ` · ${ref.linked_listing_code}` : ''}
-                        </p>
-                        <p className="text-[11px] font-mono-tabular text-emerald-700 dark:text-emerald-400">
-                          Receipt: {refReceipt}
-                        </p>
-                        <p className="text-stone-500 dark:text-stone-400">
-                          Issuer:{' '}
-                          <button
-                            type="button"
-                            onClick={() => setInspectedUid(ref.issuer_uid)}
-                            className="notranslate font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
-                            title="View Issuer UID Profile"
-                          >
-                            {ref.issuer_uid}
-                          </button>{' '}
-                          {ref.counterparty_uid ? `→ Receiver: ${ref.counterparty_uid} ` : ''}
-                          · Trigger: {ref.trigger_type} · Status:{' '}
-                          <span className="font-semibold text-stone-800 dark:text-stone-200">
-                            {ref.status}
-                          </span>
-                          {ref.ref_type === 'C2P' && ` · Paid ${ref.payments_count || 0}×`}
-                        </p>
-                        {ref.linked_order_id && (
-                          <p className="text-[11px] font-mono-tabular text-stone-500">
-                            Connected Order ID: {ref.linked_order_id}
+                    <div key={ref.id} className="py-3.5 space-y-2.5 text-xs">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-0.5">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
+                              {ref.ref_code} · {ref.ref_type} · {ref.points_amount} pts
+                              {ref.linked_listing_code ? ` · ${ref.linked_listing_code}` : ''}
+                            </p>
+                            {hasOpenObligation && (
+                              <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 font-mono-tabular text-[10px] font-semibold">
+                                HasObligations
+                              </span>
+                            )}
+                            {ref.ref_type === 'P2P' && ref.status === 'Pending' && !ref.counterparty_uid && (
+                              <span className="px-1.5 py-0.5 rounded bg-stone-200 dark:bg-stone-800 text-stone-700 dark:text-stone-300 text-[10px]">
+                                Open Claim Voucher
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[11px] font-mono-tabular text-emerald-700 dark:text-emerald-400">
+                            Receipt: {refReceipt}
                           </p>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 flex-wrap shrink-0">
-                        {ref.ref_type === 'C2P' && (ref.status === 'Open' || ref.status === 'Pending') && (
-                          <>
+                          <p className="text-stone-500 dark:text-stone-400">
+                            Issuer:{' '}
                             <button
                               type="button"
-                              onClick={() => setActiveCheckoutRefCode(ref.ref_code)}
-                              className="px-2.5 py-1 rounded-md bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-medium inline-flex items-center gap-1"
+                              onClick={() => setInspectedUid(ref.issuer_uid)}
+                              className="notranslate font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+                              title="View Issuer UID Profile"
                             >
-                              <ExternalLink className="w-3 h-3" />
-                              {canPay ? 'Pay Checkout' : 'Preview Card'}
+                              {ref.issuer_uid}
+                            </button>{' '}
+                            {ref.counterparty_uid ? `→ Receiver: ${ref.counterparty_uid} ` : ''}
+                            · Trigger: {ref.trigger_type} · Status:{' '}
+                            <span className="font-semibold text-stone-800 dark:text-stone-200">
+                              {ref.status}
+                            </span>
+                            {ref.ref_type === 'C2P' && ` · Paid ${ref.payments_count || 0}×`}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2 flex-wrap shrink-0">
+                          {ref.ref_type === 'C2P' && (ref.status === 'Open' || ref.status === 'Pending') && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setActiveCheckoutRefCode(ref.ref_code)}
+                                className="px-2.5 py-1 rounded-md bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-medium inline-flex items-center gap-1"
+                              >
+                                <ExternalLink className="w-3 h-3" />
+                                {canPay ? 'Pay Checkout' : 'Preview Card'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setSelectedApiRefCode((prev) =>
+                                    prev === ref.ref_code ? null : ref.ref_code
+                                  )
+                                }
+                                className={`px-2 py-1 rounded-md border inline-flex items-center gap-1 ${
+                                  selectedApiRefCode === ref.ref_code
+                                    ? 'border-[#B88B1E] dark:border-[#D4AF37] text-[#B88B1E] dark:text-[#D4AF37] bg-[#B88B1E]/10'
+                                    : 'border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
+                                }`}
+                                title="View JS SDK, Embed HTML, and Query API Docs"
+                              >
+                                <Code2 className="w-3 h-3" />
+                                API / Embed
+                              </button>
+                            </>
+                          )}
+                          {ref.ref_type === 'P2P' && canPay && (
+                            <button
+                              type="button"
+                              onClick={() => redeemTransactionRef(ref.ref_code)}
+                              className="px-2.5 py-1 rounded-md bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-medium"
+                            >
+                              Confirm Received (+{ref.points_amount} pts)
                             </button>
+                          )}
+                          {canDeactivateOrCancel && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => deactivateTransactionRef(ref.id, 'Deactivated')}
+                                className="px-2 py-1 rounded-md border border-amber-400/50 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 inline-flex items-center gap-1"
+                                title="Deactivate Reference (Active orders remain fulfillable)"
+                              >
+                                <PauseCircle className="w-3 h-3" /> Deactivate
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deactivateTransactionRef(ref.id, 'Cancelled')}
+                                className="px-2 py-1 rounded-md border border-rose-400/50 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10"
+                                title="Cancel Reference"
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          )}
+                          {isAdmin && hasOpenObligation && (
                             <button
                               type="button"
                               onClick={() =>
-                                setSelectedApiRefCode((prev) =>
-                                  prev === ref.ref_code ? null : ref.ref_code
-                                )
+                                adminResolveObligation('transaction_ref', ref.id, 'UNLOCK_ONLY', `Unlocked ${ref.ref_code} from Reference Registry`)
                               }
-                              className={`px-2 py-1 rounded-md border inline-flex items-center gap-1 ${
-                                selectedApiRefCode === ref.ref_code
-                                  ? 'border-[#B88B1E] dark:border-[#D4AF37] text-[#B88B1E] dark:text-[#D4AF37] bg-[#B88B1E]/10'
-                                  : 'border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800'
-                              }`}
-                              title="View JS SDK, Embed HTML, and Query API Docs"
+                              className="px-2 py-1 rounded-md border border-emerald-500/50 text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1"
                             >
-                              <Code2 className="w-3 h-3" />
-                              API / Embed
+                              <ShieldCheck className="w-3 h-3" /> Admin Unlock
                             </button>
-                          </>
-                        )}
-                        {ref.ref_type === 'P2P' && canPay && (
+                          )}
                           <button
                             type="button"
-                            onClick={() => redeemTransactionRef(ref.ref_code)}
-                            className="px-2.5 py-1 rounded-md bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-medium"
+                            onClick={() => openUnifiedLedger({ search: ref.ref_code })}
+                            className="px-2 py-1 rounded-md border border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300"
+                            title="Inspect in Unified Ledger"
                           >
-                            Confirm Received (+{ref.points_amount} pts)
+                            Ledger
                           </button>
-                        )}
-                        {canDeactivateOrCancel && (
-                          <>
+                          {isOwnerOrAdmin && ref.obligation_status === 'None' && (
                             <button
                               type="button"
-                              onClick={() => deactivateTransactionRef(ref.id, 'Deactivated')}
-                              className="px-2 py-1 rounded-md border border-amber-400/50 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 inline-flex items-center gap-1"
-                              title="Deactivate Reference (Active orders remain fulfillable)"
+                              onClick={() => deleteTransactionRef(ref.id)}
+                              className="p-1 text-stone-400 hover:text-rose-600"
+                              title="Delete Reference"
                             >
-                              <PauseCircle className="w-3 h-3" /> Deactivate
+                              <Trash2 className="w-3.5 h-3.5" />
                             </button>
-                            <button
-                              type="button"
-                              onClick={() => deactivateTransactionRef(ref.id, 'Cancelled')}
-                              className="px-2 py-1 rounded-md border border-rose-400/50 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10"
-                              title="Cancel Reference"
-                            >
-                              Cancel
-                            </button>
-                          </>
-                        )}
-                        {isOwnerOrAdmin && ref.obligation_status === 'None' && (
-                          <button
-                            type="button"
-                            onClick={() => deleteTransactionRef(ref.id)}
-                            className="p-1 text-stone-400 hover:text-rose-600"
-                            title="Delete Reference"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                          )}
+                        </div>
                       </div>
+
+                      {/* All Issued Transactions & Fulfillment Controls Under This Reference Card */}
+                      {(linkedRefOrders.length > 0 || settlements.length > 0) && (
+                        <div className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1.5 text-[11px]">
+                          <p className="font-semibold text-stone-700 dark:text-stone-300">
+                            Issued Transactions under {ref.ref_code} ({linkedRefOrders.length} orders · {settlements.length} payments)
+                          </p>
+                          {linkedRefOrders.map((ord) => {
+                            const ordRcp = resolveReceiptNumber(ord.receipt_number, ord.order_number);
+                            const isBuyer = ord.buyer_uid === currentProfile.universal_id;
+                            const isSeller = ord.seller_uid === currentProfile.universal_id;
+                            const isAwaiting =
+                              ord.delivery_status === 'Awaiting' &&
+                              ord.order_status !== 'Completed' &&
+                              ord.order_status !== 'Rejected' &&
+                              ord.order_status !== 'Cancelled';
+                            const linkedDel = deliveries.find((d) => d.order_id === ord.id);
+                            return (
+                              <div
+                                key={ord.id}
+                                className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-1.5 border-t border-stone-200/70 dark:border-stone-800"
+                              >
+                                <div className="font-mono-tabular space-y-0.5">
+                                  <span className="text-stone-900 dark:text-stone-100 font-semibold">
+                                    {ord.order_number}
+                                  </span>{' '}
+                                  <span className="text-emerald-700 dark:text-emerald-400">
+                                    ({ordRcp})
+                                  </span>{' '}
+                                  · {ord.buyer_uid} → {ord.seller_uid} · {ord.total_points} pts ·{' '}
+                                  <span
+                                    className={
+                                      ord.delivery_status === 'Delivered'
+                                        ? 'text-emerald-700 dark:text-emerald-400'
+                                        : isAwaiting
+                                          ? 'text-amber-700 dark:text-amber-400'
+                                          : 'text-rose-700 dark:text-rose-400'
+                                    }
+                                  >
+                                    {ord.delivery_status}
+                                  </span>
+                                  {linkedDel && ` · ${linkedDel.delivery_number}`}
+                                </div>
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  {isAwaiting && isBuyer && ord.buyer_uid !== ord.seller_uid && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        confirmOrderDelivery({
+                                          order: ord,
+                                          status: 'Delivered',
+                                          notes: `Delivered against ${ref.ref_code}`,
+                                        })
+                                      }
+                                      className="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold"
+                                    >
+                                      Confirm Delivered
+                                    </button>
+                                  )}
+                                  {isAwaiting && (isBuyer || isSeller || isAdmin) && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        cancelPendingOrder(ord.id, `Cancelled from ${ref.ref_code}`)
+                                      }
+                                      className="px-2 py-0.5 rounded border border-rose-400/60 text-rose-700 dark:text-rose-400 font-medium"
+                                    >
+                                      Cancel Pending
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                          {linkedRefOrders.length === 0 &&
+                            settlements.map((st, idx) => (
+                              <div
+                                key={`${ref.id}_st_${idx}`}
+                                className="flex items-center justify-between gap-2 pt-1.5 border-t border-stone-200/70 dark:border-stone-800 font-mono-tabular"
+                              >
+                                <span>
+                                  {st.receipt_number || st.order_number} · Payer {st.payer_uid} · {st.points_amount} pts ·{' '}
+                                  {st.paid_at.slice(0, 10)}
+                                </span>
+                                <span className="text-emerald-700 dark:text-emerald-400">Settled</span>
+                              </div>
+                            ))}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1125,51 +1289,80 @@ export const PaymentsExchangeView: React.FC = () => {
                 const isFeePool = b.funding_source === 'PLATFORM_FEES';
                 const canSend = !isFeePool || isAdmin;
                 return (
-                  <div key={b.id} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-                    <div className="space-y-1">
-                      <p className="font-semibold text-sm text-stone-900 dark:text-stone-100">
-                        {b.batch_name}{' '}
-                        <span className="font-mono-tabular text-xs font-normal text-stone-500">
-                          ({b.batch_code}){isFeePool ? ' · Platform Fee Pool' : ''}
-                        </span>
-                      </p>
-                      <p className="text-stone-500 dark:text-stone-400 font-mono-tabular">
-                        {b.recipients.length} recipients · {sum} pts/run ·{' '}
-                        {b.distribution_mode === 'percentage'
-                          ? `% of ${b.pool_points || sum} pts`
-                          : 'Specified pts'}{' '}
-                        · {b.recurrence} · Sent {b.send_count}×
-                      </p>
+                  <div key={b.id} className="py-3.5 space-y-2.5 text-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-1">
+                        <p className="font-semibold text-sm text-stone-900 dark:text-stone-100">
+                          {b.batch_name}{' '}
+                          <span className="font-mono-tabular text-xs font-normal text-stone-500">
+                            ({b.batch_code}){isFeePool ? ' · Platform Fee Pool' : ''}
+                          </span>
+                        </p>
+                        <p className="text-stone-500 dark:text-stone-400 font-mono-tabular">
+                          Issuer: {b.creator_uid} · Receipt:{' '}
+                          {resolveReceiptNumber(b.receipt_number, b.batch_code)} ·{' '}
+                          {b.recipients.length} recipients · {sum} pts/run ·{' '}
+                          {b.distribution_mode === 'percentage'
+                            ? `% of ${b.pool_points || sum} pts`
+                            : 'Specified pts'}{' '}
+                          · {b.recurrence} · Sent {b.send_count}× · Obligation: {b.obligation_status}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {!isFeePool && (
+                          <button
+                            type="button"
+                            onClick={() => handleLoadBatchTemplate(b)}
+                            className="px-2.5 py-1.5 rounded-md border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 font-medium inline-flex items-center gap-1"
+                          >
+                            <Copy className="w-3 h-3" /> Load
+                          </button>
+                        )}
+                        {canSend && (
+                          <button
+                            type="button"
+                            onClick={() => sendBatchPayment(b.id)}
+                            className="px-3 py-1.5 rounded-md bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold inline-flex items-center gap-1"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            {b.send_count > 0 ? 'Re-Send Batch' : 'Send Now'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openUnifiedLedger({ search: b.batch_code, category: 'Batch' })}
+                          className="px-2 py-1.5 rounded-md border border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300"
+                        >
+                          Ledger
+                        </button>
+                        {b.obligation_status === 'None' && (
+                          <button
+                            type="button"
+                            onClick={() => deleteBatchPayment(b.id)}
+                            className="p-1.5 text-stone-400 hover:text-rose-600"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      {!isFeePool && (
-                        <button
-                          type="button"
-                          onClick={() => handleLoadBatchTemplate(b)}
-                          className="px-2.5 py-1.5 rounded-md border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800 font-medium inline-flex items-center gap-1"
-                        >
-                          <Copy className="w-3 h-3" /> Load
-                        </button>
-                      )}
-                      {canSend && (
-                        <button
-                          type="button"
-                          onClick={() => sendBatchPayment(b.id)}
-                          className="px-3 py-1.5 rounded-md bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold inline-flex items-center gap-1"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          {b.send_count > 0 ? 'Re-Send Batch' : 'Send Now'}
-                        </button>
-                      )}
-                      {b.obligation_status === 'None' && (
-                        <button
-                          type="button"
-                          onClick={() => deleteBatchPayment(b.id)}
-                          className="p-1.5 text-stone-400 hover:text-rose-600"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
+                    <div className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1 text-[11px]">
+                      <p className="font-semibold text-stone-700 dark:text-stone-300">
+                        Disbursement Splits Under {b.batch_code} ({b.recipients.length} recipients ·{' '}
+                        {b.send_count > 0 ? `Disbursed ${b.send_count}×` : 'Saved Template (Awaiting Send)'})
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {b.recipients.map((rec, idx) => (
+                          <span
+                            key={`${b.id}-rec-${idx}`}
+                            className="px-2 py-0.5 rounded border border-stone-200 dark:border-stone-700 bg-white dark:bg-[#12151B] font-mono-tabular"
+                          >
+                            {rec.uid}: +{rec.points} pts
+                            {rec.percentage !== undefined ? ` (${rec.percentage}%)` : ''}
+                            {rec.note ? ` · ${rec.note}` : ''}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 );
@@ -1264,17 +1457,18 @@ export const PaymentsExchangeView: React.FC = () => {
                           </p>
                         </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        {(isSeller || isAdmin) && exc.status === 'Escrow Locked' && (
-                          <button
-                            type="button"
-                            onClick={() => deactivatePointExchange(exc.id)}
-                            className="px-3 py-1.5 rounded-md border border-amber-400/50 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 inline-flex items-center gap-1 font-medium"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                            Deactivate Exchange
-                          </button>
-                        )}
+                      <div className="flex items-center gap-2 flex-wrap">
+                        {(isSeller || isAdmin) &&
+                          (exc.status === 'Escrow Locked' || exc.status === 'Proof Submitted') && (
+                            <button
+                              type="button"
+                              onClick={() => deactivatePointExchange(exc.id)}
+                              className="px-3 py-1.5 rounded-md border border-amber-400/50 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 inline-flex items-center gap-1 font-medium"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              Deactivate &amp; Unlock
+                            </button>
+                          )}
                         {isSeller && exc.status === 'Proof Submitted' && (
                           <button
                             type="button"
@@ -1284,13 +1478,39 @@ export const PaymentsExchangeView: React.FC = () => {
                             Confirm Cash &amp; Release
                           </button>
                         )}
+                        {isAdmin && exc.status === 'Proof Submitted' && !isSeller && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              adminResolveObligation('point_exchange', exc.id, 'FULFILL', 'Admin released swap after proof verification')
+                            }
+                            className="px-2.5 py-1.5 rounded-md bg-emerald-700 text-white font-semibold inline-flex items-center gap-1"
+                          >
+                            <ShieldCheck className="w-3.5 h-3.5" /> Admin Release
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => openUnifiedLedger({ search: exc.exchange_code, category: 'Point Exchange' })}
+                          className="px-2 py-1.5 rounded-md border border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300"
+                        >
+                          Ledger
+                        </button>
                       </div>
                     </div>
-                    {exc.status === 'Proof Submitted' && (
-                      <p className="text-[11px] text-amber-700 dark:text-amber-400">
-                        Active settlement: cash proof submitted ({exc.payment_proof || 'Attached'}). Receiver-only confirmation: only cash receiver ({exc.seller_uid}) confirms &amp; releases points.
+                    <div className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1 text-[11px] font-mono-tabular">
+                      <p className="text-stone-700 dark:text-stone-300">
+                        Escrow Trace · Seller {exc.seller_uid}
+                        {exc.buyer_uid ? ` ↔ Buyer ${exc.buyer_uid}` : ' (Open for Buyer Cash Proof)'} ·
+                        Obligation: {exc.obligation_status}
                       </p>
-                    )}
+                      {exc.notes && <p className="text-stone-500">Notes: {exc.notes}</p>}
+                      {exc.status === 'Proof Submitted' && (
+                        <p className="text-amber-700 dark:text-amber-400 font-sans">
+                          Active settlement: cash proof submitted ({exc.payment_proof || 'Attached'}). Receiver-only confirmation: cash receiver ({exc.seller_uid}) confirms &amp; releases points.
+                        </p>
+                      )}
+                    </div>
                     {!isSeller && exc.status === 'Escrow Locked' && (
                       <div className="flex gap-2 pt-1">
                         <input
@@ -1315,357 +1535,6 @@ export const PaymentsExchangeView: React.FC = () => {
                 );
               })}
             </div>
-          </div>
-        </div>
-      )}
-
-      {subTab === 'transactions' && (
-        <div className="space-y-6">
-          {/* Track Payment by Reference Code or Receipt Number */}
-          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
-                  <Receipt className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
-                  Track Payment by Reference Code or Receipt Number
-                </h2>
-                <p className="text-xs text-stone-500 dark:text-stone-400">
-                  Enter any Receipt # (RCP-...), Reference Code (C2P-..., P2P-..., ORD-..., SRV-..., EXC-..., INV-..., BAT-...), or UID across the entire ledger.
-                </p>
-              </div>
-            </div>
-            <div className="relative">
-              <Search className="w-4 h-4 text-stone-400 absolute start-3 top-2.5" />
-              <input
-                type="text"
-                value={trackCodeQuery}
-                onChange={(e) => setTrackCodeQuery(e.target.value)}
-                placeholder="Track by RCP-..., C2P-..., P2P-..., ORD-..., SRV-..., REQ-..., EXC-..., or UID..."
-                className="w-full ps-9 pe-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
-              />
-            </div>
-
-            {trackCodeQuery.trim() && (
-              trackedRecords.length === 0 ? (
-                <p className="text-xs text-stone-500 dark:text-stone-400">
-                  No ledger payment or receipt matches &ldquo;{trackCodeQuery}&rdquo;.
-                </p>
-              ) : (
-                <div className="divide-y divide-stone-100 dark:divide-stone-800 border border-stone-200 dark:border-stone-800 rounded-lg bg-stone-50 dark:bg-[#0B0D10] p-3 max-h-80 overflow-y-auto space-y-2">
-                  {trackedRecords.map((rec) => {
-                    const safeEvidence = sanitizeExternalLink(rec.evidence_link);
-                    const safeMap = sanitizeExternalLink(rec.google_map_link);
-                    return (
-                      <div key={rec.id} className="pt-2 first:pt-0 text-xs space-y-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-mono-tabular font-semibold text-emerald-700 dark:text-emerald-400">
-                              {rec.receipt_number}
-                            </span>
-                            <span className="font-mono-tabular font-semibold text-[#B88B1E] dark:text-[#D4AF37]">
-                              {rec.code}
-                            </span>
-                            <span className="px-1.5 py-0.5 rounded border border-stone-300 dark:border-stone-700 text-[11px]">
-                              {rec.category}
-                            </span>
-                            {rec.payment_model && (
-                              <span className="text-stone-500">{rec.payment_model}</span>
-                            )}
-                          </div>
-                          <span className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                            {rec.direction === 'Escrow' ? `${rec.amount} (Escrow)` : `${rec.direction}${rec.amount} pts`}
-                          </span>
-                        </div>
-                        <p className="text-stone-600 dark:text-stone-300">
-                          Issuer: <span className="font-mono-tabular font-semibold">{rec.issuerUid}</span> → Receiver:{' '}
-                          <span className="font-mono-tabular font-semibold">{rec.receiverUid}</span> · Status:{' '}
-                          <span className="font-semibold">{rec.status}</span>
-                          {rec.confirmation_status ? ` · Confirmation: ${rec.confirmation_status}` : ''}
-                          {rec.confirmed_by_uid ? ` (By ${rec.confirmed_by_uid})` : ''}
-                        </p>
-                        <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                          {rec.summary}
-                          {rec.linked_order_number ? ` · Order ${rec.linked_order_number}` : ''}
-                          {rec.delivery_number ? ` · Delivery ${rec.delivery_number}` : ''}
-                          {rec.linked_listing_code ? ` · Listing ${rec.linked_listing_code}` : ''}
-                          {rec.linked_project_code ? ` · Project ${rec.linked_project_code}` : ''}
-                          {rec.widget_name ? ` · Widget ${rec.widget_name}` : ''}
-                          {rec.trigger_type && rec.trigger_type !== 'None' ? ` · Trigger: ${rec.trigger_type}` : ''}
-                          {safeEvidence && (
-                            <a
-                              href={safeEvidence}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="ms-2 text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
-                            >
-                              Evidence
-                            </a>
-                          )}
-                          {safeMap && (
-                            <a
-                              href={safeMap}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="ms-2 text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
-                            >
-                              Map
-                            </a>
-                          )}
-                        </p>
-                      </div>
-                    );
-                  })}
-                </div>
-              )
-            )}
-          </div>
-
-          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
-                  Detailed Unified UID Transaction Ledger ({filteredUnifiedTransactions.length})
-                </h2>
-                <p className="text-xs text-stone-500 dark:text-stone-400">
-                  Every service log, deduction, order, delivery, C2P/P2P payment, batch payout, exchange, and investment with Receipt #, confirmation party, triggers, and linked entities.
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <input
-                  type="text"
-                  value={txFilterQuery}
-                  onChange={(e) => setTxFilterQuery(e.target.value)}
-                  placeholder="Filter receipt #, code, UID..."
-                  className="px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                />
-                <select
-                  value={txCategoryFilter}
-                  onChange={(e) => setTxCategoryFilter(e.target.value)}
-                  className="px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                >
-                  <option value="ALL">All Categories</option>
-                  <option value="Service">Service</option>
-                  <option value="Deduction">Deduction</option>
-                  <option value="Order">Order</option>
-                  <option value="C2P">C2P</option>
-                  <option value="P2P">P2P</option>
-                  <option value="Batch">Batch</option>
-                  <option value="Exchange">Exchange</option>
-                  <option value="Investment">Investment</option>
-                </select>
-                <select
-                  value={txLookupUid}
-                  onChange={(e) => setTxLookupUid(e.target.value)}
-                  className="px-3 py-2 text-xs font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                >
-                  {profiles.map((p) => (
-                    <option key={p.universal_id} value={p.universal_id}>
-                      {p.universal_id} — {p.full_name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
-            {txLookupMetrics && (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-xs font-mono-tabular">
-                <div>
-                  <span className="block text-[11px] text-stone-500">Carried Balance</span>
-                  <span className="font-semibold text-stone-900 dark:text-stone-100">
-                    {txLookupMetrics.carried_balance} pts
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-[11px] text-stone-500">Total Earned</span>
-                  <span className="font-semibold text-emerald-700 dark:text-emerald-400">
-                    +{txLookupMetrics.total_earned} pts
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-[11px] text-stone-500">Total Deductions</span>
-                  <span className="font-semibold text-rose-700 dark:text-rose-400">
-                    -{txLookupMetrics.total_deductions} pts
-                  </span>
-                </div>
-                <div>
-                  <span className="block text-[11px] text-stone-500">Net Balance</span>
-                  <span className="font-semibold text-stone-900 dark:text-stone-100">
-                    {txLookupMetrics.balance} pts
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {filteredUnifiedTransactions.length === 0 ? (
-              <p className="text-xs text-stone-500 py-8 text-center">
-                No matching transactions recorded for {txLookupUid}.
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-start text-xs">
-                  <thead>
-                    <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500 dark:text-stone-400">
-                      <th className="py-2 pe-3 font-medium">Date</th>
-                      <th className="py-2 pe-3 font-medium">Receipt # / Code</th>
-                      <th className="py-2 pe-3 font-medium">Category &amp; Model</th>
-                      <th className="py-2 pe-3 font-medium">Issuer → Receiver</th>
-                      <th className="py-2 pe-3 font-medium">Role</th>
-                      <th className="py-2 pe-3 font-medium">Confirmation &amp; Status</th>
-                      <th className="py-2 pe-3 font-medium">Details</th>
-                      <th className="py-2 text-end font-medium">Points</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
-                    {filteredUnifiedTransactions.map((tx) => {
-                      const isExpanded = expandedTxId === tx.id;
-                      const safeEvidence = sanitizeExternalLink(tx.evidence_link);
-                      const safeMap = sanitizeExternalLink(tx.google_map_link);
-                      return (
-                        <React.Fragment key={tx.id}>
-                          <tr className="hover:bg-stone-50 dark:hover:bg-stone-900/40">
-                            <td className="py-2.5 pe-3 font-mono-tabular text-stone-500 whitespace-nowrap">
-                              <span className="block">{tx.created_at.slice(0, 10)}</span>
-                              <span className="text-[10px]">{tx.created_at.slice(11, 16)}</span>
-                            </td>
-                            <td className="py-2.5 pe-3 font-mono-tabular whitespace-nowrap">
-                              <span className="block font-semibold text-emerald-700 dark:text-emerald-400">
-                                {tx.receipt_number}
-                              </span>
-                              <span className="block font-semibold text-stone-900 dark:text-stone-100">
-                                {tx.code}
-                              </span>
-                            </td>
-                            <td className="py-2.5 pe-3">
-                              <span className="block font-medium text-stone-900 dark:text-stone-100">
-                                {tx.category}
-                              </span>
-                              {tx.payment_model && (
-                                <span className="block text-[11px] text-stone-500">
-                                  {tx.payment_model}
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2.5 pe-3 whitespace-nowrap font-mono-tabular">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  tx.issuerUid.startsWith('UID-') && setInspectedUid(tx.issuerUid)
-                                }
-                                className="notranslate text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
-                              >
-                                {tx.issuerUid}
-                              </button>
-                              <span className="mx-1 text-stone-400">→</span>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  tx.receiverUid.startsWith('UID-') && setInspectedUid(tx.receiverUid)
-                                }
-                                className="notranslate text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
-                              >
-                                {tx.receiverUid}
-                              </button>
-                            </td>
-                            <td className="py-2.5 pe-3 text-stone-600 dark:text-stone-300">
-                              {tx.role}
-                            </td>
-                            <td className="py-2.5 pe-3">
-                              <span className="block font-medium text-stone-800 dark:text-stone-200">
-                                {tx.status}
-                              </span>
-                              {tx.confirmation_status && (
-                                <span className="block text-[11px] text-stone-500">
-                                  {tx.confirmation_status}
-                                  {tx.confirmed_by_uid ? ` (${tx.confirmed_by_uid})` : ''}
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-2.5 pe-3 text-stone-600 dark:text-stone-300 max-w-xs">
-                              <div className="flex items-center gap-1.5">
-                                <span className="truncate">{tx.summary}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => setExpandedTxId(isExpanded ? null : tx.id)}
-                                  className="p-0.5 text-[#B88B1E] dark:text-[#D4AF37] shrink-0"
-                                  title="Inspect full transaction details"
-                                >
-                                  {isExpanded ? (
-                                    <ChevronUp className="w-3.5 h-3.5" />
-                                  ) : (
-                                    <ChevronDown className="w-3.5 h-3.5" />
-                                  )}
-                                </button>
-                              </div>
-                            </td>
-                            <td
-                              className={`py-2.5 text-end font-mono-tabular font-semibold whitespace-nowrap ${
-                                tx.direction === '+'
-                                  ? 'text-emerald-700 dark:text-emerald-400'
-                                  : tx.direction === '-'
-                                    ? 'text-rose-700 dark:text-rose-400'
-                                    : 'text-stone-600 dark:text-stone-300'
-                              }`}
-                            >
-                              {tx.direction === 'Escrow'
-                                ? `${tx.amount} (Escrow)`
-                                : `${tx.direction}${tx.amount}`}
-                            </td>
-                          </tr>
-                          {isExpanded && (
-                            <tr className="bg-stone-50/80 dark:bg-[#0B0D10]/80">
-                              <td colSpan={8} className="px-4 py-3 text-[11px] text-stone-600 dark:text-stone-300 space-y-1">
-                                <div className="flex flex-wrap gap-x-4 gap-y-1 font-mono-tabular">
-                                  <span>Receipt: {tx.receipt_number}</span>
-                                  <span>Ref Code: {tx.code}</span>
-                                  {tx.logged_date && <span>Logged Date: {tx.logged_date}</span>}
-                                  {tx.confirmed_at && <span>Confirmed At: {tx.confirmed_at.slice(0, 16).replace('T', ' ')}</span>}
-                                  {tx.linked_order_number && <span>Order: {tx.linked_order_number}</span>}
-                                  {tx.delivery_number && <span>Delivery: {tx.delivery_number}</span>}
-                                  {tx.linked_listing_code && <span>Listing: {tx.linked_listing_code}</span>}
-                                  {tx.linked_project_code && <span>Project: {tx.linked_project_code}</span>}
-                                  {tx.widget_name && <span>Widget: {tx.widget_name}</span>}
-                                </div>
-                                {(tx.trigger_type || tx.trigger_payload || tx.notes) && (
-                                  <p>
-                                    {tx.trigger_type ? `Trigger: ${tx.trigger_type}` : ''}
-                                    {tx.trigger_payload ? ` (${tx.trigger_payload})` : ''}
-                                    {tx.notes ? `${tx.trigger_type ? ' · ' : ''}Notes: ${tx.notes}` : ''}
-                                  </p>
-                                )}
-                                {(safeEvidence || safeMap) && (
-                                  <div className="flex items-center gap-3">
-                                    {safeEvidence && (
-                                      <a
-                                        href={safeEvidence}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-[#B88B1E] dark:text-[#D4AF37] hover:underline inline-flex items-center gap-1"
-                                      >
-                                        <ExternalLink className="w-3 h-3" /> Evidence Link
-                                      </a>
-                                    )}
-                                    {safeMap && (
-                                      <a
-                                        href={safeMap}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="text-[#B88B1E] dark:text-[#D4AF37] hover:underline inline-flex items-center gap-1"
-                                      >
-                                        <ExternalLink className="w-3 h-3" /> Google Map Link
-                                      </a>
-                                    )}
-                                  </div>
-                                )}
-                              </td>
-                            </tr>
-                          )}
-                        </React.Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
           </div>
         </div>
       )}

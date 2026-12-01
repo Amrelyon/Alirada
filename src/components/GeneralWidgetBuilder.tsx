@@ -16,6 +16,7 @@ import {
   Unlock,
 } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
+import { resolveReceiptNumber } from '../lib/ledgerMath';
 import { encodeGeneralWidgetPreview, normalizePlatformUrlInput } from '../lib/widgetPreview';
 import {
   PaymentWidgetConfig,
@@ -349,12 +350,27 @@ export const GeneralWidgetBuilder: React.FC = () => {
     isAdmin,
     paymentWidgets,
     widgetTargetConfigs,
+    serviceLogs,
+    deductionLogs,
+    orders,
+    transactionRefs,
+    batchPayments,
+    pointExchanges,
+    investments,
     savePaymentWidget,
     deactivatePaymentWidget,
     deletePaymentWidget,
     saveWidgetTargetConfig,
     deactivateWidgetTargetConfig,
     deleteWidgetTargetConfig,
+    confirmServiceLogReceipt,
+    confirmOrderDelivery,
+    cancelPendingOrder,
+    redeemTransactionRef,
+    releasePointExchange,
+    deactivatePointExchange,
+    settleOrCancelInvestment,
+    openUnifiedLedger,
     setActiveGeneralWidgetCode,
     pushToast,
   } = useAlirada();
@@ -414,6 +430,180 @@ export const GeneralWidgetBuilder: React.FC = () => {
   const visibleBizConfigs = widgetTargetConfigs.filter(
     (c) => isAdmin || c.target_uid === currentProfile.universal_id
   );
+
+  interface WidgetTxRow {
+    id: string;
+    rawId: string;
+    kind: 'service' | 'deduction' | 'order' | 'ref' | 'batch' | 'exchange' | 'investment';
+    code: string;
+    receipt: string;
+    summary: string;
+    points: number;
+    status: string;
+    canConfirmService?: boolean;
+    canConfirmOrder?: boolean;
+    canCancelOrder?: boolean;
+    canRedeemRef?: boolean;
+    canReleaseExchange?: boolean;
+    canDeactivateExchange?: boolean;
+    canSettleInv?: boolean;
+    orderObj?: (typeof orders)[number];
+    refCode?: string;
+  }
+
+  const getWidgetTransactions = (widgetCode: string, targetUidFilter?: string): WidgetTxRow[] => {
+    const codeNeedle = widgetCode === '*' ? 'Widget ' : `Widget ${widgetCode}`;
+    const hasTag = (txt?: string) => {
+      if (!txt) return false;
+      return txt.toLowerCase().includes(codeNeedle.toLowerCase());
+    };
+    const matchesTarget = (uidA?: string, uidB?: string) => {
+      if (!targetUidFilter) return true;
+      const t = targetUidFilter.toUpperCase();
+      return uidA?.toUpperCase() === t || uidB?.toUpperCase() === t;
+    };
+    const rows: WidgetTxRow[] = [];
+    const me = currentProfile.universal_id.toUpperCase();
+
+    serviceLogs.forEach((s) => {
+      if (hasTag(s.notes) && matchesTarget(s.provider_uid, s.recipient_uid)) {
+        const st = s.confirmation_status || 'Confirmed';
+        rows.push({
+          id: `srv_${s.id}`,
+          rawId: s.id,
+          kind: 'service',
+          code: s.log_number,
+          receipt: resolveReceiptNumber(s.receipt_number, s.log_number),
+          summary: `${s.service_type} (${s.provider_uid} → ${s.recipient_uid})`,
+          points: s.final_score,
+          status: st,
+          canConfirmService:
+            st === 'Pending Confirmation' &&
+            s.recipient_uid.toUpperCase() === me &&
+            s.provider_uid.toUpperCase() !== me,
+        });
+      }
+    });
+
+    deductionLogs.forEach((d) => {
+      if (hasTag(d.notes) && matchesTarget(d.requester_uid, d.requested_servant_uid)) {
+        rows.push({
+          id: `ded_${d.id}`,
+          rawId: d.id,
+          kind: 'deduction',
+          code: d.request_number,
+          receipt: resolveReceiptNumber(d.receipt_number, d.request_number),
+          summary: `Requested Servant (${d.requester_uid} → ${d.requested_servant_uid})`,
+          points: d.deducted_score,
+          status: d.status,
+        });
+      }
+    });
+
+    orders.forEach((o) => {
+      if (hasTag(o.notes) && matchesTarget(o.buyer_uid, o.seller_uid)) {
+        const awaiting =
+          o.delivery_status === 'Awaiting' &&
+          o.order_status !== 'Completed' &&
+          o.order_status !== 'Rejected' &&
+          o.order_status !== 'Cancelled';
+        rows.push({
+          id: `ord_${o.id}`,
+          rawId: o.id,
+          kind: 'order',
+          code: o.order_number,
+          receipt: resolveReceiptNumber(o.receipt_number, o.order_number),
+          summary: `${o.listing_code} (${o.buyer_uid} → ${o.seller_uid})`,
+          points: o.total_points,
+          status: o.delivery_status,
+          canConfirmOrder:
+            awaiting && o.buyer_uid.toUpperCase() === me && o.seller_uid.toUpperCase() !== me,
+          canCancelOrder:
+            awaiting &&
+            (o.buyer_uid.toUpperCase() === me || o.seller_uid.toUpperCase() === me || isAdmin),
+          orderObj: o,
+        });
+      }
+    });
+
+    transactionRefs.forEach((r) => {
+      if ((hasTag(r.description) || hasTag(r.widget_name)) && matchesTarget(r.issuer_uid, r.counterparty_uid)) {
+        const pending = r.status === 'Pending' || r.status === 'Open';
+        rows.push({
+          id: `ref_${r.id}`,
+          rawId: r.id,
+          kind: 'ref',
+          code: r.ref_code,
+          receipt: resolveReceiptNumber(r.receipt_number, r.ref_code),
+          summary: `${r.ref_type} (${r.issuer_uid}${r.counterparty_uid ? ` → ${r.counterparty_uid}` : ''})`,
+          points: r.points_amount,
+          status: r.status,
+          canRedeemRef:
+            r.ref_type === 'P2P' &&
+            pending &&
+            r.issuer_uid.toUpperCase() !== me &&
+            (!r.counterparty_uid || r.counterparty_uid.toUpperCase() === me),
+          refCode: r.ref_code,
+        });
+      }
+    });
+
+    batchPayments.forEach((b) => {
+      if (hasTag(b.notes) && matchesTarget(b.creator_uid)) {
+        const total = b.recipients.reduce((s, r) => s + (Number(r.points) || 0), 0);
+        rows.push({
+          id: `bat_${b.id}`,
+          rawId: b.id,
+          kind: 'batch',
+          code: b.batch_code,
+          receipt: resolveReceiptNumber(b.receipt_number, b.batch_code),
+          summary: `${b.batch_name} (${b.recipients.length} recipients)`,
+          points: total,
+          status: b.send_count > 0 ? `Sent ${b.send_count}×` : 'Template',
+        });
+      }
+    });
+
+    pointExchanges.forEach((e) => {
+      if (hasTag(e.notes) && matchesTarget(e.seller_uid, e.buyer_uid)) {
+        rows.push({
+          id: `exc_${e.id}`,
+          rawId: e.id,
+          kind: 'exchange',
+          code: e.exchange_code,
+          receipt: resolveReceiptNumber(e.receipt_number, e.exchange_code),
+          summary: `${e.points_requested} pts ↔ ${e.cash_amount} ${e.currency}`,
+          points: e.points_requested,
+          status: e.status,
+          canReleaseExchange: e.status === 'Proof Submitted' && e.seller_uid.toUpperCase() === me,
+          canDeactivateExchange:
+            (e.status === 'Escrow Locked' || e.status === 'Proof Submitted') &&
+            (e.seller_uid.toUpperCase() === me || isAdmin),
+        });
+      }
+    });
+
+    if (targetUidFilter) {
+      investments.forEach((i) => {
+        if (i.investor_uid.toUpperCase() === targetUidFilter.toUpperCase()) {
+          rows.push({
+            id: `inv_${i.id}`,
+            rawId: i.id,
+            kind: 'investment',
+            code: i.investment_code,
+            receipt: resolveReceiptNumber(i.receipt_number, i.investment_code),
+            summary: `Investment ${i.project_code} (${i.share_percentage}%)`,
+            points: i.invested_points,
+            status: i.status,
+            canSettleInv:
+              i.status === 'Active' && (isAdmin || i.investor_uid.toUpperCase() === me),
+          });
+        }
+      });
+    }
+
+    return rows;
+  };
 
   const toggleService = (svc: PaymentWidgetServiceType) => {
     setEnabledServices((prev) =>
@@ -994,6 +1184,106 @@ export const GeneralWidgetBuilder: React.FC = () => {
                         Platforms: {w.allowed_platform_urls.join(' · ')}
                       </p>
 
+                      {(() => {
+                        const widgetTxs = getWidgetTransactions(w.widget_code);
+                        return (
+                          <div className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1.5 text-[11px]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-stone-800 dark:text-stone-200">
+                                Widget Transactions &amp; Fulfillment ({widgetTxs.length})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => openUnifiedLedger({ search: w.widget_code })}
+                                className="text-[#B88B1E] dark:text-[#D4AF37] hover:underline font-medium"
+                              >
+                                Unified Ledger →
+                              </button>
+                            </div>
+                            {widgetTxs.length === 0 ? (
+                              <p className="text-stone-500">No payments processed through {w.widget_code} yet.</p>
+                            ) : (
+                              widgetTxs.map((tx) => (
+                                <div
+                                  key={tx.id}
+                                  className="pt-1.5 border-t border-stone-200/70 dark:border-stone-800 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5"
+                                >
+                                  <div className="font-mono-tabular">
+                                    <span className="font-semibold text-stone-900 dark:text-stone-100">{tx.code}</span>{' '}
+                                    <span className="text-emerald-700 dark:text-emerald-400">({tx.receipt})</span>{' '}
+                                    · {tx.summary} · {tx.points} pts · <span className="font-semibold">{tx.status}</span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    {tx.canConfirmService && (
+                                      <button
+                                        type="button"
+                                        onClick={() => confirmServiceLogReceipt(tx.rawId, 'Confirmed')}
+                                        className="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold"
+                                      >
+                                        Confirm Service
+                                      </button>
+                                    )}
+                                    {tx.canConfirmOrder && tx.orderObj && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          confirmOrderDelivery({
+                                            order: tx.orderObj!,
+                                            status: 'Delivered',
+                                            notes: `Fulfilled via ${w.widget_code}`,
+                                          })
+                                        }
+                                        className="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold"
+                                      >
+                                        Confirm Delivery
+                                      </button>
+                                    )}
+                                    {tx.canCancelOrder && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          cancelPendingOrder(tx.rawId, `Cancelled via ${w.widget_code}`)
+                                        }
+                                        className="px-2 py-0.5 rounded border border-rose-400/60 text-rose-700 dark:text-rose-400"
+                                      >
+                                        Cancel Order
+                                      </button>
+                                    )}
+                                    {tx.canRedeemRef && tx.refCode && (
+                                      <button
+                                        type="button"
+                                        onClick={() => redeemTransactionRef(tx.refCode!)}
+                                        className="px-2 py-0.5 rounded bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold"
+                                      >
+                                        Confirm P2P
+                                      </button>
+                                    )}
+                                    {tx.canReleaseExchange && (
+                                      <button
+                                        type="button"
+                                        onClick={() => releasePointExchange(tx.rawId)}
+                                        className="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold"
+                                      >
+                                        Release Escrow
+                                      </button>
+                                    )}
+                                    {tx.canDeactivateExchange && (
+                                      <button
+                                        type="button"
+                                        onClick={() => deactivatePointExchange(tx.rawId)}
+                                        className="px-2 py-0.5 rounded border border-amber-400/60 text-amber-700 dark:text-amber-400"
+                                      >
+                                        Unlock Escrow
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       {snippetOpen && snippets && (
                         <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-2">
                           <div className="flex items-center justify-between flex-wrap gap-2">
@@ -1267,6 +1557,85 @@ export const GeneralWidgetBuilder: React.FC = () => {
                           Platform Filter: {c.platform_url}
                         </p>
                       )}
+                      {(() => {
+                        const bizTxs = getWidgetTransactions(c.widget_code || '*', c.target_uid);
+                        return (
+                          <div className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1.5 text-[11px]">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-stone-800 dark:text-stone-200">
+                                Transactions for {c.target_uid} ({bizTxs.length})
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => openUnifiedLedger({ scope: 'uid', uid: c.target_uid })}
+                                className="text-[#B88B1E] dark:text-[#D4AF37] hover:underline font-medium"
+                              >
+                                Inspect {c.target_uid} in Unified Ledger →
+                              </button>
+                            </div>
+                            {bizTxs.length === 0 ? (
+                              <p className="text-stone-500">No widget transactions recorded for {c.target_uid} yet.</p>
+                            ) : (
+                              bizTxs.map((tx) => (
+                                <div
+                                  key={tx.id}
+                                  className="pt-1.5 border-t border-stone-200/70 dark:border-stone-800 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5"
+                                >
+                                  <div className="font-mono-tabular">
+                                    <span className="font-semibold text-stone-900 dark:text-stone-100">{tx.code}</span>{' '}
+                                    <span className="text-emerald-700 dark:text-emerald-400">({tx.receipt})</span>{' '}
+                                    · {tx.summary} · {tx.points} pts · <span className="font-semibold">{tx.status}</span>
+                                  </div>
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    {tx.canConfirmService && (
+                                      <button
+                                        type="button"
+                                        onClick={() => confirmServiceLogReceipt(tx.rawId, 'Confirmed')}
+                                        className="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold"
+                                      >
+                                        Confirm Service
+                                      </button>
+                                    )}
+                                    {tx.canConfirmOrder && tx.orderObj && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          confirmOrderDelivery({
+                                            order: tx.orderObj!,
+                                            status: 'Delivered',
+                                            notes: `Fulfilled for ${c.target_uid}`,
+                                          })
+                                        }
+                                        className="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold"
+                                      >
+                                        Confirm Delivery
+                                      </button>
+                                    )}
+                                    {tx.canCancelOrder && (
+                                      <button
+                                        type="button"
+                                        onClick={() => cancelPendingOrder(tx.rawId, `Cancelled via ${c.config_code}`)}
+                                        className="px-2 py-0.5 rounded border border-rose-400/60 text-rose-700 dark:text-rose-400"
+                                      >
+                                        Cancel Order
+                                      </button>
+                                    )}
+                                    {tx.canSettleInv && (
+                                      <button
+                                        type="button"
+                                        onClick={() => settleOrCancelInvestment(tx.rawId, 'Returned')}
+                                        className="px-2 py-0.5 rounded border border-emerald-500/60 text-emerald-700 dark:text-emerald-400"
+                                      >
+                                        Return Principal
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              ))
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })}

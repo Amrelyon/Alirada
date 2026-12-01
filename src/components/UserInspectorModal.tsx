@@ -8,7 +8,6 @@ import {
   Award,
   Lock,
   Edit3,
-  BookOpen,
   MessageSquareReply,
   Activity,
   Camera,
@@ -22,10 +21,8 @@ import {
 import { useAlirada } from '../context/AliradaContext';
 import { normalizeMediaImageUrl, sanitizeExternalLink } from '../lib/mediaUtils';
 import {
-  buildUidUnifiedTransactions,
   computeRecognitionIntegrity,
   hasDealtWithUid,
-  resolveReceiptNumber,
 } from '../lib/ledgerMath';
 import { EntityType, VisibilityScope } from '../types/alirada';
 import { UserAvatar } from './UserAvatar';
@@ -42,8 +39,6 @@ export const UserInspectorModal: React.FC = () => {
     serviceLogs,
     deductionLogs,
     orders,
-    deliveries,
-    investments,
     transactionRefs,
     batchPayments,
     pointExchanges,
@@ -54,12 +49,12 @@ export const UserInspectorModal: React.FC = () => {
     replyToRecognition,
     updateOwnProfile,
     addCameraProfilePicture,
-    confirmServiceLogReceipt,
     canViewContact,
     canMessageUser,
     sendDirectMessage,
     setReportModalTarget,
     setActiveSection,
+    openUnifiedLedger,
   } = useAlirada();
 
   const [direction, setDirection] = useState<'UPWARD' | 'COMPENSATE'>('UPWARD');
@@ -191,22 +186,9 @@ export const UserInspectorModal: React.FC = () => {
   const metrics = metricsMap[profile.universal_id];
   const votesForUser = recognitionVotes.filter((v) => v.target_uid === profile.universal_id);
   const recognitionIntegrity = computeRecognitionIntegrity(profile.universal_id, recognitionVotes);
-  const recentLogsForUser = serviceLogs
-    .filter(
-      (l) =>
-        l.provider_uid === profile.universal_id || l.recipient_uid === profile.universal_id
-    )
-    .slice(0, 5);
-  const unifiedTxsForUser = buildUidUnifiedTransactions(profile.universal_id, {
-    serviceLogs,
-    deductionLogs,
-    orders,
-    deliveries,
-    investments,
-    transactionRefs,
-    batchPayments,
-    pointExchanges,
-  }).slice(0, 10);
+  const totalLogsForUser = serviceLogs.filter(
+    (l) => l.provider_uid === profile.universal_id || l.recipient_uid === profile.universal_id
+  ).length;
   const isSelf = Boolean(firebaseUser && currentProfile.universal_id === profile.universal_id);
   const canRecognizeTarget =
     !isSelf &&
@@ -767,143 +749,28 @@ export const UserInspectorModal: React.FC = () => {
           </p>
         )}
 
-        {/* Recent Service Activity */}
-        <div className="space-y-2 border-b border-stone-200 dark:border-stone-800 pb-4">
-          <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
-            <BookOpen className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
-            Recent Cooperative Ledger Activity ({recentLogsForUser.length})
-          </h3>
-          {recentLogsForUser.length === 0 ? (
-            <p className="text-xs text-stone-500 dark:text-stone-400">
-              No recent service ledger entries for {profile.universal_id}.
+        {/* Single Unified Ledger Link (No Duplicate Ledger Tables) */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-stone-200 dark:border-stone-800 pb-4 text-xs">
+          <div className="space-y-0.5">
+            <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+              <Activity className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+              Transaction &amp; Service Ledger History ({totalLogsForUser} service logs · {metrics?.services_given ?? 0} confirmed given)
+            </h3>
+            <p className="text-stone-500 dark:text-stone-400">
+              All service logs, orders, C2P/P2P transfers, exchanges, batches, and investments for {profile.universal_id} live in the single Unified Ledger with complete filters and actions.
             </p>
-          ) : (
-            <div className="divide-y divide-stone-200 dark:divide-stone-800 max-h-48 overflow-y-auto text-xs">
-              {recentLogsForUser.map((l) => {
-                const isProvider = l.provider_uid === profile.universal_id;
-                const counterpartyUid = isProvider ? l.recipient_uid : l.provider_uid;
-                const confStatus = l.confirmation_status || 'Confirmed';
-                const rcp = resolveReceiptNumber(l.receipt_number, l.log_number);
-                const canReceiverConfirm =
-                  firebaseUser &&
-                  l.recipient_uid.toUpperCase() === currentProfile.universal_id.toUpperCase() &&
-                  l.provider_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase() &&
-                  confStatus === 'Pending Confirmation';
-                return (
-                  <div key={l.id} className="py-2 flex items-center justify-between gap-3">
-                    <div className="min-w-0 space-y-0.5">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="font-mono-tabular text-stone-500">{l.logged_date}</span>
-                        <span className="font-mono-tabular text-[11px] text-[#B88B1E] dark:text-[#D4AF37]">
-                          {rcp}
-                        </span>
-                        <span className="font-medium text-stone-900 dark:text-stone-100 truncate">
-                          {l.service_type}
-                        </span>
-                        <span className="text-stone-500">
-                          ({isProvider ? 'Served' : 'Received from'}
-                        </span>
-                        <UserAvatar universalId={counterpartyUid} showUid />
-                        <span className="text-stone-500">)</span>
-                      </div>
-                      <p className="text-[11px] text-stone-500">
-                        Status:{' '}
-                        <span
-                          className={
-                            confStatus === 'Confirmed'
-                              ? 'text-emerald-700 dark:text-emerald-400 font-medium'
-                              : confStatus === 'Disputed'
-                                ? 'text-rose-700 dark:text-rose-400 font-medium'
-                                : 'text-amber-700 dark:text-amber-400 font-medium'
-                          }
-                        >
-                          {confStatus}
-                        </span>
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2 shrink-0">
-                      {canReceiverConfirm && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => confirmServiceLogReceipt(l.id, 'Confirmed')}
-                            className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold"
-                          >
-                            Confirm Received
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => confirmServiceLogReceipt(l.id, 'Disputed')}
-                            className="px-2 py-1 rounded border border-rose-400 text-rose-700 dark:text-rose-400 text-[11px]"
-                          >
-                            Dispute
-                          </button>
-                        </>
-                      )}
-                      <span
-                        className={`font-mono-tabular font-semibold shrink-0 ${
-                          isProvider
-                            ? confStatus === 'Confirmed'
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-amber-700 dark:text-amber-400'
-                            : 'text-stone-600 dark:text-stone-300'
-                        }`}
-                      >
-                        {isProvider ? `+${l.final_score}` : `${l.hours}h × H${l.hardship}`}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
-        {/* Unified Transactions under UID (Issuer & Receiver) */}
-        <div className="space-y-2 border-b border-stone-200 dark:border-stone-800 pb-4">
-          <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
-            <Activity className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
-            All UID Transactions — Issuer &amp; Receiver ({unifiedTxsForUser.length})
-          </h3>
-          {unifiedTxsForUser.length === 0 ? (
-            <p className="text-xs text-stone-500 dark:text-stone-400">
-              No transactions recorded yet under {profile.universal_id}.
-            </p>
-          ) : (
-            <div className="divide-y divide-stone-200 dark:divide-stone-800 max-h-48 overflow-y-auto text-xs">
-              {unifiedTxsForUser.map((tx) => (
-                <div key={tx.id} className="py-2 flex items-center justify-between gap-3">
-                  <div className="min-w-0 space-y-0.5">
-                    <p className="font-medium text-stone-900 dark:text-stone-100 truncate">
-                      <span className="font-mono-tabular text-emerald-700 dark:text-emerald-400">
-                        {tx.receipt_number}
-                      </span>{' '}
-                      ·{' '}
-                      <span className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37]">
-                        {tx.code}
-                      </span>{' '}
-                      · {tx.category} ({tx.issuerUid} → {tx.receiverUid})
-                    </p>
-                    <p className="text-[11px] text-stone-500 truncate">
-                      {tx.summary}
-                      {tx.confirmation_status ? ` · ${tx.confirmation_status}` : ''}
-                    </p>
-                  </div>
-                  <span
-                    className={`font-mono-tabular font-semibold shrink-0 ${
-                      tx.direction === '+'
-                        ? 'text-emerald-700 dark:text-emerald-400'
-                        : tx.direction === '-'
-                          ? 'text-rose-700 dark:text-rose-400'
-                          : 'text-stone-600 dark:text-stone-300'
-                    }`}
-                  >
-                    {tx.direction === 'Escrow' ? `${tx.amount} Escrow` : `${tx.direction}${tx.amount}`}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const target = profile.universal_id;
+              setInspectedUid(null);
+              openUnifiedLedger({ scope: 'uid', uid: target });
+            }}
+            className="px-3.5 py-2 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold whitespace-nowrap shrink-0"
+          >
+            Inspect {profile.universal_id} in Unified Ledger →
+          </button>
         </div>
 
         {/* Peer Recognition Audit Trail & Fraud Integrity */}

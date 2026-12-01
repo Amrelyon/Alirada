@@ -13,7 +13,6 @@ import {
   Video,
   ExternalLink,
   CheckCircle2,
-  Receipt,
 } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
 import { HARDSHIP_MATRIX } from '../data/masterData';
@@ -23,7 +22,6 @@ import {
   resolveReceiptNumber,
 } from '../lib/ledgerMath';
 import { getEmbeddableVideoUrl, sanitizeExternalLink } from '../lib/mediaUtils';
-import { UserAvatar } from '../components/UserAvatar';
 import { InvestmentAnalyticsChart } from '../components/InvestmentAnalyticsChart';
 
 export const HomeOverviewView: React.FC = () => {
@@ -44,6 +42,7 @@ export const HomeOverviewView: React.FC = () => {
     recognitionVotes,
     systemConfig,
     setActiveSection,
+    openUnifiedLedger,
     setInspectedUid,
     notifications,
     markNotificationRead,
@@ -489,65 +488,69 @@ export const HomeOverviewView: React.FC = () => {
       {/* Recent Cooperative Activity + 10-Level Hardship Matrix */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         <div className="lg:col-span-7 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
-              Recent Cooperative Service Logs
-            </h2>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
+                Single Unified Ledger &amp; Pending Obligations
+              </h2>
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                Search every Receipt #, Reference Code, Listing ID, P2P, C2P, Order, and Exchange from one unified ledger.
+              </p>
+            </div>
             <button
               type="button"
-              onClick={() => setActiveSection('ledger')}
-              className="text-xs text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+              onClick={() => openUnifiedLedger()}
+              className="px-3 py-1.5 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 text-xs font-semibold inline-flex items-center gap-1"
             >
-              View Full Ledger
+              Open Unified Ledger <ArrowRight className="w-3.5 h-3.5" />
             </button>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500 dark:text-stone-400">
-                  <th className="py-2 pr-3 font-medium">Provider</th>
-                  <th className="py-2 pr-3 font-medium">Service</th>
-                  <th className="py-2 pr-3 font-medium">Recipient</th>
-                  <th className="py-2 text-right font-medium">Score</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
-                {serviceLogs.slice(0, 6).map((log) => {
-                  const confStatus = log.confirmation_status || 'Confirmed';
-                  const rcp = resolveReceiptNumber(log.receipt_number, log.log_number);
-                  return (
-                    <tr key={log.id} className="hover:bg-stone-50 dark:hover:bg-stone-900/40">
-                      <td className="py-2.5 pr-3">
-                        <UserAvatar universalId={log.provider_uid} showUid />
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        <p className="font-medium text-stone-900 dark:text-stone-100">{log.service_type}</p>
-                        <p className="text-[11px] text-stone-500 dark:text-stone-400 font-mono-tabular flex items-center gap-1.5 flex-wrap">
-                          <span className="inline-flex items-center gap-0.5 text-emerald-700 dark:text-emerald-400">
-                            <Receipt className="w-3 h-3" />
-                            {rcp}
-                          </span>
-                          <span>· {log.logged_date} · {log.hours}h × H{log.hardship} · {confStatus}</span>
-                        </p>
-                      </td>
-                      <td className="py-2.5 pr-3">
-                        <UserAvatar universalId={log.recipient_uid} showUid />
-                      </td>
-                      <td
-                        className={`py-2.5 text-right font-mono-tabular font-semibold ${
-                          confStatus === 'Confirmed'
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : 'text-amber-700 dark:text-amber-400'
-                        }`}
-                      >
-                        +{log.final_score}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <button
+              type="button"
+              onClick={() => openUnifiedLedger({ category: 'Service', fulfillment: 'UNFULFILLED' })}
+              className="p-3.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] text-start hover:border-[#B88B1E]"
+            >
+              <span className="text-stone-500 dark:text-stone-400 block">Pending Service Confirmations</span>
+              <span className="text-lg font-mono-tabular font-bold text-stone-900 dark:text-stone-100">
+                {serviceLogs.filter((l) => l.confirmation_status === 'Pending Confirmation').length}
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openUnifiedLedger({ category: 'Order', fulfillment: 'UNFULFILLED' })}
+              className="p-3.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] text-start hover:border-[#B88B1E]"
+            >
+              <span className="text-stone-500 dark:text-stone-400 block">Awaiting Marketplace Orders</span>
+              <span className="text-lg font-mono-tabular font-bold text-stone-900 dark:text-stone-100">
+                {
+                  orders.filter(
+                    (o) =>
+                      o.delivery_status === 'Awaiting' &&
+                      o.order_status !== 'Completed' &&
+                      o.order_status !== 'Rejected' &&
+                      o.order_status !== 'Cancelled'
+                  ).length
+                }
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => openUnifiedLedger({ fulfillment: 'HAS_OBLIGATIONS' })}
+              className="p-3.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] text-start hover:border-[#B88B1E]"
+            >
+              <span className="text-stone-500 dark:text-stone-400 block">Pending P2P &amp; Escrow</span>
+              <span className="text-lg font-mono-tabular font-bold text-stone-900 dark:text-stone-100">
+                {
+                  transactionRefs.filter((r) => r.ref_type === 'P2P' && r.status === 'Pending').length +
+                  pointExchanges.filter((e) => e.status === 'Escrow Locked' || e.status === 'Proof Submitted').length
+                }
+              </span>
+            </button>
           </div>
+          <p className="text-xs text-stone-500 dark:text-stone-400">
+            Click any card above or open the Unified Ledger to filter by Receipt #, Code, UID, Fulfillment State, or Date and complete or unlock obligations directly.
+          </p>
         </div>
 
         <div className="lg:col-span-5 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-4">

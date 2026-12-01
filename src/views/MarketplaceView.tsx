@@ -1,5 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, ExternalLink, Flag, Link2, MapPin, Play, Power, Plus, Receipt, Search, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  Flag,
+  Link2,
+  MapPin,
+  Play,
+  Power,
+  Plus,
+  Receipt,
+  Search,
+  ShieldCheck,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaContext';
 import { computeListingDemandCount, resolveReceiptNumber } from '../lib/ledgerMath';
 import { getEmbeddableVideoUrl, normalizeMediaImageUrl } from '../lib/mediaUtils';
@@ -15,6 +31,7 @@ export const MarketplaceView: React.FC = () => {
     projects,
     orders,
     deliveries,
+    transactionRefs,
     systemConfig,
     setAuthModalOpen,
     pushToast,
@@ -23,6 +40,9 @@ export const MarketplaceView: React.FC = () => {
     deleteListing,
     placeOrder,
     confirmOrderDelivery,
+    cancelPendingOrder,
+    adminResolveObligation,
+    openUnifiedLedger,
     setInspectedUid,
     setReportModalTarget,
     setActiveCheckoutRefCode,
@@ -379,6 +399,159 @@ export const MarketplaceView: React.FC = () => {
                           </p>
                         </div>
                       </div>
+
+                      {/* All Issued Transactions & Fulfillment Controls Under This Listing Card */}
+                      {(() => {
+                        const listingOrders = orders.filter(
+                          (o) =>
+                            o.listing_id === item.id ||
+                            o.listing_code.toUpperCase() === item.listing_code.toUpperCase()
+                        );
+                        const listingRefs = transactionRefs.filter(
+                          (r) =>
+                            r.linked_listing_code &&
+                            r.linked_listing_code.toUpperCase() === item.listing_code.toUpperCase()
+                        );
+                        if (
+                          listingOrders.length === 0 &&
+                          listingRefs.length === 0 &&
+                          item.obligation_status !== 'HasObligations'
+                        ) {
+                          return null;
+                        }
+                        return (
+                          <div className="mt-2 p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-2 text-[11px]">
+                            <div className="flex items-center justify-between gap-2 flex-wrap">
+                              <span className="font-semibold text-stone-800 dark:text-stone-200">
+                                Issued Transactions ({listingOrders.length} orders · {listingRefs.length} refs)
+                              </span>
+                              <div className="flex items-center gap-1.5">
+                                {item.obligation_status === 'HasObligations' && (
+                                  <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-800 dark:text-amber-300 font-mono-tabular text-[10px] font-semibold">
+                                    HasObligations
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openUnifiedLedger({ search: item.listing_code })}
+                                  className="text-[#B88B1E] dark:text-[#D4AF37] hover:underline font-medium"
+                                >
+                                  Unified Ledger →
+                                </button>
+                              </div>
+                            </div>
+
+                            {listingOrders.map((ord) => {
+                              const rcp = resolveReceiptNumber(ord.receipt_number, ord.order_number);
+                              const isAwaiting =
+                                ord.delivery_status === 'Awaiting' &&
+                                ord.order_status !== 'Completed' &&
+                                ord.order_status !== 'Rejected' &&
+                                ord.order_status !== 'Cancelled';
+                              const isBuyer = ord.buyer_uid === currentProfile.universal_id;
+                              const isSeller = ord.seller_uid === currentProfile.universal_id;
+                              return (
+                                <div
+                                  key={ord.id}
+                                  className="pt-1.5 border-t border-stone-200/70 dark:border-stone-800 flex flex-col gap-1"
+                                >
+                                  <div className="flex items-center justify-between gap-2 flex-wrap font-mono-tabular">
+                                    <span className="font-semibold text-stone-900 dark:text-stone-100">
+                                      {ord.order_number} ({rcp})
+                                    </span>
+                                    <span
+                                      className={
+                                        ord.delivery_status === 'Delivered'
+                                          ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                          : isAwaiting
+                                            ? 'text-amber-700 dark:text-amber-400 font-semibold'
+                                            : 'text-rose-700 dark:text-rose-400 font-semibold'
+                                      }
+                                    >
+                                      {ord.delivery_status}
+                                    </span>
+                                  </div>
+                                  <p className="text-stone-500 font-mono-tabular">
+                                    {ord.buyer_uid} → {ord.seller_uid} · {ord.total_points} pts
+                                  </p>
+                                  {isAwaiting && (
+                                    <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
+                                      {isBuyer && ord.buyer_uid !== ord.seller_uid && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setDeliveryModalOrder(ord)}
+                                          className="px-2 py-0.5 rounded bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold"
+                                        >
+                                          Confirm / Reject
+                                        </button>
+                                      )}
+                                      {(isBuyer || isSeller || isAdmin) && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            cancelPendingOrder(
+                                              ord.id,
+                                              `Cancelled from listing card ${item.listing_code}`
+                                            )
+                                          }
+                                          className="px-2 py-0.5 rounded border border-rose-400/60 text-rose-700 dark:text-rose-400 font-medium"
+                                        >
+                                          Cancel Pending
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })}
+
+                            {listingRefs.map((r) => (
+                              <div
+                                key={r.id}
+                                className="pt-1.5 border-t border-stone-200/70 dark:border-stone-800 flex items-center justify-between gap-2 font-mono-tabular"
+                              >
+                                <span>
+                                  {r.ref_code} ({r.ref_type}) · {r.points_amount} pts · {r.status}
+                                </span>
+                                {(r.status === 'Open' || r.status === 'Pending') && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveCheckoutRefCode(r.ref_code)}
+                                    className="text-[#B88B1E] dark:text-[#D4AF37] hover:underline font-sans font-semibold"
+                                  >
+                                    Pay / Preview
+                                  </button>
+                                )}
+                              </div>
+                            ))}
+
+                            {isAdmin &&
+                              item.obligation_status === 'HasObligations' &&
+                              listingOrders.every(
+                                (o) =>
+                                  o.delivery_status !== 'Awaiting' ||
+                                  o.order_status === 'Cancelled' ||
+                                  o.order_status === 'Rejected' ||
+                                  o.order_status === 'Completed'
+                              ) && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    adminResolveObligation(
+                                      'listing',
+                                      item.id,
+                                      'UNLOCK_ONLY',
+                                      `Admin cleared stale obligation on ${item.listing_code}`
+                                    )
+                                  }
+                                  className="mt-1 px-2.5 py-1 rounded bg-emerald-700 text-white font-semibold inline-flex items-center gap-1"
+                                >
+                                  <ShieldCheck className="w-3 h-3" /> Unlock Stale Listing Obligation
+                                </button>
+                              )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
 
@@ -501,12 +674,23 @@ export const MarketplaceView: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
                 {orders.map((ord) => {
+                  const isAwaiting =
+                    ord.delivery_status === 'Awaiting' &&
+                    ord.order_status !== 'Completed' &&
+                    ord.order_status !== 'Rejected' &&
+                    ord.order_status !== 'Cancelled';
                   const canConfirmDelivery =
+                    isAwaiting &&
                     ord.buyer_uid === currentProfile.universal_id &&
-                    ord.buyer_uid !== ord.seller_uid &&
-                    ord.delivery_status === 'Awaiting';
+                    ord.buyer_uid !== ord.seller_uid;
+                  const canCancelOrder =
+                    isAwaiting &&
+                    (ord.buyer_uid === currentProfile.universal_id ||
+                      ord.seller_uid === currentProfile.universal_id ||
+                      isAdmin);
                   const receiptNo = resolveReceiptNumber(ord.receipt_number, ord.order_number);
                   const linkedDelivery = deliveries.find((d) => d.order_id === ord.id);
+                  const listingExists = listings.some((l) => l.id === ord.listing_id);
                   return (
                     <tr key={ord.id}>
                       <td className="py-3 pr-3 font-mono-tabular">
@@ -518,7 +702,15 @@ export const MarketplaceView: React.FC = () => {
                         <span className="block text-[11px] text-stone-500">{ord.order_date}</span>
                       </td>
                       <td className="py-3 pr-3 font-mono-tabular">
-                        {ord.listing_code} × {ord.quantity} ({ord.payment_model})
+                        <span>
+                          {ord.listing_code} × {ord.quantity} ({ord.payment_model})
+                        </span>
+                        {!listingExists && (
+                          <span className="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-700 dark:text-rose-400 text-[10px]">
+                            <AlertTriangle className="w-3 h-3 shrink-0" />
+                            Orphaned listing_id: {ord.listing_id}
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 pr-3">
                         {ord.c2p_ref_code ? (
@@ -565,7 +757,7 @@ export const MarketplaceView: React.FC = () => {
                           className={
                             ord.delivery_status === 'Delivered'
                               ? 'text-emerald-700 dark:text-emerald-400 font-medium'
-                              : ord.delivery_status === 'Rejected'
+                              : ord.delivery_status === 'Rejected' || ord.delivery_status === 'Cancelled'
                                 ? 'text-rose-700 dark:text-rose-400 font-medium'
                                 : 'text-amber-700 dark:text-amber-400 font-medium'
                           }
@@ -581,26 +773,55 @@ export const MarketplaceView: React.FC = () => {
                           <p className="text-[11px] text-stone-500">{ord.rejection_reason}</p>
                         )}
                       </td>
-                      <td className="py-3 text-right space-x-2">
-                        {canConfirmDelivery ? (
+                      <td className="py-3 text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                          {canConfirmDelivery ? (
+                            <button
+                              type="button"
+                              onClick={() => setDeliveryModalOrder(ord)}
+                              className="px-2.5 py-1 text-xs font-medium rounded-md bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950"
+                            >
+                              Confirm / Reject
+                            </button>
+                          ) : isAwaiting ? (
+                            <span className="text-[11px] text-stone-400">Buyer ({ord.buyer_uid}) confirms</span>
+                          ) : null}
+                          {canCancelOrder && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                cancelPendingOrder(ord.id, `Cancelled from Orders table (${ord.order_number})`)
+                              }
+                              className="px-2 py-1 text-[11px] font-medium rounded-md border border-rose-400/60 text-rose-700 dark:text-rose-400"
+                            >
+                              Cancel
+                            </button>
+                          )}
+                          {isAdmin && isAwaiting && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                adminResolveObligation(
+                                  'order',
+                                  ord.id,
+                                  'FULFILL',
+                                  `Admin fulfilled ${ord.order_number}`
+                                )
+                              }
+                              className="px-2 py-1 text-[11px] font-medium rounded-md bg-emerald-700 text-white"
+                            >
+                              Admin Fulfill
+                            </button>
+                          )}
                           <button
                             type="button"
-                            onClick={() => setDeliveryModalOrder(ord)}
-                            className="px-3 py-1 text-xs font-medium rounded-md bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950"
+                            onClick={() => setReportModalTarget({ type: 'Order', id: ord.order_number })}
+                            className="p-1 text-stone-400 hover:text-rose-600"
+                            title="Report Order"
                           >
-                            Confirm / Reject
+                            <Flag className="w-3.5 h-3.5" />
                           </button>
-                        ) : ord.delivery_status === 'Awaiting' ? (
-                          <span className="text-[11px] text-stone-400">Buyer ({ord.buyer_uid}) confirms</span>
-                        ) : null}
-                        <button
-                          type="button"
-                          onClick={() => setReportModalTarget({ type: 'Order', id: ord.order_number })}
-                          className="p-1 text-stone-400 hover:text-rose-600"
-                          title="Report Order"
-                        >
-                          <Flag className="w-3.5 h-3.5" />
-                        </button>
+                        </div>
                       </td>
                     </tr>
                   );

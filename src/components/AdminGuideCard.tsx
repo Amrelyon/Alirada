@@ -135,6 +135,24 @@ const ADMIN_GUIDE_SECTIONS: AdminGuideSection[] = [
       'Use Archive & Roll Cycle cleanly at period end to checkpoint cooperative cycles.',
     ],
   },
+  {
+    id: 'obligations-content-control',
+    title: '7. Unified Ledger, Orphaned listing_id Traces & Full Content Control',
+    targetTab: 'operations',
+    actionLabel: 'Open Obligations & Content Control',
+    icon: ShieldAlert,
+    summary:
+      'Trace and resolve pending unfulfilled payments, orphaned listing_id locks blocking closure, phantom open P2Ps, and member participation safely from one dashboard.',
+    steps: [
+      'Inspect Admin Obligations, Unfulfilled Payments & Orphaned Trace Queue in Operations & Economy to catch any awaiting order referencing a deleted listing or direct project listing_id.',
+      'Use Force Fulfill & Unlock or Cancel & Unlock on any stuck pending order, service, open P2P/C2P, escrowed swap, or active investment; click Unlock Listing / Unlock Project whenever a parent entity is stuck on HasObligations with zero active orders.',
+      'Manage all Marketplace Listings, Cooperative Projects, General Widgets, Business Setups, Refs, and Swaps from Full Platform Content Control, and review every user’s live status and obligations in the Safe Participation Roster.',
+    ],
+    criticalRules: [
+      'P2P transfers default to requiring a specific Target Receiver UID unless explicitly marked as an Open Claim Voucher, preventing daily phantom open P2P vouchers.',
+      'All platform transactions consolidate into ONE single Unified UID Transaction Ledger searchable by Receipt #, Reference Code, listing_id, project_id, and UID.',
+    ],
+  },
 ];
 
 export const AdminGuideCard: React.FC<AdminGuideCardProps> = ({ onJumpToTab }) => {

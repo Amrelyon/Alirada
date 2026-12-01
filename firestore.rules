@@ -470,8 +470,8 @@ service cloud.firestore {
         (!('end_date' in data) || isOptStr(data.end_date, 32)) &&
         (!('google_map_link' in data) || isOptStr(data.google_map_link, 512)) &&
         (!('notes' in data) || isOptStr(data.notes, 1000)) &&
-        data.order_status in ['Pending', 'Confirmed', 'Completed', 'Rejected'] &&
-        data.delivery_status in ['Awaiting', 'Delivered', 'Partially Delivered', 'Rejected'] &&
+        data.order_status in ['Pending', 'Confirmed', 'Completed', 'Rejected', 'Cancelled'] &&
+        data.delivery_status in ['Awaiting', 'Delivered', 'Partially Delivered', 'Rejected', 'Cancelled'] &&
         (!('rejection_reason' in data) || isOptStr(data.rejection_reason, 500)) &&
         (!('c2p_ref_code' in data) || isOptStr(data.c2p_ref_code, 64)) &&
         (!('c2p_payment_link' in data) || isOptStr(data.c2p_payment_link, 512)) &&
@@ -1046,7 +1046,7 @@ service cloud.firestore {
             'payment_model', 'end_date', 'investment_goal_points', 'budget_doc_url', 'presentation_url',
             'linked_project_id', 'availability_status', 'is_deactivated', 'updatedAt'
           ])) ||
-          (incoming().diff(existing()).affectedKeys().hasOnly(['obligation_status', 'updatedAt']) && incoming().obligation_status == 'HasObligations') ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['obligation_status', 'updatedAt']) && incoming().obligation_status in ['None', 'HasObligations']) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['obligation_status', 'availability_status', 'updatedAt']) && incoming().obligation_status == 'HasObligations' && incoming().availability_status == 'Active')
         );
       allow delete: if isVerifiedSignedIn() && isValidId(listingId) && ((existing().owner_auth_uid == request.auth.uid && existing().obligation_status == 'None') || isAdmin());
@@ -1077,7 +1077,7 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly([
               'investment_goal_points', 'budget_doc_url', 'presentation_url', 'investment_status', 'updatedAt'
             ])) ||
-          (incoming().diff(existing()).affectedKeys().hasOnly(['obligation_status', 'updatedAt']) && incoming().obligation_status == 'HasObligations') ||
+          (incoming().diff(existing()).affectedKeys().hasOnly(['obligation_status', 'updatedAt']) && incoming().obligation_status in ['None', 'HasObligations']) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['join_requests', 'members', 'updatedAt']))
         );
       allow delete: if isVerifiedSignedIn() && isValidId(projectId) && ((existing().owner_auth_uid == request.auth.uid && existing().obligation_status == 'None') || isAdmin());
@@ -1153,9 +1153,17 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          (!(existing().order_status in ['Completed', 'Rejected']) &&
-            existing().buyer_auth_uid == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['order_status', 'delivery_status', 'rejection_reason', 'obligation_status', 'updatedAt']))
+          (!(existing().order_status in ['Completed', 'Rejected', 'Cancelled']) && (
+            (existing().buyer_auth_uid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['order_status', 'delivery_status', 'rejection_reason', 'obligation_status', 'updatedAt']) &&
+              (incoming().order_status != 'Cancelled' || existing().delivery_status == 'Awaiting')) ||
+            (existing().seller_auth_uid == request.auth.uid &&
+              existing().delivery_status == 'Awaiting' &&
+              incoming().order_status == 'Cancelled' &&
+              incoming().delivery_status == 'Cancelled' &&
+              incoming().obligation_status == 'None' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['order_status', 'delivery_status', 'rejection_reason', 'obligation_status', 'updatedAt']))
+          ))
         );
       allow delete: if isAdmin() && isValidId(orderId);
     }
@@ -1185,7 +1193,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          incoming().diff(existing()).affectedKeys().hasOnly(['dividends_earned', 'status', 'updatedAt'])
+          incoming().diff(existing()).affectedKeys().hasOnly(['dividends_earned', 'status', 'obligation_status', 'updatedAt'])
         );
       allow delete: if isVerifiedSignedIn() && isValidId(investmentId) && ((existing().investor_auth_uid == request.auth.uid && existing().obligation_status == 'None') || isAdmin());
     }
@@ -1233,7 +1241,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           isAdmin() ||
           (existing().status in ['Open', 'Pending'] && (
-            (existing().issuer_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'is_deactivated', 'description', 'trigger_type', 'trigger_payload', 'updatedAt'])) ||
+            (existing().issuer_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'is_deactivated', 'description', 'trigger_type', 'trigger_payload', 'obligation_status', 'updatedAt'])) ||
             (existing().issuer_auth_uid != request.auth.uid &&
               ((existing().ref_type == 'P2P' && (
                 !('counterparty_uid' in existing()) ||
