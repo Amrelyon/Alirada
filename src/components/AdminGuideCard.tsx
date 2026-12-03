@@ -92,7 +92,7 @@ const ADMIN_GUIDE_SECTIONS: AdminGuideSection[] = [
     summary:
       'Ensure every real transaction builds a unique human-verified trust graph rather than circular ring voting.',
     steps: [
-      'Every pair of dealing members (Service Log, Requested Servant, Marketplace Order, P2P, C2P, Batch, or Reserve Pool Exchange) is prompted to recognize each other at least once (Upward +1 or Compensate -1) and may update/change their recognition later if needed.',
+      'Every pair of dealing members (Service Log, Requested Servant, Marketplace Order, P2P, C2P, Batch, or P2P Cash Exchange) is prompted to recognize each other at least once (Upward +1 or Compensate -1) and may update/change their recognition later if needed.',
       'Inspect the Recognition UID Uniqueness & Collusion Monitor table: healthy real-world dealers maintain high Recognizer Uniqueness %, while sybil clusters share high identical overlap % across the same small set of UIDs.',
       'If two or more UIDs show low uniqueness (< 50%) and high identical overlap, click Log Fraud Case or open them in Video Call Desk to verify they are distinct real individuals.',
     ],
@@ -145,7 +145,7 @@ const ADMIN_GUIDE_SECTIONS: AdminGuideSection[] = [
       'Trace and resolve pending unfulfilled payments, orphaned listing_id locks blocking closure, phantom open P2Ps, and member participation safely from one dashboard.',
     steps: [
       'Inspect Admin Obligations, Unfulfilled Payments & Orphaned Trace Queue in Operations & Economy to catch any awaiting order referencing a deleted listing or direct project listing_id.',
-      'Use Force Fulfill & Unlock or Cancel & Unlock on any stuck pending order, service, open P2P/C2P, Reserve Pool exchange, or active investment; click Unlock Listing / Unlock Project whenever a parent entity is stuck on HasObligations with zero active orders.',
+      'Use Force Fulfill & Unlock or Cancel & Unlock on any stuck pending order, service, open P2P/C2P, P2P Cash Exchange, or active investment; click Unlock Listing / Unlock Project whenever a parent entity is stuck on HasObligations with zero active orders.',
       'Manage all Marketplace Listings, Cooperative Projects, General Widgets, Business Setups, Refs, and Exchanges from Full Platform Content Control, and review every user’s live status and obligations in the Safe Participation Roster.',
     ],
     criticalRules: [
@@ -154,21 +154,21 @@ const ADMIN_GUIDE_SECTIONS: AdminGuideSection[] = [
     ],
   },
   {
-    id: 'karam-pool-treasury',
-    title: '8. Karam ($10 USD Peg), Reserve Liquidity Pool & Obligation Boundary SOP',
+    id: 'karam-p2p-exchange',
+    title: '8. Karam ($10 USD Peg), P2P Cash-In / Cash-Out & Obligation Boundary SOP',
     targetTab: 'operations',
-    actionLabel: 'Open Reserve Pool Monitor',
+    actionLabel: 'Open P2P Exchange Monitor',
     icon: Coins,
     summary:
-      'Verify Reserve Pool cash deposits at $10/KRM, release cash-out payouts at min($10, Pool ÷ Active +KRM), and enforce the 4h × H4 recurring cap.',
+      'Oversee user-to-user Cash-In and Cash-Out exchanges at $10.00 USD/KRM, maintain aligned world FX rates, and enforce the 4h × H4 recurring cap.',
     steps: [
-      'When a member submits a POOL BUY-IN, confirm real-money receipt in the Reserve Pool custody account before clicking Verify Cash Deposit & Issue KRM—this mints +K KRM to the buyer and increases Reserve Pool liquidity.',
-      'When a member requests a POOL CASH-OUT, confirm the dynamic rate (min($10.00, Reserve Pool USD ÷ Active Positive KRM)), send fiat payout, and click Confirm Cash Payout & Redeem to deduct their locked KRM and pool balance.',
+      'Members Cash In and Cash Out directly with other members at $10.00 USD per 1 KRM via P2P Cash-In requests (Open -> KRM Seller Locks Escrow -> Buyer Proof -> Seller Release) or P2P Cash-Out offers (Escrow Locked -> Buyer Proof -> Seller Release).',
+      'Use the P2P Cash Exchange Monitor and Obligations Queue to mediate any disputed cash proofs, force-release verified swaps, or cancel & unlock stale escrow holds.',
       'Keep Karam USD Peg ($10), aligned world currency rates (EUR, GBP, JOD, SAR, AED, EGP), and the 4h/day × H4 Obligation Boundary calibrated under Platform Economy Settings.',
     ],
     criticalRules: [
-      'Never approve a POOL BUY-IN without verified fiat settlement receipt; unbacked KRM inflation lowers the Reserve Pool cash-out rate for every working member.',
-      'Verify high-hardship service logs and live Video Call KYC before processing large cash-out redemptions.',
+      'Only positive active KRM balances may be locked for P2P Cash-Out, protecting buyers from unbacked negative-debt exchanges.',
+      'Verify high-hardship service logs and live Video Call KYC to keep labor-backed KRM trusted at $10.00 USD peer-to-peer parity.',
     ],
   },
 ];

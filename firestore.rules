@@ -552,7 +552,7 @@ service cloud.firestore {
         ]) &&
         isNonEmptyStr(data.exchange_code, 40) &&
         (!('receipt_number' in data) || isOptStr(data.receipt_number, 64)) &&
-        (!('exchange_mode' in data) || data.exchange_mode in ['BUY_FROM_POOL', 'SELL_TO_POOL', 'P2P_SWAP']) &&
+        (!('exchange_mode' in data) || data.exchange_mode in ['P2P_CASH_IN', 'P2P_CASH_OUT', 'P2P_SWAP', 'BUY_FROM_POOL', 'SELL_TO_POOL']) &&
         (!('buyer_uid' in data) || isOptStr(data.buyer_uid, 32)) &&
         (!('buyer_auth_uid' in data) || isOptStr(data.buyer_auth_uid, 128)) &&
         isNonEmptyStr(data.seller_uid, 32) &&
@@ -1210,37 +1210,65 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time && (
           (incoming().seller_auth_uid == request.auth.uid &&
+            incoming().seller_uid != 'OPEN' &&
             incoming().seller_uid != 'POOL' &&
+            (!('exchange_mode' in incoming()) || incoming().exchange_mode in ['P2P_CASH_OUT', 'P2P_SWAP']) &&
             incoming().status in ['Open', 'Escrow Locked']) ||
-          (incoming().exchange_mode == 'BUY_FROM_POOL' &&
-            incoming().seller_uid == 'POOL' &&
-            incoming().seller_auth_uid == 'POOL' &&
+          (incoming().exchange_mode == 'P2P_CASH_IN' &&
             incoming().buyer_auth_uid == request.auth.uid &&
-            incoming().status == 'Proof Submitted')
+            incoming().seller_uid == 'OPEN' &&
+            incoming().seller_auth_uid == 'OPEN' &&
+            incoming().status == 'Open')
         );
       allow update: if isVerifiedSignedIn() && isValidId(exchangeId) && isValidPointExchange(incoming()) &&
-        incoming().seller_auth_uid == existing().seller_auth_uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
           (!(existing().status in ['Released', 'Deactivated', 'Cancelled']) && (
-            (existing().seller_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'is_deactivated', 'obligation_status', 'updatedAt'])) ||
-            (existing().exchange_mode == 'BUY_FROM_POOL' &&
+            (existing().exchange_mode == 'P2P_CASH_IN' &&
+              existing().status == 'Open' &&
+              existing().seller_auth_uid == 'OPEN' &&
+              existing().buyer_auth_uid != request.auth.uid &&
+              incoming().seller_auth_uid == request.auth.uid &&
+              incoming().seller_uid != 'OPEN' &&
+              incoming().seller_uid != 'POOL' &&
+              incoming().buyer_auth_uid == existing().buyer_auth_uid &&
+              incoming().status == 'Escrow Locked' &&
+              incoming().obligation_status == 'HasObligations' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['seller_uid', 'seller_auth_uid', 'status', 'obligation_status', 'updatedAt'])) ||
+            (existing().exchange_mode == 'P2P_CASH_IN' &&
+              existing().status == 'Escrow Locked' &&
               existing().buyer_auth_uid == request.auth.uid &&
+              incoming().seller_auth_uid == existing().seller_auth_uid &&
+              incoming().buyer_auth_uid == existing().buyer_auth_uid &&
+              incoming().status == 'Proof Submitted' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['payment_proof', 'status', 'obligation_status', 'updatedAt'])) ||
+            (existing().seller_auth_uid != request.auth.uid &&
+              existing().status == 'Escrow Locked' &&
+              (!('exchange_mode' in existing()) || existing().exchange_mode in ['P2P_CASH_OUT', 'P2P_SWAP']) &&
+              incoming().seller_auth_uid == existing().seller_auth_uid &&
+              incoming().buyer_auth_uid == request.auth.uid &&
+              incoming().status == 'Proof Submitted' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['buyer_uid', 'buyer_auth_uid', 'payment_proof', 'status', 'obligation_status', 'updatedAt'])) ||
+            (existing().seller_auth_uid == request.auth.uid &&
+              incoming().seller_auth_uid == existing().seller_auth_uid &&
+              ((incoming().status == 'Released' && existing().status == 'Proof Submitted' && incoming().obligation_status == 'None') ||
+                (incoming().status == 'Deactivated' && incoming().is_deactivated == true && incoming().obligation_status == 'None')) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'is_deactivated', 'obligation_status', 'updatedAt'])) ||
+            (existing().exchange_mode == 'P2P_CASH_IN' &&
+              existing().status == 'Open' &&
+              existing().buyer_auth_uid == request.auth.uid &&
+              incoming().seller_auth_uid == existing().seller_auth_uid &&
               incoming().status == 'Cancelled' &&
               incoming().is_deactivated == true &&
               incoming().obligation_status == 'None' &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'is_deactivated', 'obligation_status', 'updatedAt'])) ||
-            (existing().seller_auth_uid != request.auth.uid &&
-              (!('exchange_mode' in existing()) || existing().exchange_mode == 'P2P_SWAP') &&
-              incoming().status == 'Proof Submitted' &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['buyer_uid', 'buyer_auth_uid', 'payment_proof', 'status', 'obligation_status', 'updatedAt']))
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'is_deactivated', 'obligation_status', 'updatedAt']))
           ))
         );
       allow delete: if isVerifiedSignedIn() && isValidId(exchangeId) && (
         (existing().obligation_status == 'None' && (
           existing().seller_auth_uid == request.auth.uid ||
-          (existing().exchange_mode == 'BUY_FROM_POOL' && existing().buyer_auth_uid == request.auth.uid)
+          (existing().exchange_mode == 'P2P_CASH_IN' && existing().buyer_auth_uid == request.auth.uid)
         )) ||
         isAdmin()
       );

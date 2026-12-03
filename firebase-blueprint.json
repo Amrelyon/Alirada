@@ -387,12 +387,12 @@
     },
     "PointExchange": {
       "title": "PointExchange",
-      "description": "Karam Reserve Liquidity Pool exchange (fixed $10/KRM buy-in, dynamic Pool cash-out) and P2P escrow swap.",
+      "description": "User-to-user P2P Cash-In and Cash-Out exchange at $10.00 USD per 1 KRM (aligned world FX).",
       "type": "object",
       "properties": {
         "exchange_code": { "type": "string", "maxLength": 40 },
         "receipt_number": { "type": "string", "maxLength": 64 },
-        "exchange_mode": { "type": "string", "enum": ["BUY_FROM_POOL", "SELL_TO_POOL", "P2P_SWAP"] },
+        "exchange_mode": { "type": "string", "enum": ["P2P_CASH_IN", "P2P_CASH_OUT", "P2P_SWAP", "BUY_FROM_POOL", "SELL_TO_POOL"] },
         "buyer_uid": { "type": "string", "maxLength": 32 },
         "buyer_auth_uid": { "type": "string", "maxLength": 128 },
         "seller_uid": { "type": "string", "maxLength": 32 },

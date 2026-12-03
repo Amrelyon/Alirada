@@ -53,6 +53,7 @@ export const UnifiedLedgerPanel: React.FC = () => {
     releasePointExchange,
     deactivatePointExchange,
     submitExchangeProof,
+    fulfillP2pCashIn,
     settleOrCancelInvestment,
     adminResolveObligation,
     castRecognitionVote,
@@ -470,35 +471,47 @@ export const UnifiedLedgerPanel: React.FC = () => {
       const exc = pointExchanges.find((e) => e.id === rawId);
       if (!exc) return null;
       const isSeller = exc.seller_uid.toUpperCase() === me;
+      const isBuyer = (exc.buyer_uid || '').toUpperCase() === me;
+      const isCashInReq = exc.exchange_mode === 'P2P_CASH_IN';
       return (
         <>
+          {isCashInReq && exc.status === 'Open' && !isBuyer && (
+            <button
+              type="button"
+              onClick={() => fulfillP2pCashIn(exc.id)}
+              className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold"
+            >
+              Lock KRM &amp; Cash Out
+            </button>
+          )}
           {exc.status === 'Proof Submitted' && isSeller && (
             <button
               type="button"
               onClick={() => releasePointExchange(exc.id)}
               className="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-semibold"
             >
-              Confirm Cash & Release
+              Confirm Cash &amp; Release
             </button>
           )}
-          {exc.status === 'Escrow Locked' && !isSeller && (
+          {exc.status === 'Escrow Locked' && !isSeller && (!isCashInReq || isBuyer) && (
             <button
               type="button"
               onClick={() =>
-                submitExchangeProof(exc.id, proofDraftMap[exc.id] || 'Bank Transfer Verified')
+                submitExchangeProof(exc.id, proofDraftMap[exc.id] || 'Cash Transfer Verified')
               }
               className="px-2 py-1 rounded bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 text-[11px] font-semibold"
             >
               Submit Cash Proof
             </button>
           )}
-          {exc.status === 'Escrow Locked' && (isSeller || isAdmin) && (
+          {((isCashInReq && exc.status === 'Open' && (isBuyer || isAdmin)) ||
+            ((exc.status === 'Escrow Locked' || exc.status === 'Proof Submitted') && (isSeller || isAdmin))) && (
             <button
               type="button"
               onClick={() => deactivatePointExchange(exc.id)}
               className="px-2 py-1 rounded border border-rose-400 text-rose-700 dark:text-rose-400 text-[11px]"
             >
-              Cancel & Unlock Escrow
+              Cancel &amp; Unlock Escrow
             </button>
           )}
           {isAdmin && (exc.status === 'Escrow Locked' || exc.status === 'Proof Submitted') && (

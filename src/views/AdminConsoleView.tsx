@@ -116,7 +116,6 @@ export const AdminConsoleView: React.FC = () => {
   const [obMaxHardship, setObMaxHardship] = useState(
     systemConfig.obligation_daily_max_hardship ?? 4
   );
-  const [reserveSeedUsd, setReserveSeedUsd] = useState(systemConfig.reserve_pool_seed_usd ?? 0);
   const [fxRates, setFxRates] = useState<Record<string, number>>(() =>
     getAlignedCurrencyRates(systemConfig)
   );
@@ -199,7 +198,7 @@ export const AdminConsoleView: React.FC = () => {
         r.obligation_status === 'HasObligations'
     );
     const openExchanges = pointExchanges.filter(
-      (e) => e.status === 'Escrow Locked' || e.status === 'Proof Submitted'
+      (e) => e.status === 'Open' || e.status === 'Escrow Locked' || e.status === 'Proof Submitted'
     );
     const activeInvestments = investments.filter((i) => i.status === 'Active');
     const lockedListings = listings.filter((l) => l.obligation_status === 'HasObligations');
@@ -243,7 +242,6 @@ export const AdminConsoleView: React.FC = () => {
     setKaramPeg(systemConfig.karam_usd_peg ?? 10);
     setObMaxHrs(systemConfig.obligation_daily_max_hours ?? 4);
     setObMaxHardship(systemConfig.obligation_daily_max_hardship ?? 4);
-    setReserveSeedUsd(systemConfig.reserve_pool_seed_usd ?? 0);
     setFxRates(getAlignedCurrencyRates(systemConfig));
     setVideoUrl(systemConfig.intro_video_url);
   }, [systemConfig]);
@@ -359,7 +357,7 @@ export const AdminConsoleView: React.FC = () => {
       karam_usd_peg: Math.max(0.01, Number(karamPeg) || 10),
       obligation_daily_max_hours: Math.max(1, Number(obMaxHrs) || 4),
       obligation_daily_max_hardship: Math.max(1, Number(obMaxHardship) || 4),
-      reserve_pool_seed_usd: Math.max(0, Number(reserveSeedUsd) || 0),
+      reserve_pool_seed_usd: 0,
       currency_rates_per_usd: cleanRates,
       intro_video_url: videoUrl.trim(),
     });
@@ -696,7 +694,7 @@ export const AdminConsoleView: React.FC = () => {
               </span>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
                 <label className="block font-medium mb-1">1 KRM Peg ($ USD)</label>
                 <input
@@ -727,17 +725,6 @@ export const AdminConsoleView: React.FC = () => {
                   max={10}
                   value={obMaxHardship}
                   onChange={(e) => setObMaxHardship(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                />
-              </div>
-              <div>
-                <label className="block font-medium mb-1">Seed Pool ($ USD)</label>
-                <input
-                  type="number"
-                  step="1"
-                  min={0}
-                  value={reserveSeedUsd}
-                  onChange={(e) => setReserveSeedUsd(Number(e.target.value))}
                   className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
                 />
               </div>
@@ -1001,55 +988,49 @@ export const AdminConsoleView: React.FC = () => {
           {/* Collected Platform Fees Pool Batch Transfer (Single / Multi Account · % or Points · Save Templates) */}
           <AdminFeePoolTransferCard />
 
-          {/* Reserve Pool Liquidity & Karam Backing Monitor */}
+          {/* P2P Karam Currency Exchange Monitor ($10/KRM) */}
           <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-4 text-xs">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
                   <Coins className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
-                  Karam (KRM) Reserve Liquidity Pool &amp; Anchor Monitor
+                  Karam (KRM) Peer-to-Peer Cash Exchange Monitor
                 </h2>
                 <p className="text-stone-500 dark:text-stone-400">
-                  Buy-In Fixed: ${poolMetrics.buyRateUsd.toFixed(2)} USD / KRM · Cash-Out Rate = min($
-                  {poolMetrics.karamUsdPeg.toFixed(2)}, Reserve Pool ÷ Active Positive KRM).
+                  Users Cash In and Cash Out directly with other users at ${poolMetrics.karamUsdPeg.toFixed(2)} USD / 1 KRM (aligned FX below).
                 </p>
               </div>
               <span className="font-mono-tabular text-[11px] px-2.5 py-1 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-semibold self-start">
-                Peg Backing: {poolMetrics.pegRatioPct.toFixed(1)}%
+                Fixed P2P Rate: ${poolMetrics.karamUsdPeg.toFixed(2)} USD/KRM
               </span>
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
-                <p className="text-stone-500 dark:text-stone-400">Total Reserve Pool</p>
+                <p className="text-stone-500 dark:text-stone-400">Open Cash-Out Offers</p>
                 <p className="text-base font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
-                  ${poolMetrics.reservePoolUsd.toLocaleString('en-US', { minimumFractionDigits: 2 })} USD
+                  {poolMetrics.openCashOutKaram.toFixed(2)} KRM
                 </p>
                 <p className="text-[11px] font-mono-tabular text-stone-500">
-                  Available: ${poolMetrics.availablePoolUsd.toFixed(2)} · Committed: $
-                  {poolMetrics.pendingCashOutCommittedUsd.toFixed(2)}
+                  ${poolMetrics.openCashOutUsd.toFixed(2)} USD in seller escrow
                 </p>
               </div>
               <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
-                <p className="text-stone-500 dark:text-stone-400">Active Positive Supply</p>
-                <p className="text-base font-mono-tabular font-bold text-stone-900 dark:text-stone-100">
-                  {poolMetrics.totalActivePositiveKaram.toLocaleString('en-US', {
-                    maximumFractionDigits: 2,
-                  })}{' '}
-                  KRM
-                </p>
-                <p className="text-[11px] font-mono-tabular text-stone-500">
-                  Inflow +${poolMetrics.poolInflowUsd.toFixed(0)} · Outflow -$
-                  {poolMetrics.poolOutflowUsd.toFixed(0)}
-                </p>
-              </div>
-              <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
-                <p className="text-stone-500 dark:text-stone-400">Dynamic Cash-Out Rate</p>
+                <p className="text-stone-500 dark:text-stone-400">Open Cash-In Requests</p>
                 <p className="text-base font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
-                  ${poolMetrics.cashOutRateUsd.toFixed(4)} USD / KRM
+                  {poolMetrics.openCashInKaram.toFixed(2)} KRM
                 </p>
                 <p className="text-[11px] font-mono-tabular text-stone-500">
-                  Raw Pool/KRM: ${poolMetrics.rawBackingUsdPerKaram.toFixed(4)}
+                  ${poolMetrics.openCashInUsd.toFixed(2)} USD requested by buyers
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
+                <p className="text-stone-500 dark:text-stone-400">Settled P2P Volume</p>
+                <p className="text-base font-mono-tabular font-bold text-stone-900 dark:text-stone-100">
+                  ${poolMetrics.completedP2pUsd.toFixed(2)} USD
+                </p>
+                <p className="text-[11px] font-mono-tabular text-stone-500">
+                  {poolMetrics.completedP2pKaram.toFixed(2)} KRM swapped between users
                 </p>
               </div>
               <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
@@ -1338,17 +1319,7 @@ export const AdminConsoleView: React.FC = () => {
                 obligationDesk.openExchanges.map((exc) => {
                   const rcp = resolveReceiptNumber(exc.receipt_number, exc.exchange_code);
                   const modeLabel =
-                    exc.exchange_mode === 'BUY_FROM_POOL'
-                      ? 'POOL BUY-IN'
-                      : exc.exchange_mode === 'SELL_TO_POOL'
-                        ? 'POOL CASH-OUT'
-                        : 'P2P SWAP';
-                  const fulfillLabel =
-                    exc.exchange_mode === 'BUY_FROM_POOL'
-                      ? 'Verify Cash Deposit & Issue KRM'
-                      : exc.exchange_mode === 'SELL_TO_POOL'
-                        ? 'Confirm Cash Payout & Redeem'
-                        : 'Release Escrow';
+                    exc.exchange_mode === 'P2P_CASH_IN' ? 'P2P CASH-IN' : 'P2P CASH-OUT';
                   return (
                     <div
                       key={`adm_exc_${exc.id}`}
@@ -1373,16 +1344,12 @@ export const AdminConsoleView: React.FC = () => {
                               'point_exchange',
                               exc.id,
                               'FULFILL',
-                              exc.exchange_mode === 'BUY_FROM_POOL'
-                                ? 'Admin verified Reserve Pool deposit & issued KRM'
-                                : exc.exchange_mode === 'SELL_TO_POOL'
-                                  ? 'Admin confirmed cash-out payout from Reserve Pool'
-                                  : 'Admin released escrowed KRM'
+                              'Admin released P2P escrowed KRM'
                             )
                           }
                           className="px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700"
                         >
-                          {fulfillLabel}
+                          Release Escrow
                         </button>
                         <button
                           type="button"
@@ -1847,12 +1814,8 @@ export const AdminConsoleView: React.FC = () => {
                     >
                       <div>
                         <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                          {e.exchange_mode === 'BUY_FROM_POOL'
-                            ? 'POOL BUY-IN'
-                            : e.exchange_mode === 'SELL_TO_POOL'
-                              ? 'POOL CASH-OUT'
-                              : 'P2P SWAP'}{' '}
-                          · {e.exchange_code} · {e.points_requested} KRM ↔ {e.cash_amount}{' '}
+                          {e.exchange_mode === 'P2P_CASH_IN' ? 'P2P CASH-IN' : 'P2P CASH-OUT'} ·{' '}
+                          {e.exchange_code} · {e.points_requested} KRM ↔ {e.cash_amount}{' '}
                           {e.currency} · {e.status}
                         </p>
                         <p className="text-[11px] text-stone-500">
@@ -1861,30 +1824,24 @@ export const AdminConsoleView: React.FC = () => {
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {(e.status === 'Escrow Locked' || e.status === 'Proof Submitted') && (
+                        {(e.status === 'Open' || e.status === 'Escrow Locked' || e.status === 'Proof Submitted') && (
                           <>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                adminResolveObligation(
-                                  'point_exchange',
-                                  e.id,
-                                  'FULFILL',
-                                  e.exchange_mode === 'BUY_FROM_POOL'
-                                    ? 'Admin verified Reserve Pool deposit & issued KRM'
-                                    : e.exchange_mode === 'SELL_TO_POOL'
-                                      ? 'Admin confirmed cash-out payout from Reserve Pool'
-                                      : 'Admin released exchange'
-                                )
-                              }
-                              className="px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700"
-                            >
-                              {e.exchange_mode === 'BUY_FROM_POOL'
-                                ? 'Verify & Issue'
-                                : e.exchange_mode === 'SELL_TO_POOL'
-                                  ? 'Confirm Payout'
-                                  : 'Release'}
-                            </button>
+                            {e.status !== 'Open' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  adminResolveObligation(
+                                    'point_exchange',
+                                    e.id,
+                                    'FULFILL',
+                                    'Admin released P2P exchange escrow'
+                                  )
+                                }
+                                className="px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700"
+                              >
+                                Release
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => deactivatePointExchange(e.id)}

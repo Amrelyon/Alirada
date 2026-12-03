@@ -270,22 +270,21 @@ export const HomeOverviewView: React.FC = () => {
           <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-4 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-stone-900 dark:text-stone-100">
-                Reserve Liquidity Pool
+                P2P Cash Exchange ($10/KRM)
               </span>
               <button
                 type="button"
                 onClick={() => setActiveSection('payments')}
                 className="text-[11px] font-semibold text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
               >
-                Pool Exchange →
+                P2P Exchange →
               </button>
             </div>
             <p className="font-mono-tabular text-stone-700 dark:text-stone-200">
-              Pool: <strong className="text-emerald-700 dark:text-emerald-400">${poolMetrics.reservePoolUsd.toFixed(2)} USD</strong> ÷{' '}
-              <strong>{poolMetrics.totalActivePositiveKaram.toFixed(2)}</strong> active +KRM
+              Cash-In &amp; Cash-Out Fixed: <strong className="text-emerald-700 dark:text-emerald-400">${poolMetrics.karamUsdPeg.toFixed(2)} USD / KRM</strong>
             </p>
             <p className="font-mono-tabular text-[11px] text-stone-500 dark:text-stone-400">
-              Live Cash-Out: <strong className="text-stone-900 dark:text-stone-100">${poolMetrics.cashOutRateUsd.toFixed(4)} USD/KRM</strong> (Buy fixed @ ${poolMetrics.buyRateUsd.toFixed(2)} USD/KRM)
+              Open Cash-Out Offers: <strong>{poolMetrics.openCashOutKaram} KRM</strong> (${poolMetrics.openCashOutUsd.toFixed(0)}) · Cash-In Requests: <strong>{poolMetrics.openCashInKaram} KRM</strong>
             </p>
           </div>
 

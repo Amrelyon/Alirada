@@ -48,7 +48,7 @@ const PLATFORM_GUIDE_SECTIONS: GuideSectionItem[] = [
     steps: [
       'Register or sign in with Google or verified email to receive a sequential Universal ID (e.g. UID-10).',
       'Karam (KRM) is Alirada’s labor-backed currency: 1 KRM = 1 hour × Hardship 1 = $10.00 USD anchor, aligned dynamically to EUR, GBP, JOD, SAR, AED, and EGP.',
-      'Your Net Karam Balance equals Carried Balance + Total Earned (Service Logs + Sales + Dividends + Reserve Pool Buy-Ins + Incoming P2P/C2P/Batches) minus Total Deductions (Requested Servant + Orders + Investments + Cash-Outs + Penalties).',
+      'Your Net Karam Balance equals Carried Balance + Total Earned (Service Logs + Sales + Dividends + P2P Cash-Ins + Incoming P2P/C2P/Batches) minus Total Deductions (Requested Servant + Orders + Investments + Cash-Outs + Penalties).',
     ],
     rules: [
       'A negative Karam floor protects community credit circulation without locking new members out of basic services.',
@@ -108,37 +108,37 @@ const PLATFORM_GUIDE_SECTIONS: GuideSectionItem[] = [
   },
   {
     id: 'payments',
-    title: '5. C2P API, P2P Transfers, Widgets, Batches & Reserve Pool Exchange',
-    subtitle: 'Fixed $10/KRM Reserve Pool buy-ins, dynamic Pool Cash-Out (min($10, Pool ÷ Active +KRM)), and 4h × H4 obligation guardrails.',
+    title: '5. C2P API, P2P Transfers, Widgets, Batches & P2P Cash Exchange',
+    subtitle: 'User-to-User Cash-In & Cash-Out at $10.00 USD per 1 KRM, aligned FX rates, and 4h × H4 obligation guardrails.',
     targetSection: 'payments',
-    actionLabel: 'Open Payments & Pool',
+    actionLabel: 'Open Payments & Exchange',
     icon: Repeat,
     steps: [
-      'Buy Karam ($10.00 USD fixed per 1 KRM): Submit your real-money deposit proof into the Alirada Reserve Liquidity Pool; once verified by Admin, +K KRM is credited to your UID and cash enters Reserve Pool liquidity.',
-      'Cash Out Karam: Redeem positive earned KRM against the Reserve Pool at Reserve Pool USD ÷ Active Positive KRM, anchored/capped at $10.00 USD per KRM.',
+      'Cash In ($10.00 USD/KRM from Other Users): Accept any seller’s escrowed Cash-Out offer and submit your cash transfer proof, OR post a P2P Cash-In request so another member locks their KRM in escrow for you.',
+      'Cash Out ($10.00 USD/KRM to Other Users): Lock positive earned KRM in escrow at $10.00 USD/KRM (or aligned EUR/GBP/JOD/SAR/AED/EGP rate), OR fulfill an open Cash-In request; once you confirm cash receipt, release the escrowed KRM to the buyer.',
       'Issue C2P checkouts, P2P transfers (bound by the 4h/day × H4 recurring Obligation Boundary), and Batch Transfers to multiple UIDs—all flowing into the single Unified Ledger.',
     ],
     rules: [
-      'Alirada operates as a community Reserve Liquidity Pool rather than unbacked fiat banking: buying in adds $10/KRM liquidity; cashing out distributes pro-rata backing capped at $10/KRM.',
-      'Every transaction across Services, Orders, P2P, C2P, Batches, Widgets, Investments, and Reserve Pool exchanges shares ONE Unified UID Transaction Ledger.',
+      'Alirada never acts as a central bank: members Cash In and Cash Out peer-to-peer with other members at the fixed $10.00 USD per KRM rate.',
+      'Every transaction across Services, Orders, P2P, C2P, Batches, Widgets, Investments, and P2P Cash Exchanges shares ONE Unified UID Transaction Ledger.',
     ],
   },
   {
     id: 'governance',
     title: '6. People, Anti-Fraud Verification, Governance & Two-Economy Safeguards',
-    subtitle: 'Real-time camera portraits, unique counterparty recognition, Video Call KYC, and currency fusion discipline.',
+    subtitle: 'Real-time camera portraits, unique counterparty recognition, Video Call KYC, and labor-currency discipline.',
     targetSection: 'governance',
     actionLabel: 'Open People & Gov',
     icon: Users,
     steps: [
       'Capture your portrait directly from your live camera during registration or profile updates; every snapshot appends to your inspectable Picture Log History.',
       'Whenever you deal with a counterparty, submit your required first-time recognition (+1 Upward or -1 Compensate)—and update it anytime afterward if needed.',
-      'Because labor-issued Karam shares the Reserve Liquidity Pool, fake or inflated high-hardship labor entries would dilute every honest worker’s cash-out backing—use Peer Mismatch Reports and Admin Video Call checks to keep issuance 100% genuine.',
+      'Because KRM trades peer-to-peer for $10.00 USD/KRM, strict receiver confirmation, Picture Log checks, and Video Call KYC keep every working hour genuine.',
       'Configure Legacy Beneficiaries (percentage split) and Successor Email, or manage Charity/Vulnerable Entity grants.',
     ],
     rules: [
       'Recognition UID uniqueness and cross-UID overlap are monitored automatically to prevent collusion rings.',
-      'Admins verify real cash deposits, live Video Call identity against Picture Log History, and Reserve Pool redemption payouts.',
+      'KRM sellers confirm cash receipt before escrowed KRM releases, protecting both sides during P2P Cash-In and Cash-Out.',
     ],
   },
 ];
@@ -340,14 +340,14 @@ export const PlatformGuideView: React.FC = () => {
 
           <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1.5 text-[11px] text-stone-600 dark:text-stone-300 leading-relaxed">
             <p className="font-semibold text-stone-900 dark:text-stone-100">
-              Two-Economy Fusion Summary (Labor Ledger + $10.00 USD Reserve Liquidity Pool)
+              Two-Economy Fusion Summary (Labor Ledger + Peer-to-Peer $10.00 USD/KRM Exchange)
             </p>
             <p>
-              · <strong>Dynamic Partial Backing vs $10 Anchor:</strong> Entering the market with $10.00 USD per 1 KRM buy-in and{' '}
-              <span className="font-mono-tabular">min($10, Reserve Pool ÷ Active Positive KRM)</span> cash-out creates a self-stabilizing exchange pool—cashing out never drains more real cash than the Reserve Pool holds, while peer-to-peer service and marketplace pricing remain anchored at 1 KRM = 1h × Hardship.
+              · <strong>Working People as the Exchange Network:</strong> Alirada never acts as a bank—members Cash In and Cash Out directly with other members at{' '}
+              <span className="font-mono-tabular">$10.00 USD per 1 KRM</span> (aligned across world currencies), backed by smart KRM escrow locks and receiver/seller confirmation.
             </p>
             <p>
-              · <strong>Essential Real-World Protections Beyond Listing:</strong> Enforce strict receiver confirmation &amp; Video Call anti-fraud so fabricated high-hardship hours cannot dilute honest members’ Reserve Pool payout; pair cash-out payouts with verified KYC/settlement receipts, segregated custody of Reserve Pool funds, and local regulatory/e-money compliance before public fiat settlement.
+              · <strong>Essential Safeguards Beyond Listing:</strong> Pair P2P escrow with strict anti-fraud (camera portraits, Video Call KYC, unique recognition) so every KRM traded for real money represents verified real work, and enforce the 4h/day × H4 recurring Obligation Boundary to prevent over-indebtedness.
             </p>
           </div>
         </section>

@@ -56,7 +56,7 @@ const SERVICE_META: Record<
   p2p_transfer: { label: 'P2P Transfer', shortLabel: 'P2P Pay', icon: ArrowLeftRight },
   c2p_payment: { label: 'C2P Checkout', shortLabel: 'C2P Pay', icon: ShieldCheck },
   batch_payment: { label: 'Batch Payment', shortLabel: 'Batch Pay', icon: Layers },
-  point_exchange: { label: 'Point Exchange', shortLabel: 'Swap / Exc', icon: Repeat },
+  point_exchange: { label: 'P2P Cash Exchange', shortLabel: 'Cash $10/KRM', icon: Repeat },
 };
 
 export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
@@ -94,8 +94,9 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     saveBatchPayment,
     sendBatchPayment,
     createPointExchange,
-    requestBuyKaramFromPool,
-    requestSellKaramToPool,
+    requestP2pCashIn,
+    requestP2pCashOut,
+    fulfillP2pCashIn,
     submitExchangeProof,
     releasePointExchange,
     recordWidgetUsage,
@@ -165,12 +166,12 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     { uid: '', points: 25, percentage: 100 },
   ]);
 
-  // Point Exchange inputs
+  // P2P Cash Exchange inputs ($10/KRM)
   const [excSubMode, setExcSubMode] = useState<'buy' | 'sell'>('buy');
+  const [excActionKind, setExcActionKind] = useState<'accept_offer' | 'post_request'>('accept_offer');
   const [selectedExcId, setSelectedExcId] = useState('');
   const [excProofInput, setExcProofInput] = useState('');
-  const [excPointsOffer, setExcPointsOffer] = useState(100);
-  const [excCashOffer, setExcCashOffer] = useState(50);
+  const [excPointsOffer, setExcPointsOffer] = useState(50);
   const [excCurrency, setExcCurrency] = useState('USD');
   const [excNotes, setExcNotes] = useState('');
 
@@ -579,10 +580,27 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
       (e) =>
         e.status === 'Escrow Locked' &&
         !e.is_deactivated &&
-        e.seller_uid.toUpperCase() !== myUid.toUpperCase()
+        e.seller_uid !== 'POOL' &&
+        e.seller_uid !== 'OPEN' &&
+        e.seller_uid.toUpperCase() !== myUid.toUpperCase() &&
+        (e.exchange_mode !== 'P2P_CASH_IN' || e.buyer_uid?.toUpperCase() === myUid.toUpperCase())
     );
     const matchingTarget = available.filter(
       (e) => e.seller_uid.toUpperCase() === targetUid
+    );
+    return matchingTarget.length > 0 ? matchingTarget : available;
+  }, [pointExchanges, myUid, targetUid]);
+
+  const openCashInRequests = useMemo(() => {
+    const available = pointExchanges.filter(
+      (e) =>
+        e.exchange_mode === 'P2P_CASH_IN' &&
+        e.status === 'Open' &&
+        !e.is_deactivated &&
+        (e.buyer_uid || '').toUpperCase() !== myUid.toUpperCase()
+    );
+    const matchingTarget = available.filter(
+      (e) => (e.buyer_uid || '').toUpperCase() === targetUid
     );
     return matchingTarget.length > 0 ? matchingTarget : available;
   }, [pointExchanges, myUid, targetUid]);
@@ -1202,31 +1220,54 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     e.preventDefault();
     if (submitting) return;
     if (excSubMode === 'buy') {
-      if (!validateReadyToTransact(false) || !excProofInput.trim()) {
-        if (!excProofInput.trim()) pushToast('error', 'Enter cash deposit proof or reference.');
+      if (excActionKind === 'accept_offer' && openPointExchanges.length > 0 && selectedExcId) {
+        if (!validateReadyToTransact(false) || !excProofInput.trim()) {
+          if (!excProofInput.trim()) pushToast('error', 'Enter cash payment proof or reference.');
+          return;
+        }
+        const chosen = openPointExchanges.find((ex) => ex.id === selectedExcId);
+        if (!chosen) return;
+        setSubmitting(true);
+        try {
+          const ok = await submitExchangeProof(selectedExcId, excProofInput.trim());
+          if (ok) {
+            await emitRecordedSuccess({
+              receiptNumber: resolveReceiptNumber(chosen.receipt_number, chosen.exchange_code),
+              service: 'point_exchange',
+              serviceLabel: 'P2P Cash-In Proof Submitted',
+              targetUid: chosen.seller_uid,
+              points: chosen.points_requested,
+              status: 'Proof Submitted',
+              detail: `Submitted $${(chosen.usd_amount ?? chosen.points_requested * poolMetrics.karamUsdPeg).toFixed(2)} USD (${chosen.cash_amount} ${chosen.currency}) proof to ${chosen.seller_uid}.`,
+            });
+            setExcProofInput('');
+          }
+        } finally {
+          setSubmitting(false);
+        }
         return;
       }
+
+      if (!validateReadyToTransact(false)) return;
       setSubmitting(true);
       try {
         const cleanKrm = Number(excPointsOffer) || 0;
-        const ok = await requestBuyKaramFromPool(
+        const ok = await requestP2pCashIn(
           cleanKrm,
           excCurrency,
-          excProofInput.trim(),
-          appendClientInfoNote(excNotes, `Pool Buy-In via Widget ${normalizedCode}`)
+          appendClientInfoNote(excNotes, `P2P Cash-In via Widget ${normalizedCode}`)
         );
         if (ok) {
-          const usdAmt = Number((cleanKrm * poolMetrics.buyRateUsd).toFixed(2));
+          const usdAmt = Number((cleanKrm * poolMetrics.karamUsdPeg).toFixed(2));
           const fxAmt = convertUsdToCurrency(usdAmt, excCurrency, systemConfig);
           await emitRecordedSuccess({
             service: 'point_exchange',
-            serviceLabel: 'Pool Buy-In Submitted',
-            targetUid: 'POOL',
+            serviceLabel: 'P2P Cash-In Request Posted',
+            targetUid: targetUid || 'OPEN',
             points: cleanKrm,
-            status: 'Proof Submitted',
-            detail: `Submitted $${usdAmt} USD (${fxAmt} ${excCurrency}) for +${cleanKrm} KRM from Reserve Pool (awaiting Admin confirmation).`,
+            status: 'Open',
+            detail: `Posted request to buy +${cleanKrm} KRM for $${usdAmt} USD (${fxAmt} ${excCurrency} @ $${poolMetrics.karamUsdPeg}/KRM).`,
           });
-          setExcProofInput('');
           setExcNotes('');
         }
       } finally {
@@ -1239,21 +1280,21 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     setSubmitting(true);
     try {
       const cleanKrm = Number(excPointsOffer) || 0;
-      const ok = await requestSellKaramToPool(
+      const ok = await requestP2pCashOut(
         cleanKrm,
         excCurrency,
-        appendClientInfoNote(excNotes, `Pool Cash-Out via Widget ${normalizedCode}`)
+        appendClientInfoNote(excNotes, `P2P Cash-Out via Widget ${normalizedCode}`)
       );
       if (ok) {
-        const usdOut = Number((cleanKrm * poolMetrics.cashOutRateUsd).toFixed(2));
+        const usdOut = Number((cleanKrm * poolMetrics.karamUsdPeg).toFixed(2));
         const fxOut = convertUsdToCurrency(usdOut, excCurrency, systemConfig);
         await emitRecordedSuccess({
           service: 'point_exchange',
-          serviceLabel: 'Pool Cash-Out Locked',
-          targetUid: 'POOL',
+          serviceLabel: 'P2P Cash-Out Locked',
+          targetUid: targetUid || myUid,
           points: cleanKrm,
           status: 'Escrow Locked',
-          detail: `Locked ${cleanKrm} KRM @ $${poolMetrics.cashOutRateUsd}/KRM → $${usdOut} USD (${fxOut} ${excCurrency}).`,
+          detail: `Locked ${cleanKrm} KRM @ $${poolMetrics.karamUsdPeg}/KRM → $${usdOut} USD (${fxOut} ${excCurrency}) for other users.`,
         });
         setExcNotes('');
       }
@@ -2373,15 +2414,15 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               <form onSubmit={handleExchangeSubmit} className="space-y-2.5 pt-1">
                 <div className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1 text-[11px] font-mono-tabular">
                   <div className="flex items-center justify-between">
-                    <span className="text-stone-500 font-sans">Reserve Pool</span>
+                    <span className="text-stone-500 font-sans">User-to-User Exchange Rate</span>
                     <strong className="text-emerald-700 dark:text-emerald-400">
-                      ${poolMetrics.reservePoolUsd.toFixed(2)} USD
+                      ${poolMetrics.karamUsdPeg.toFixed(2)} USD / KRM
                     </strong>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-stone-500 font-sans">Buy Fixed / Cash-Out Rate</span>
+                    <span className="text-stone-500 font-sans">Open Cash-Out / Cash-In</span>
                     <span>
-                      ${poolMetrics.buyRateUsd.toFixed(2)} / ${poolMetrics.cashOutRateUsd.toFixed(4)} USD
+                      {poolMetrics.openCashOutKaram} KRM / {poolMetrics.openCashInKaram} KRM
                     </span>
                   </div>
                 </div>
@@ -2396,7 +2437,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                         : 'text-stone-500'
                     }`}
                   >
-                    Buy KRM ($10/KRM)
+                    Cash In ($10/KRM)
                   </button>
                   <button
                     type="button"
@@ -2407,74 +2448,158 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                         : 'text-stone-500'
                     }`}
                   >
-                    Cash Out KRM
+                    Cash Out ($10/KRM)
                   </button>
                 </div>
 
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="block font-medium mb-1">Karam (KRM)</label>
-                    <input
-                      type="number"
-                      min={1}
-                      step="0.5"
-                      required
-                      value={excPointsOffer}
-                      onChange={(e) => setExcPointsOffer(Number(e.target.value))}
-                      className="w-full px-2 py-1.5 font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                    />
+                {excSubMode === 'buy' && openPointExchanges.length > 0 && (
+                  <div className="flex items-center gap-1 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => setExcActionKind('accept_offer')}
+                      className={`flex-1 py-1 px-2 rounded border ${
+                        excActionKind === 'accept_offer'
+                          ? 'border-[#B88B1E] dark:border-[#D4AF37] bg-[#B88B1E]/10 font-semibold'
+                          : 'border-stone-300 dark:border-stone-700 text-stone-500'
+                      }`}
+                    >
+                      Pay Open Offer ({openPointExchanges.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setExcActionKind('post_request')}
+                      className={`flex-1 py-1 px-2 rounded border ${
+                        excActionKind === 'post_request'
+                          ? 'border-[#B88B1E] dark:border-[#D4AF37] bg-[#B88B1E]/10 font-semibold'
+                          : 'border-stone-300 dark:border-stone-700 text-stone-500'
+                      }`}
+                    >
+                      Post New Cash-In
+                    </button>
                   </div>
-                  <div>
-                    <label className="block font-medium mb-1">Currency</label>
+                )}
+
+                {excSubMode === 'buy' && excActionKind === 'accept_offer' && openPointExchanges.length > 0 ? (
+                  <>
                     <select
-                      value={excCurrency}
-                      onChange={(e) => setExcCurrency(e.target.value)}
+                      value={selectedExcId}
+                      onChange={(e) => setSelectedExcId(e.target.value)}
                       className="w-full px-2 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
                     >
-                      {Object.keys(poolMetrics.currencyRates).map((c) => (
-                        <option key={c} value={c}>
-                          {c}
+                      {openPointExchanges.map((ex) => (
+                        <option key={ex.id} value={ex.id}>
+                          {ex.seller_uid}: {ex.points_requested} KRM for $
+                          {(ex.usd_amount ?? ex.points_requested * poolMetrics.karamUsdPeg).toFixed(0)} USD ({ex.cash_amount} {ex.currency})
                         </option>
                       ))}
                     </select>
-                  </div>
-                </div>
+                    <input
+                      type="text"
+                      required
+                      value={excProofInput}
+                      onChange={(e) => setExcProofInput(e.target.value)}
+                      placeholder="Cash transfer receipt / proof URL to seller..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="w-full py-2.5 px-4 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold disabled:opacity-40"
+                    >
+                      {submitting ? 'Submitting...' : 'Cash In & Submit Payment Proof'}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block font-medium mb-1">Karam (KRM)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          step="0.5"
+                          required
+                          value={excPointsOffer}
+                          onChange={(e) => setExcPointsOffer(Number(e.target.value))}
+                          className="w-full px-2 py-1.5 font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-medium mb-1">Currency</label>
+                        <select
+                          value={excCurrency}
+                          onChange={(e) => setExcCurrency(e.target.value)}
+                          className="w-full px-2 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                        >
+                          {Object.keys(poolMetrics.currencyRates).map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
 
-                <p className="text-[11px] font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37]">
-                  {excSubMode === 'buy'
-                    ? `Pay $${(excPointsOffer * poolMetrics.buyRateUsd).toFixed(2)} USD (${convertUsdToCurrency(excPointsOffer * poolMetrics.buyRateUsd, excCurrency, systemConfig)} ${excCurrency}) → Reserve Pool`
-                    : `Est. Payout $${(excPointsOffer * poolMetrics.cashOutRateUsd).toFixed(2)} USD (${convertUsdToCurrency(excPointsOffer * poolMetrics.cashOutRateUsd, excCurrency, systemConfig)} ${excCurrency})`}
-                </p>
+                    <p className="text-[11px] font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37]">
+                      {excSubMode === 'buy'
+                        ? `Pay $${(excPointsOffer * poolMetrics.karamUsdPeg).toFixed(2)} USD (${convertUsdToCurrency(excPointsOffer * poolMetrics.karamUsdPeg, excCurrency, systemConfig)} ${excCurrency}) to KRM seller`
+                        : `Receive $${(excPointsOffer * poolMetrics.karamUsdPeg).toFixed(2)} USD (${convertUsdToCurrency(excPointsOffer * poolMetrics.karamUsdPeg, excCurrency, systemConfig)} ${excCurrency}) from KRM buyer`}
+                    </p>
 
-                {excSubMode === 'buy' && (
-                  <input
-                    type="text"
-                    required
-                    value={excProofInput}
-                    onChange={(e) => setExcProofInput(e.target.value)}
-                    placeholder="Cash deposit wire receipt / proof URL..."
-                    className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                  />
+                    <input
+                      type="text"
+                      value={excNotes}
+                      onChange={(e) => setExcNotes(e.target.value)}
+                      placeholder="Settlement method / bank or cash notes..."
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={submitting}
+                      className="w-full py-2.5 px-4 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold disabled:opacity-40"
+                    >
+                      {submitting
+                        ? 'Submitting...'
+                        : excSubMode === 'buy'
+                          ? `Post Cash-In (+${excPointsOffer} KRM · $${(excPointsOffer * poolMetrics.karamUsdPeg).toFixed(0)} USD)`
+                          : `Lock ${excPointsOffer} KRM Cash-Out ($${(excPointsOffer * poolMetrics.karamUsdPeg).toFixed(0)} USD)`}
+                    </button>
+
+                    {excSubMode === 'sell' && openCashInRequests.length > 0 && (
+                      <div className="pt-2 border-t border-stone-200 dark:border-stone-800 space-y-1.5">
+                        <p className="text-[11px] font-semibold text-stone-600 dark:text-stone-300">
+                          Or fulfill an Open Cash-In Request:
+                        </p>
+                        {openCashInRequests.slice(0, 2).map((req) => (
+                          <div
+                            key={req.id}
+                            className="p-2 rounded border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="font-mono-tabular truncate">
+                              {req.buyer_uid}: {req.points_requested} KRM ($
+                              {(req.usd_amount ?? req.points_requested * poolMetrics.karamUsdPeg).toFixed(0)} USD)
+                            </span>
+                            <button
+                              type="button"
+                              disabled={submitting}
+                              onClick={async () => {
+                                setSubmitting(true);
+                                try {
+                                  await fulfillP2pCashIn(req.id);
+                                } finally {
+                                  setSubmitting(false);
+                                }
+                              }}
+                              className="px-2 py-1 rounded bg-emerald-600 text-white font-semibold shrink-0"
+                            >
+                              Lock &amp; Cash Out
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
                 )}
-
-                <input
-                  type="text"
-                  value={excNotes}
-                  onChange={(e) => setExcNotes(e.target.value)}
-                  placeholder="Settlement method / bank notes..."
-                  className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                />
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  className="w-full py-2.5 px-4 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold disabled:opacity-40"
-                >
-                  {submitting
-                    ? 'Submitting...'
-                    : excSubMode === 'buy'
-                      ? `Buy ${excPointsOffer} KRM ($${(excPointsOffer * poolMetrics.buyRateUsd).toFixed(0)} USD)`
-                      : `Lock ${excPointsOffer} KRM Cash-Out`}
-                </button>
               </form>
             )}
 

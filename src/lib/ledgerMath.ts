@@ -1353,42 +1353,32 @@ export function buildUidUnifiedTransactions(
 
   for (const e of data.pointExchanges) {
     const rcp = resolveReceiptNumber(e.receipt_number, e.exchange_code);
-    const mode = e.exchange_mode || 'P2P_SWAP';
-    const isBuyPool = mode === 'BUY_FROM_POOL';
-    const isSellPool = mode === 'SELL_TO_POOL';
+    const mode = e.exchange_mode || 'P2P_CASH_OUT';
+    const isCashIn = mode === 'P2P_CASH_IN';
     const sellerDeducted =
       e.status === 'Escrow Locked' || e.status === 'Proof Submitted' || e.status === 'Released';
-    const isUnfulfilledExc = e.status === 'Escrow Locked' || e.status === 'Proof Submitted';
-    const usdEq = round2(Number(e.usd_amount) || (isBuyPool ? e.points_requested * 10 : 0));
-    const confStatus = isBuyPool
-      ? e.status === 'Released'
-        ? 'Cash Deposit Confirmed by Admin · Karam Issued'
-        : e.status === 'Proof Submitted'
-          ? 'Deposit Proof Submitted · Awaiting Admin Release'
-          : e.status
-      : isSellPool
-        ? e.status === 'Released'
-          ? 'Cash Payout Confirmed by Admin · Karam Redeemed'
-          : isUnfulfilledExc
-            ? 'Karam Locked · Awaiting Reserve Pool Payout'
-            : e.status
-        : e.status === 'Released'
-          ? `Cash Confirmed by Point Seller (${e.seller_uid})`
+    const isUnfulfilledExc =
+      e.status === 'Open' || e.status === 'Escrow Locked' || e.status === 'Proof Submitted';
+    const usdEq = round2(Number(e.usd_amount) || e.points_requested * 10);
+    const rateLabel = Number(e.pool_rate_usd) > 0 ? Number(e.pool_rate_usd) : 10;
+    const confStatus =
+      e.status === 'Open'
+        ? 'Open Cash-In Request ($10/KRM) · Awaiting KRM Seller'
+        : e.status === 'Escrow Locked'
+          ? isCashIn
+            ? `KRM Locked by ${e.seller_uid} · Awaiting Buyer Cash Proof`
+            : 'KRM Locked in Escrow · Open for User Cash-In'
           : e.status === 'Proof Submitted'
-            ? 'Proof Submitted · Awaiting Seller Confirmation'
-            : e.status;
-    const summaryText = isBuyPool
-      ? `Pool Buy-In: +${e.points_requested} KRM ($${usdEq} USD · ${e.cash_amount} ${e.currency})`
-      : isSellPool
-        ? `Pool Cash-Out: ${e.points_requested} KRM → $${usdEq} USD (${e.cash_amount} ${e.currency}${e.pool_rate_usd !== undefined ? ` @ $${e.pool_rate_usd}/KRM` : ''})`
-        : `${e.points_requested} KRM ↔ ${e.cash_amount} ${e.currency}`;
-    const paymentModelText = isBuyPool
-      ? `Pool Buy-In @ $${e.pool_rate_usd ?? 10}/KRM (${e.cash_amount} ${e.currency})`
-      : isSellPool
-        ? `Pool Cash-Out @ $${e.pool_rate_usd ?? 0}/KRM (${e.cash_amount} ${e.currency})`
-        : `${e.cash_amount} ${e.currency}`;
+            ? `Cash Proof Submitted · Awaiting Seller (${e.seller_uid}) Release`
+            : e.status === 'Released'
+              ? `Cash Confirmed by KRM Seller (${e.seller_uid})`
+              : e.status;
+    const summaryText = isCashIn
+      ? `P2P Cash-In: +${e.points_requested} KRM ↔ $${usdEq} USD (${e.cash_amount} ${e.currency} @ $${rateLabel}/KRM)`
+      : `P2P Cash-Out: ${e.points_requested} KRM ↔ $${usdEq} USD (${e.cash_amount} ${e.currency} @ $${rateLabel}/KRM)`;
+    const paymentModelText = `${isCashIn ? 'P2P Cash-In' : 'P2P Cash-Out'} @ $${rateLabel}/KRM (${e.cash_amount} ${e.currency})`;
 
-    if (normUid(e.seller_uid) === normalized) {
+    if (normUid(e.seller_uid) === normalized && normUid(e.seller_uid) !== 'OPEN') {
       rows.push({
         id: `exc_s_${e.id}`,
         rawId: e.id,
@@ -1405,7 +1395,7 @@ export function buildUidUnifiedTransactions(
         status: e.status,
         payment_model: paymentModelText,
         confirmation_status: confStatus,
-        confirmed_by_uid: e.status === 'Released' ? (isSellPool ? 'ADMIN' : e.seller_uid) : undefined,
+        confirmed_by_uid: e.status === 'Released' ? e.seller_uid : undefined,
         obligationStatus: e.obligation_status,
         isUnfulfilled: isUnfulfilledExc,
         evidence_link: e.payment_proof,
@@ -1414,7 +1404,7 @@ export function buildUidUnifiedTransactions(
         created_at: e.created_at,
       });
     }
-    if (normUid(e.buyer_uid) === normalized) {
+    if (normUid(e.buyer_uid) === normalized && normUid(e.buyer_uid) !== 'POOL') {
       rows.push({
         id: `exc_b_${e.id}`,
         rawId: e.id,
@@ -1431,7 +1421,7 @@ export function buildUidUnifiedTransactions(
         status: e.status,
         payment_model: paymentModelText,
         confirmation_status: confStatus,
-        confirmed_by_uid: e.status === 'Released' ? (isBuyPool ? 'ADMIN' : e.seller_uid) : undefined,
+        confirmed_by_uid: e.status === 'Released' ? e.seller_uid : undefined,
         obligationStatus: e.obligation_status,
         isUnfulfilled: isUnfulfilledExc,
         evidence_link: e.payment_proof,
@@ -1813,28 +1803,24 @@ export function buildAllUnifiedTransactions(
 
   for (const e of data.pointExchanges) {
     const rcp = resolveReceiptNumber(e.receipt_number, e.exchange_code);
-    const mode = e.exchange_mode || 'P2P_SWAP';
-    const isBuyPool = mode === 'BUY_FROM_POOL';
-    const isSellPool = mode === 'SELL_TO_POOL';
-    const isUnfulfilledExc = e.status === 'Escrow Locked' || e.status === 'Proof Submitted';
-    const usdEq = round2(Number(e.usd_amount) || (isBuyPool ? e.points_requested * 10 : 0));
-    const confStatus = isBuyPool
-      ? e.status === 'Released'
-        ? 'Cash Deposit Confirmed by Admin · Karam Issued'
-        : e.status === 'Proof Submitted'
-          ? 'Deposit Proof Submitted · Awaiting Admin Release'
-          : e.status
-      : isSellPool
-        ? e.status === 'Released'
-          ? 'Cash Payout Confirmed by Admin · Karam Redeemed'
-          : isUnfulfilledExc
-            ? 'Karam Locked · Awaiting Reserve Pool Payout'
-            : e.status
-        : e.status === 'Released'
-          ? `Cash Confirmed by Point Seller (${e.seller_uid})`
+    const mode = e.exchange_mode || 'P2P_CASH_OUT';
+    const isCashIn = mode === 'P2P_CASH_IN';
+    const isUnfulfilledExc =
+      e.status === 'Open' || e.status === 'Escrow Locked' || e.status === 'Proof Submitted';
+    const usdEq = round2(Number(e.usd_amount) || e.points_requested * 10);
+    const rateLabel = Number(e.pool_rate_usd) > 0 ? Number(e.pool_rate_usd) : 10;
+    const confStatus =
+      e.status === 'Open'
+        ? 'Open Cash-In Request ($10/KRM) · Awaiting KRM Seller'
+        : e.status === 'Escrow Locked'
+          ? isCashIn
+            ? `KRM Locked by ${e.seller_uid} · Awaiting Buyer Cash Proof`
+            : 'KRM Locked in Escrow · Open for User Cash-In'
           : e.status === 'Proof Submitted'
-            ? 'Proof Submitted · Awaiting Seller Confirmation'
-            : e.status;
+            ? `Cash Proof Submitted · Awaiting Seller (${e.seller_uid}) Release`
+            : e.status === 'Released'
+              ? `Cash Confirmed by KRM Seller (${e.seller_uid})`
+              : e.status;
     rows.push({
       id: `all_exc_${e.id}`,
       rawId: e.id,
@@ -1842,29 +1828,23 @@ export function buildAllUnifiedTransactions(
       receipt_number: rcp,
       code: e.exchange_code,
       category: 'Exchange',
-      role: isBuyPool ? 'Receiver / Counterparty' : 'Issuer / Sender',
+      role: isCashIn ? 'Receiver / Counterparty' : 'Issuer / Sender',
       issuerUid: e.seller_uid,
       receiverUid: e.buyer_uid || 'OPEN',
-      counterpartyUid: isBuyPool ? e.buyer_uid || 'POOL' : e.buyer_uid || 'OPEN',
+      counterpartyUid: isCashIn ? e.buyer_uid || 'OPEN' : e.buyer_uid || 'OPEN',
       amount: e.points_requested,
-      direction: e.status === 'Released' ? (isSellPool ? '-' : '+') : 'Escrow',
+      direction: e.status === 'Released' ? '+' : 'Escrow',
       status: e.status,
-      payment_model: isBuyPool
-        ? `Pool Buy-In @ $${e.pool_rate_usd ?? 10}/KRM (${e.cash_amount} ${e.currency})`
-        : isSellPool
-          ? `Pool Cash-Out @ $${e.pool_rate_usd ?? 0}/KRM (${e.cash_amount} ${e.currency})`
-          : `${e.cash_amount} ${e.currency}`,
+      payment_model: `${isCashIn ? 'P2P Cash-In' : 'P2P Cash-Out'} @ $${rateLabel}/KRM (${e.cash_amount} ${e.currency})`,
       confirmation_status: confStatus,
-      confirmed_by_uid: e.status === 'Released' ? (isBuyPool || isSellPool ? 'ADMIN' : e.seller_uid) : undefined,
+      confirmed_by_uid: e.status === 'Released' ? e.seller_uid : undefined,
       obligationStatus: e.obligation_status,
       isUnfulfilled: isUnfulfilledExc,
       evidence_link: e.payment_proof,
       notes: e.notes,
-      summary: isBuyPool
-        ? `Pool Buy-In: +${e.points_requested} KRM ($${usdEq} USD · ${e.cash_amount} ${e.currency})`
-        : isSellPool
-          ? `Pool Cash-Out: ${e.points_requested} KRM → $${usdEq} USD (${e.cash_amount} ${e.currency})`
-          : `${e.points_requested} KRM ↔ ${e.cash_amount} ${e.currency}`,
+      summary: isCashIn
+        ? `P2P Cash-In: +${e.points_requested} KRM ↔ $${usdEq} USD (${e.cash_amount} ${e.currency})`
+        : `P2P Cash-Out: ${e.points_requested} KRM ↔ $${usdEq} USD (${e.cash_amount} ${e.currency})`,
       created_at: e.created_at,
     });
   }
@@ -2064,37 +2044,38 @@ export function computePoolLiquidityMetrics(
   config: Partial<SystemConfigState>
 ): PoolLiquidityMetrics {
   const karamUsdPeg = Math.max(0.01, Number(config.karam_usd_peg) || 10);
-  const seedReserveUsd = Math.max(0, Number(config.reserve_pool_seed_usd) || 0);
   const currencyRates = getAlignedCurrencyRates(config);
 
-  const poolInflowUsd = round2(
-    pointExchanges
-      .filter((e) => e.exchange_mode === 'BUY_FROM_POOL' && e.status === 'Released')
-      .reduce(
-        (acc, e) =>
-          acc + (Number(e.usd_amount) || round2((Number(e.points_requested) || 0) * karamUsdPeg)),
-        0
-      )
+  const openCashOutOffers = pointExchanges.filter(
+    (e) =>
+      !e.is_deactivated &&
+      (e.status === 'Escrow Locked' || e.status === 'Proof Submitted') &&
+      e.seller_uid !== 'POOL' &&
+      e.seller_uid !== 'OPEN'
   );
-
-  const poolOutflowUsd = round2(
-    pointExchanges
-      .filter((e) => e.exchange_mode === 'SELL_TO_POOL' && e.status === 'Released')
-      .reduce((acc, e) => acc + (Number(e.usd_amount) || 0), 0)
+  const openCashOutKaram = round2(
+    openCashOutOffers.reduce((acc, e) => acc + (Number(e.points_requested) || 0), 0)
   );
+  const openCashOutUsd = round2(openCashOutKaram * karamUsdPeg);
 
-  const pendingCashOutCommittedUsd = round2(
-    pointExchanges
-      .filter(
-        (e) =>
-          e.exchange_mode === 'SELL_TO_POOL' &&
-          (e.status === 'Escrow Locked' || e.status === 'Proof Submitted')
-      )
-      .reduce((acc, e) => acc + (Number(e.usd_amount) || 0), 0)
+  const openCashInRequests = pointExchanges.filter(
+    (e) => !e.is_deactivated && e.exchange_mode === 'P2P_CASH_IN' && e.status === 'Open'
   );
+  const openCashInKaram = round2(
+    openCashInRequests.reduce((acc, e) => acc + (Number(e.points_requested) || 0), 0)
+  );
+  const openCashInUsd = round2(openCashInKaram * karamUsdPeg);
 
-  const reservePoolUsd = round2(Math.max(0, seedReserveUsd + poolInflowUsd - poolOutflowUsd));
-  const availablePoolUsd = round2(Math.max(0, reservePoolUsd - pendingCashOutCommittedUsd));
+  const completedP2pExchanges = pointExchanges.filter((e) => e.status === 'Released');
+  const completedP2pKaram = round2(
+    completedP2pExchanges.reduce((acc, e) => acc + (Number(e.points_requested) || 0), 0)
+  );
+  const completedP2pUsd = round2(
+    completedP2pExchanges.reduce(
+      (acc, e) => acc + (Number(e.usd_amount) || (Number(e.points_requested) || 0) * karamUsdPeg),
+      0
+    )
+  );
 
   const totalActivePositiveKaram = round2(
     profiles
@@ -2102,29 +2083,25 @@ export function computePoolLiquidityMetrics(
       .reduce((acc, p) => acc + Math.max(0, Number(metricsMap[p.universal_id]?.balance) || 0), 0)
   );
 
-  const rawBackingUsdPerKaram =
-    totalActivePositiveKaram > 0
-      ? Number((reservePoolUsd / totalActivePositiveKaram).toFixed(4))
-      : 0;
-  const cashOutRateUsd =
-    totalActivePositiveKaram > 0
-      ? Number(Math.min(karamUsdPeg, rawBackingUsdPerKaram).toFixed(4))
-      : 0;
-  const pegRatioPct = round2(Math.min(100, (cashOutRateUsd / karamUsdPeg) * 100));
-
   return {
     karamUsdPeg,
     buyRateUsd: karamUsdPeg,
-    poolInflowUsd,
-    poolOutflowUsd,
-    seedReserveUsd,
-    reservePoolUsd,
-    pendingCashOutCommittedUsd,
-    availablePoolUsd,
+    poolInflowUsd: completedP2pUsd,
+    poolOutflowUsd: 0,
+    seedReserveUsd: 0,
+    reservePoolUsd: openCashOutUsd,
+    pendingCashOutCommittedUsd: openCashInUsd,
+    availablePoolUsd: openCashOutUsd,
     totalActivePositiveKaram,
-    rawBackingUsdPerKaram,
-    cashOutRateUsd,
-    pegRatioPct,
+    rawBackingUsdPerKaram: karamUsdPeg,
+    cashOutRateUsd: karamUsdPeg,
+    pegRatioPct: 100,
+    openCashOutKaram,
+    openCashOutUsd,
+    openCashInKaram,
+    openCashInUsd,
+    completedP2pKaram,
+    completedP2pUsd,
     currencyRates,
   };
 }

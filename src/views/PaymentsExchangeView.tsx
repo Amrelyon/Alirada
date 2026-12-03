@@ -48,8 +48,9 @@ export const PaymentsExchangeView: React.FC = () => {
     saveBatchPayment,
     sendBatchPayment,
     deleteBatchPayment,
-    requestBuyKaramFromPool,
-    requestSellKaramToPool,
+    requestP2pCashIn,
+    requestP2pCashOut,
+    fulfillP2pCashIn,
     submitExchangeProof,
     releasePointExchange,
     deactivatePointExchange,
@@ -152,11 +153,10 @@ export const PaymentsExchangeView: React.FC = () => {
     { uid: 'UID-2', points: 25, percentage: 100, note: 'Field support' },
   ]);
 
-  // Karam Reserve Pool Exchange Form
-  const [poolMode, setPoolMode] = useState<'BUY' | 'SELL'>('BUY');
+  // P2P Cash-In / Cash-Out Exchange Form ($10/KRM)
+  const [p2pExcMode, setP2pExcMode] = useState<'CASH_IN' | 'CASH_OUT'>('CASH_IN');
   const [excPoints, setExcPoints] = useState(10);
   const [excCurrency, setExcCurrency] = useState('USD');
-  const [excBuyProof, setExcBuyProof] = useState('');
   const [excNotes, setExcNotes] = useState('');
   const [proofInputMap, setProofInputMap] = useState<Record<string, string>>({});
 
@@ -287,22 +287,14 @@ export const PaymentsExchangeView: React.FC = () => {
     );
   };
 
-  const handleCreatePoolExchange = async (e: React.FormEvent) => {
+  const handleCreateP2pExchange = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (poolMode === 'BUY') {
-      const ok = await requestBuyKaramFromPool(
-        Number(excPoints),
-        excCurrency,
-        excBuyProof,
-        excNotes
-      );
-      if (ok) {
-        setExcBuyProof('');
-        setExcNotes('');
-      }
+    if (p2pExcMode === 'CASH_IN') {
+      const ok = await requestP2pCashIn(Number(excPoints), excCurrency, excNotes);
+      if (ok) setExcNotes('');
       return;
     }
-    const ok = await requestSellKaramToPool(Number(excPoints), excCurrency, excNotes);
+    const ok = await requestP2pCashOut(Number(excPoints), excCurrency, excNotes);
     if (ok) setExcNotes('');
   };
 
@@ -336,10 +328,10 @@ export const PaymentsExchangeView: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-cinzel text-2xl font-bold text-stone-900 dark:text-stone-100">
-            Payments, Batches &amp; Reserve Pool Exchange
+            Payments, Batches &amp; P2P Cash Exchange
           </h1>
           <p className="text-xs text-stone-500 dark:text-stone-400">
-            Open C2P checkout widgets &amp; API triggers, P2P transfers, batch payouts, and Karam Reserve Liquidity Pool exchange (1 KRM = ${poolMetrics.karamUsdPeg.toFixed(2)} USD)
+            Open C2P checkout widgets &amp; API triggers, P2P transfers, batch payouts, and User-to-User Cash-In / Cash-Out (1 KRM = ${poolMetrics.karamUsdPeg.toFixed(2)} USD)
           </p>
         </div>
 
@@ -349,7 +341,7 @@ export const PaymentsExchangeView: React.FC = () => {
               ['refs', `C2P / P2P Refs (${transactionRefs.length})`],
               ['widgets', `Quick-Pay Widget (${paymentWidgets.length})`],
               ['batches', `Batches (${batchPayments.length})`],
-              ['exchange', `Reserve Pool (${pointExchanges.length})`],
+              ['exchange', `P2P Cash Exchange (${pointExchanges.length})`],
             ] as const
           ).map(([k, label]) => (
             <button
@@ -1407,44 +1399,43 @@ export const PaymentsExchangeView: React.FC = () => {
 
       {subTab === 'exchange' && (
         <div className="space-y-6">
-          {/* Reserve Pool Liquidity & Aligned Currency Peg Header */}
+          {/* P2P Cash-In / Cash-Out ($10/KRM) & Aligned World Currency Strip */}
           <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-4 text-xs">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div>
-                <p className="text-stone-500 dark:text-stone-400">Reserve Pool Cash Liquidity</p>
+                <p className="text-stone-500 dark:text-stone-400">P2P Exchange Rate</p>
                 <p className="text-xl font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
-                  ${poolMetrics.reservePoolUsd.toFixed(2)} USD
+                  ${poolMetrics.karamUsdPeg.toFixed(2)} USD / KRM
                 </p>
                 <p className="text-[11px] font-mono-tabular text-stone-500">
-                  Available: ${poolMetrics.availablePoolUsd.toFixed(2)} (Locked: $
-                  {poolMetrics.pendingCashOutCommittedUsd.toFixed(2)})
+                  Fixed for both Cash-In &amp; Cash-Out between users
                 </p>
               </div>
               <div>
-                <p className="text-stone-500 dark:text-stone-400">Active Positive Karam</p>
+                <p className="text-stone-500 dark:text-stone-400">Open Cash-Out Offers</p>
                 <p className="text-xl font-mono-tabular font-bold text-stone-900 dark:text-stone-100">
-                  {poolMetrics.totalActivePositiveKaram.toFixed(2)} KRM
+                  {poolMetrics.openCashOutKaram.toFixed(2)} KRM
                 </p>
                 <p className="text-[11px] font-mono-tabular text-stone-500">
-                  Sum of positive balances across active UIDs
+                  ${poolMetrics.openCashOutUsd.toFixed(2)} USD in seller escrow
                 </p>
               </div>
               <div>
-                <p className="text-stone-500 dark:text-stone-400">Cash-Out Value (Backed Rate)</p>
+                <p className="text-stone-500 dark:text-stone-400">Open Cash-In Requests</p>
                 <p className="text-xl font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
-                  ${poolMetrics.cashOutRateUsd.toFixed(4)} / KRM
+                  {poolMetrics.openCashInKaram.toFixed(2)} KRM
                 </p>
                 <p className="text-[11px] font-mono-tabular text-stone-500">
-                  min(${poolMetrics.karamUsdPeg.toFixed(2)}, Reserve ÷ Active +KRM) · {poolMetrics.pegRatioPct}% peg
+                  ${poolMetrics.openCashInUsd.toFixed(2)} USD buyer demand
                 </p>
               </div>
               <div>
-                <p className="text-stone-500 dark:text-stone-400">Buy-In Fixed Price</p>
+                <p className="text-stone-500 dark:text-stone-400">Settled P2P Volume</p>
                 <p className="text-xl font-mono-tabular font-bold text-stone-900 dark:text-stone-100">
-                  ${poolMetrics.buyRateUsd.toFixed(2)} USD / KRM
+                  ${poolMetrics.completedP2pUsd.toFixed(2)} USD
                 </p>
-                <p className="text-[11px] text-stone-500">
-                  Cash buy-ins fund the shared Reserve Pool
+                <p className="text-[11px] font-mono-tabular text-stone-500">
+                  {poolMetrics.completedP2pKaram.toFixed(2)} KRM swapped peer-to-peer
                 </p>
               </div>
             </div>
@@ -1466,38 +1457,38 @@ export const PaymentsExchangeView: React.FC = () => {
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             <form
-              onSubmit={handleCreatePoolExchange}
+              onSubmit={handleCreateP2pExchange}
               className="lg:col-span-5 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4 text-xs"
             >
               <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
-                Karam Reserve Liquidity Pool Exchange
+                P2P Cash-In &amp; Cash-Out ($10.00 USD / KRM)
               </h2>
               <p className="text-stone-500 dark:text-stone-400 leading-relaxed">
-                Buy Karam at the fixed <strong>${poolMetrics.buyRateUsd.toFixed(2)} USD/KRM</strong> rate (your cash adds to the shared Reserve Pool), or redeem positive earned Karam at the live pool-backed cash-out rate (capped at the $10.00 USD anchor). Peer-to-peer work &amp; transfers continue freely via Service Ledger and P2P/C2P.
+                Exchange Karam directly with other Alirada members at <strong>${poolMetrics.karamUsdPeg.toFixed(2)} USD per 1 KRM</strong> (or aligned world currency equivalent). Cash In by posting a buy request or accepting any seller&apos;s escrowed offer; Cash Out by locking positive KRM for another user to pay you cash.
               </p>
 
               <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-stone-100 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
                 <button
                   type="button"
-                  onClick={() => setPoolMode('BUY')}
+                  onClick={() => setP2pExcMode('CASH_IN')}
                   className={`py-2 px-3 rounded-md font-semibold transition-colors ${
-                    poolMode === 'BUY'
+                    p2pExcMode === 'CASH_IN'
                       ? 'bg-white dark:bg-[#1D222C] text-stone-900 dark:text-stone-100 shadow-sm'
                       : 'text-stone-500 dark:text-stone-400'
                   }`}
                 >
-                  Buy Karam (${poolMetrics.buyRateUsd}/KRM)
+                  Cash In (Buy @ ${poolMetrics.karamUsdPeg}/KRM)
                 </button>
                 <button
                   type="button"
-                  onClick={() => setPoolMode('SELL')}
+                  onClick={() => setP2pExcMode('CASH_OUT')}
                   className={`py-2 px-3 rounded-md font-semibold transition-colors ${
-                    poolMode === 'SELL'
+                    p2pExcMode === 'CASH_OUT'
                       ? 'bg-white dark:bg-[#1D222C] text-stone-900 dark:text-stone-100 shadow-sm'
                       : 'text-stone-500 dark:text-stone-400'
                   }`}
                 >
-                  Cash Out Karam
+                  Cash Out (Sell @ ${poolMetrics.karamUsdPeg}/KRM)
                 </button>
               </div>
 
@@ -1530,49 +1521,28 @@ export const PaymentsExchangeView: React.FC = () => {
                 </div>
               </div>
 
-              {poolMode === 'BUY' ? (
-                <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1.5 font-mono-tabular">
-                  <p className="font-sans font-semibold text-stone-800 dark:text-stone-200">
-                    Fixed Buy-In Summary
-                  </p>
-                  <p className="text-lg font-bold text-[#B88B1E] dark:text-[#D4AF37]">
-                    ${(excPoints * poolMetrics.buyRateUsd).toFixed(2)} USD ({convertUsdToCurrency(excPoints * poolMetrics.buyRateUsd, excCurrency, systemConfig)} {excCurrency})
-                  </p>
-                  <p className="text-[11px] text-stone-500 font-sans">
-                    Cash deposit enters Reserve Pool upon Admin verification and credits +{excPoints} KRM to {currentProfile.universal_id}.
-                  </p>
-                </div>
-              ) : (
-                <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1.5 font-mono-tabular">
-                  <p className="font-sans font-semibold text-stone-800 dark:text-stone-200">
-                    Reserve Pool Cash-Out Quote
-                  </p>
-                  <p className="text-lg font-bold text-emerald-700 dark:text-emerald-400">
-                    ${(excPoints * poolMetrics.cashOutRateUsd).toFixed(2)} USD ({convertUsdToCurrency(excPoints * poolMetrics.cashOutRateUsd, excCurrency, systemConfig)} {excCurrency})
-                  </p>
-                  <p className="text-[11px] text-stone-500">
-                    Your positive balance: {Math.max(0, metricsMap[currentProfile.universal_id]?.balance ?? 0).toFixed(2)} KRM · Rate: ${poolMetrics.cashOutRateUsd.toFixed(4)}/KRM
-                  </p>
-                </div>
-              )}
-
-              {poolMode === 'BUY' && (
-                <input
-                  type="text"
-                  required
-                  placeholder="Wire / Bank deposit reference or proof URL..."
-                  value={excBuyProof}
-                  onChange={(e) => setExcBuyProof(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                />
-              )}
+              <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1.5 font-mono-tabular">
+                <p className="font-sans font-semibold text-stone-800 dark:text-stone-200">
+                  {p2pExcMode === 'CASH_IN'
+                    ? 'P2P Cash-In Quote (Pay Other User)'
+                    : 'P2P Cash-Out Quote (Receive From Other User)'}
+                </p>
+                <p className="text-lg font-bold text-[#B88B1E] dark:text-[#D4AF37]">
+                  ${(excPoints * poolMetrics.karamUsdPeg).toFixed(2)} USD ({convertUsdToCurrency(excPoints * poolMetrics.karamUsdPeg, excCurrency, systemConfig)} {excCurrency})
+                </p>
+                <p className="text-[11px] text-stone-500 font-sans">
+                  {p2pExcMode === 'CASH_IN'
+                    ? `Post a request for +${excPoints} KRM so another member locks KRM in escrow for you, or accept an open Cash-Out offer on the right.`
+                    : `Available positive balance: ${Math.max(0, metricsMap[currentProfile.universal_id]?.balance ?? 0).toFixed(2)} KRM · Locked in escrow until you confirm cash receipt.`}
+                </p>
+              </div>
 
               <input
                 type="text"
                 placeholder={
-                  poolMode === 'BUY'
-                    ? 'Deposit bank / transfer reference notes...'
-                    : 'Payout destination (IBAN, Wise, bank reference)...'
+                  p2pExcMode === 'CASH_IN'
+                    ? 'Preferred payment method (Wise, bank transfer, cash meetup)...'
+                    : 'Payout destination (IBAN, Wise, mobile wallet, cash instructions)...'
                 }
                 value={excNotes}
                 onChange={(e) => setExcNotes(e.target.value)}
@@ -1582,45 +1552,53 @@ export const PaymentsExchangeView: React.FC = () => {
                 type="submit"
                 className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950"
               >
-                {poolMode === 'BUY'
-                  ? `Submit $${(excPoints * poolMetrics.buyRateUsd).toFixed(2)} Buy-In for +${excPoints} KRM`
-                  : `Lock ${excPoints} KRM for Pool Cash-Out ($${(excPoints * poolMetrics.cashOutRateUsd).toFixed(2)})`}
+                {p2pExcMode === 'CASH_IN'
+                  ? `Post Cash-In Request (+${excPoints} KRM for $${(excPoints * poolMetrics.karamUsdPeg).toFixed(2)} USD)`
+                  : `Lock ${excPoints} KRM Cash-Out Offer ($${(excPoints * poolMetrics.karamUsdPeg).toFixed(2)} USD)`}
               </button>
             </form>
 
             <div className="lg:col-span-7 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
               <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
-                Reserve Pool Exchange &amp; Settlement Ledger
+                Peer-to-Peer Cash-In &amp; Cash-Out Board ($10/KRM)
               </h2>
               <div className="divide-y divide-stone-100 dark:divide-stone-800/70">
                 {pointExchanges.map((exc) => {
-                  const mode = exc.exchange_mode || 'P2P_SWAP';
-                  const isBuyPool = mode === 'BUY_FROM_POOL';
-                  const isSellPool = mode === 'SELL_TO_POOL';
-                  const isSeller = exc.seller_uid === currentProfile.universal_id;
-                  const isBuyer = exc.buyer_uid === currentProfile.universal_id;
-                  const ownerUid = isBuyPool ? exc.buyer_uid || currentProfile.universal_id : exc.seller_uid;
-                  const usdEq = Number(exc.usd_amount ?? (isBuyPool ? exc.points_requested * poolMetrics.karamUsdPeg : 0)).toFixed(2);
+                  const mode = exc.exchange_mode || 'P2P_CASH_OUT';
+                  const isCashInReq = mode === 'P2P_CASH_IN';
+                  const isSeller = exc.seller_uid.toUpperCase() === currentProfile.universal_id.toUpperCase();
+                  const isBuyer = (exc.buyer_uid || '').toUpperCase() === currentProfile.universal_id.toUpperCase();
+                  const ownerUid = isCashInReq ? exc.buyer_uid || currentProfile.universal_id : exc.seller_uid;
+                  const usdEq = Number(exc.usd_amount ?? exc.points_requested * poolMetrics.karamUsdPeg).toFixed(2);
+                  const canBuyerSubmitProof =
+                    exc.status === 'Escrow Locked' &&
+                    !isSeller &&
+                    (!isCashInReq || isBuyer);
+                  const canCancel =
+                    (isCashInReq && exc.status === 'Open' && (isBuyer || isAdmin)) ||
+                    ((exc.status === 'Escrow Locked' || exc.status === 'Proof Submitted') && (isSeller || isAdmin));
+
                   return (
                     <div key={exc.id} className="py-3.5 space-y-2 text-xs">
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
-                          <UserAvatar universalId={ownerUid === 'POOL' ? currentProfile.universal_id : ownerUid} showUid />
+                          <UserAvatar
+                            universalId={ownerUid === 'OPEN' || ownerUid === 'POOL' ? currentProfile.universal_id : ownerUid}
+                            showUid
+                          />
                           <div>
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <span
                                 className={`px-1.5 py-0.5 rounded text-[10px] font-semibold ${
-                                  isBuyPool
+                                  isCashInReq
                                     ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
-                                    : isSellPool
-                                      ? 'bg-[#B88B1E]/15 text-[#B88B1E] dark:text-[#D4AF37]'
-                                      : 'bg-stone-200 dark:bg-stone-800 text-stone-700 dark:text-stone-300'
+                                    : 'bg-[#B88B1E]/15 text-[#B88B1E] dark:text-[#D4AF37]'
                                 }`}
                               >
-                                {isBuyPool ? 'POOL BUY-IN' : isSellPool ? 'POOL CASH-OUT' : 'P2P SWAP'}
+                                {isCashInReq ? 'P2P CASH-IN' : 'P2P CASH-OUT'}
                               </span>
                               <p className="font-mono-tabular font-semibold text-sm text-stone-900 dark:text-stone-100">
-                                {exc.points_requested} KRM · ${usdEq} USD ({exc.cash_amount} {exc.currency})
+                                {exc.points_requested} KRM ↔ ${usdEq} USD ({exc.cash_amount} {exc.currency})
                               </p>
                             </div>
                             <p className="text-stone-500 font-mono-tabular">
@@ -1629,37 +1607,34 @@ export const PaymentsExchangeView: React.FC = () => {
                           </div>
                         </div>
                         <div className="flex items-center gap-2 flex-wrap">
-                          {((isSellPool && (isSeller || isAdmin) && exc.status === 'Escrow Locked') ||
-                            (isBuyPool && (isBuyer || isAdmin) && exc.status === 'Proof Submitted') ||
-                            (!isBuyPool && !isSellPool && (isSeller || isAdmin) && (exc.status === 'Escrow Locked' || exc.status === 'Proof Submitted'))) && (
-                              <button
-                                type="button"
-                                onClick={() => deactivatePointExchange(exc.id)}
-                                className="px-3 py-1.5 rounded-md border border-amber-400/50 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 inline-flex items-center gap-1 font-medium"
-                              >
-                                <X className="w-3.5 h-3.5" />
-                                Cancel &amp; Unlock
-                              </button>
-                            )}
-                          {isAdmin &&
-                            ((isBuyPool && exc.status === 'Proof Submitted') ||
-                              (isSellPool && (exc.status === 'Escrow Locked' || exc.status === 'Proof Submitted'))) && (
-                              <button
-                                type="button"
-                                onClick={() => releasePointExchange(exc.id)}
-                                className="px-3 py-1.5 rounded-md bg-emerald-600 text-white font-semibold inline-flex items-center gap-1"
-                              >
-                                <ShieldCheck className="w-3.5 h-3.5" />
-                                {isBuyPool ? 'Verify Cash-In & Issue KRM' : 'Confirm Payout & Redeem'}
-                              </button>
-                            )}
-                          {!isBuyPool && !isSellPool && isSeller && exc.status === 'Proof Submitted' && (
+                          {isCashInReq && exc.status === 'Open' && !isBuyer && (
+                            <button
+                              type="button"
+                              onClick={() => fulfillP2pCashIn(exc.id)}
+                              className="px-3 py-1.5 rounded-md bg-emerald-600 text-white font-semibold inline-flex items-center gap-1"
+                            >
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              Lock {exc.points_requested} KRM &amp; Cash Out
+                            </button>
+                          )}
+                          {canCancel && (
+                            <button
+                              type="button"
+                              onClick={() => deactivatePointExchange(exc.id)}
+                              className="px-3 py-1.5 rounded-md border border-amber-400/50 text-amber-700 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/40 inline-flex items-center gap-1 font-medium"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                              Cancel &amp; Unlock
+                            </button>
+                          )}
+                          {(isSeller || isAdmin) && exc.status === 'Proof Submitted' && (
                             <button
                               type="button"
                               onClick={() => releasePointExchange(exc.id)}
-                              className="px-3 py-1.5 rounded-md bg-emerald-600 text-white font-semibold"
+                              className="px-3 py-1.5 rounded-md bg-emerald-600 text-white font-semibold inline-flex items-center gap-1"
                             >
-                              Confirm Cash &amp; Release
+                              <ShieldCheck className="w-3.5 h-3.5" />
+                              Confirm Cash &amp; Release KRM
                             </button>
                           )}
                           <button
@@ -1673,21 +1648,19 @@ export const PaymentsExchangeView: React.FC = () => {
                       </div>
                       <div className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1 text-[11px] font-mono-tabular">
                         <p className="text-stone-700 dark:text-stone-300">
-                          {isBuyPool
-                            ? `Buyer ${exc.buyer_uid} → Reserve Pool (+$${usdEq} USD @ $${exc.pool_rate_usd ?? 10}/KRM)`
-                            : isSellPool
-                              ? `Seller ${exc.seller_uid} → Reserve Pool Cash-Out ($${usdEq} USD @ $${exc.pool_rate_usd ?? 0}/KRM)`
-                              : `Seller ${exc.seller_uid} ↔ Buyer ${exc.buyer_uid || 'Open'}`}{' '}
-                          · Obligation: {exc.obligation_status}
+                          {isCashInReq
+                            ? `Buyer ${exc.buyer_uid || 'Open'} ↔ KRM Seller ${exc.seller_uid === 'OPEN' ? 'Awaiting Seller' : exc.seller_uid}`
+                            : `KRM Seller ${exc.seller_uid} ↔ Buyer ${exc.buyer_uid || 'Open for Cash-In'}`}{' '}
+                          · Rate: ${exc.pool_rate_usd ?? poolMetrics.karamUsdPeg}/KRM · Obligation: {exc.obligation_status}
                         </p>
                         {exc.notes && <p className="text-stone-500">Notes: {exc.notes}</p>}
                         {exc.payment_proof && (
                           <p className="text-emerald-700 dark:text-emerald-400">
-                            Proof: {exc.payment_proof}
+                            Cash Proof: {exc.payment_proof}
                           </p>
                         )}
                       </div>
-                      {!isBuyPool && !isSellPool && !isSeller && exc.status === 'Escrow Locked' && (
+                      {canBuyerSubmitProof && (
                         <div className="flex gap-2 pt-1">
                           <input
                             type="text"
@@ -1695,15 +1668,15 @@ export const PaymentsExchangeView: React.FC = () => {
                             onChange={(e) =>
                               setProofInputMap((prev) => ({ ...prev, [exc.id]: e.target.value }))
                             }
-                            placeholder="Paste wire/payment proof reference URL..."
+                            placeholder={`Pay $${usdEq} USD (${exc.cash_amount} ${exc.currency}) to ${exc.seller_uid} & paste receipt/proof...`}
                             className="flex-1 px-2.5 py-1.5 rounded border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
                           />
                           <button
                             type="button"
-                            onClick={() => submitExchangeProof(exc.id, proofInputMap[exc.id] || 'Bank Transfer Verified')}
-                            className="px-3 py-1.5 rounded bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold"
+                            onClick={() => submitExchangeProof(exc.id, proofInputMap[exc.id] || 'Cash Transfer Verified')}
+                            className="px-3 py-1.5 rounded bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold whitespace-nowrap"
                           >
-                            Submit Cash Proof
+                            Cash In &amp; Submit Proof
                           </button>
                         </div>
                       )}

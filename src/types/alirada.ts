@@ -378,7 +378,12 @@ export interface Investment {
   created_at: string;
 }
 
-export type PointExchangeMode = 'BUY_FROM_POOL' | 'SELL_TO_POOL' | 'P2P_SWAP';
+export type PointExchangeMode =
+  | 'P2P_CASH_IN'
+  | 'P2P_CASH_OUT'
+  | 'P2P_SWAP'
+  | 'BUY_FROM_POOL'
+  | 'SELL_TO_POOL';
 
 export interface PointExchange {
   id: string;
@@ -625,6 +630,12 @@ export interface PoolLiquidityMetrics {
   rawBackingUsdPerKaram: number;
   cashOutRateUsd: number;
   pegRatioPct: number;
+  openCashOutKaram: number;
+  openCashOutUsd: number;
+  openCashInKaram: number;
+  openCashInUsd: number;
+  completedP2pKaram: number;
+  completedP2pUsd: number;
   currencyRates: Record<string, number>;
 }
 

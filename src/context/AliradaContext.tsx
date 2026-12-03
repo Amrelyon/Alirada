@@ -94,6 +94,7 @@ import {
   generateReceiptNumber,
   getAlignedCurrencyRates,
   hasDealtWithUid,
+  resolveReceiptNumber,
   sha256Hex,
 } from '../lib/ledgerMath';
 import { isSafeCameraDataImageUrl, sanitizeExternalLink } from '../lib/mediaUtils';
@@ -410,8 +411,9 @@ interface AliradaContextValue {
   sendBatchPayment: (batchId: string, overrideBatch?: BatchPayment) => Promise<boolean>;
   deleteBatchPayment: (batchId: string) => Promise<boolean>;
   createPointExchange: (pointsRequested: number, cashAmount: number, currency: string, notes?: string) => Promise<boolean>;
-  requestBuyKaramFromPool: (karamAmount: number, currency: string, paymentProof: string, notes?: string) => Promise<boolean>;
-  requestSellKaramToPool: (karamAmount: number, currency: string, notes?: string) => Promise<boolean>;
+  requestP2pCashIn: (karamAmount: number, currency: string, notes?: string) => Promise<boolean>;
+  requestP2pCashOut: (karamAmount: number, currency: string, notes?: string) => Promise<boolean>;
+  fulfillP2pCashIn: (exchangeId: string) => Promise<boolean>;
   submitExchangeProof: (exchangeId: string, paymentProof: string) => Promise<boolean>;
   releasePointExchange: (exchangeId: string) => Promise<boolean>;
   deactivatePointExchange: (exchangeId: string) => Promise<boolean>;
@@ -3480,7 +3482,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (targetKind === 'point_exchange') {
       const exc = pointExchanges.find((e) => e.id === id);
       if (!exc) return false;
-      const isCancelledMode = exc.exchange_mode === 'BUY_FROM_POOL';
+      const isCancelledMode =
+        exc.exchange_mode === 'BUY_FROM_POOL' ||
+        (exc.exchange_mode === 'P2P_CASH_IN' && exc.status === 'Open');
       const nextStatus: PointExchange['status'] =
         resolution === 'FULFILL'
           ? 'Released'
@@ -5169,21 +5173,15 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return true;
   };
 
-  const requestBuyKaramFromPool: AliradaContextValue['requestBuyKaramFromPool'] = async (
+  const requestP2pCashIn: AliradaContextValue['requestP2pCashIn'] = async (
     karamAmount,
     currency,
-    paymentProof,
     notes
   ) => {
     if (!requireVerifiedAuth()) return false;
     const cleanKrm = Number((Number(karamAmount) || 0).toFixed(2));
     if (!Number.isFinite(cleanKrm) || cleanKrm <= 0) {
-      pushToast('error', 'Enter a positive Karam (KRM) amount to buy from the Reserve Pool.');
-      return false;
-    }
-    const cleanProof = sanitizeExternalLink(paymentProof) || paymentProof.trim();
-    if (!cleanProof) {
-      pushToast('error', 'Cash deposit reference or payment proof is required.');
+      pushToast('error', 'Enter a positive Karam (KRM) amount to cash in from other users.');
       return false;
     }
     const peg = poolMetrics.karamUsdPeg;
@@ -5197,23 +5195,24 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const receiptNumber = generateReceiptNumber('RCP');
     const exc: PointExchange = {
       id,
-      exchange_code: `EXC-BUY-${new Date().getFullYear()}-${String(pointExchanges.length + 10).padStart(3, '0')}`,
+      exchange_code: `EXC-IN-${new Date().getFullYear()}-${String(pointExchanges.length + 10).padStart(3, '0')}`,
       receipt_number: receiptNumber,
-      exchange_mode: 'BUY_FROM_POOL',
+      exchange_mode: 'P2P_CASH_IN',
       buyer_uid: currentProfile.universal_id,
       buyer_auth_uid: firebaseUser?.uid || currentProfile.uid,
-      seller_uid: 'POOL',
-      seller_auth_uid: 'POOL',
+      seller_uid: 'OPEN',
+      seller_auth_uid: 'OPEN',
       points_requested: cleanKrm,
       cash_amount: cashAmount,
       usd_amount: usdAmount,
       fx_rate_per_usd: fxRate,
       pool_rate_usd: peg,
       currency: cleanCurrency,
-      status: 'Proof Submitted',
+      status: 'Open',
       is_deactivated: false,
-      payment_proof: cleanProof,
-      notes: notes?.trim() || `Reserve Pool buy-in ($${peg.toFixed(2)} USD fixed/KRM)`,
+      notes:
+        notes?.trim() ||
+        `P2P Cash-In request: buying ${cleanKrm} KRM for $${usdAmount} USD (${cashAmount} ${cleanCurrency} @ $${peg.toFixed(2)}/KRM)`,
       obligation_status: 'HasObligations',
       created_at: new Date().toISOString(),
     };
@@ -5223,20 +5222,19 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         await setDoc(doc(db, 'point_exchanges', id), {
           exchange_code: exc.exchange_code,
           receipt_number: receiptNumber,
-          exchange_mode: 'BUY_FROM_POOL',
+          exchange_mode: 'P2P_CASH_IN',
           buyer_uid: exc.buyer_uid,
           buyer_auth_uid: firebaseUser.uid,
-          seller_uid: 'POOL',
-          seller_auth_uid: 'POOL',
+          seller_uid: 'OPEN',
+          seller_auth_uid: 'OPEN',
           points_requested: cleanKrm,
           cash_amount: cashAmount,
           usd_amount: usdAmount,
           fx_rate_per_usd: fxRate,
           pool_rate_usd: peg,
           currency: cleanCurrency,
-          status: 'Proof Submitted',
+          status: 'Open',
           is_deactivated: false,
-          payment_proof: cleanProof,
           notes: exc.notes || '',
           obligation_status: 'HasObligations',
           createdAt: serverTimestamp(),
@@ -5248,12 +5246,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     pushToast(
       'success',
-      `Pool buy-in submitted: ${cleanKrm} KRM ($${usdAmount} USD / ${cashAmount} ${cleanCurrency} · Receipt ${receiptNumber}). Awaiting Admin verification.`
+      `Cash-In request posted: buying ${cleanKrm} KRM for $${usdAmount} USD (${cashAmount} ${cleanCurrency} @ $${peg.toFixed(2)}/KRM · Receipt ${receiptNumber}).`
     );
     return true;
   };
 
-  const requestSellKaramToPool: AliradaContextValue['requestSellKaramToPool'] = async (
+  const requestP2pCashOut: AliradaContextValue['requestP2pCashOut'] = async (
     karamAmount,
     currency,
     notes
@@ -5268,26 +5266,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (cleanKrm > myPositiveBal) {
       pushToast(
         'error',
-        `Cash-out requires positive active Karam (available positive balance: ${myPositiveBal.toFixed(2)} KRM).`
+        `Cash-Out requires positive active Karam (available positive balance: ${myPositiveBal.toFixed(2)} KRM).`
       );
       return false;
     }
-    if (poolMetrics.cashOutRateUsd <= 0 || poolMetrics.availablePoolUsd <= 0.01) {
-      pushToast(
-        'warning',
-        'Reserve Pool currently has $0.00 available USD liquidity. Wait for new cash deposits into the Reserve Pool.'
-      );
-      return false;
-    }
-    const lockedRateUsd = poolMetrics.cashOutRateUsd;
-    const usdAmount = Number((cleanKrm * lockedRateUsd).toFixed(2));
-    if (usdAmount > poolMetrics.availablePoolUsd + 0.01) {
-      pushToast(
-        'error',
-        `Requested cash-out ($${usdAmount} USD) exceeds available Reserve Pool cash ($${poolMetrics.availablePoolUsd} USD after pending cash-out locks).`
-      );
-      return false;
-    }
+    const peg = poolMetrics.karamUsdPeg;
+    const usdAmount = Number((cleanKrm * peg).toFixed(2));
     const cleanCurrency = (currency || 'USD').trim().toUpperCase();
     const rates = getAlignedCurrencyRates(systemConfig);
     const fxRate = rates[cleanCurrency] ?? 1;
@@ -5299,22 +5283,22 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       id,
       exchange_code: `EXC-OUT-${new Date().getFullYear()}-${String(pointExchanges.length + 10).padStart(3, '0')}`,
       receipt_number: receiptNumber,
-      exchange_mode: 'SELL_TO_POOL',
-      buyer_uid: 'POOL',
-      buyer_auth_uid: 'POOL',
+      exchange_mode: 'P2P_CASH_OUT',
+      buyer_uid: '',
+      buyer_auth_uid: '',
       seller_uid: currentProfile.universal_id,
       seller_auth_uid: firebaseUser?.uid || currentProfile.uid,
       points_requested: cleanKrm,
       cash_amount: cashAmount,
       usd_amount: usdAmount,
       fx_rate_per_usd: fxRate,
-      pool_rate_usd: lockedRateUsd,
+      pool_rate_usd: peg,
       currency: cleanCurrency,
       status: 'Escrow Locked',
       is_deactivated: false,
       notes:
         notes?.trim() ||
-        `Reserve Pool cash-out locked @ $${lockedRateUsd}/KRM (min($${poolMetrics.karamUsdPeg}, Pool / Active +KRM))`,
+        `P2P Cash-Out offer: ${cleanKrm} KRM for $${usdAmount} USD (${cashAmount} ${cleanCurrency} @ $${peg.toFixed(2)}/KRM)`,
       obligation_status: 'HasObligations',
       created_at: new Date().toISOString(),
     };
@@ -5324,16 +5308,16 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         await setDoc(doc(db, 'point_exchanges', id), {
           exchange_code: exc.exchange_code,
           receipt_number: receiptNumber,
-          exchange_mode: 'SELL_TO_POOL',
-          buyer_uid: 'POOL',
-          buyer_auth_uid: 'POOL',
+          exchange_mode: 'P2P_CASH_OUT',
+          buyer_uid: '',
+          buyer_auth_uid: '',
           seller_uid: exc.seller_uid,
           seller_auth_uid: firebaseUser.uid,
           points_requested: cleanKrm,
           cash_amount: cashAmount,
           usd_amount: usdAmount,
           fx_rate_per_usd: fxRate,
-          pool_rate_usd: lockedRateUsd,
+          pool_rate_usd: peg,
           currency: cleanCurrency,
           status: 'Escrow Locked',
           is_deactivated: false,
@@ -5348,7 +5332,78 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     pushToast(
       'success',
-      `Locked ${cleanKrm} KRM for Reserve Pool cash-out: $${usdAmount} USD (${cashAmount} ${cleanCurrency} @ $${lockedRateUsd}/KRM · Receipt ${receiptNumber}).`
+      `Cash-Out offer locked: ${cleanKrm} KRM in escrow for $${usdAmount} USD (${cashAmount} ${cleanCurrency} @ $${peg.toFixed(2)}/KRM · Receipt ${receiptNumber}).`
+    );
+    return true;
+  };
+
+  const fulfillP2pCashIn: AliradaContextValue['fulfillP2pCashIn'] = async (exchangeId) => {
+    if (!requireVerifiedAuth()) return false;
+    const exc = pointExchanges.find((e) => e.id === exchangeId);
+    if (!exc || exc.exchange_mode !== 'P2P_CASH_IN' || exc.status !== 'Open') {
+      pushToast('error', 'This Cash-In request is no longer open.');
+      return false;
+    }
+    if (exc.buyer_uid?.toUpperCase() === currentProfile.universal_id.toUpperCase()) {
+      pushToast('error', 'You cannot fulfill your own Cash-In request.');
+      return false;
+    }
+    const myPositiveBal = Math.max(0, metricsMap[currentProfile.universal_id]?.balance ?? 0);
+    if (exc.points_requested > myPositiveBal) {
+      pushToast(
+        'error',
+        `You need ${exc.points_requested} KRM positive balance to fulfill this Cash-In (available: ${myPositiveBal.toFixed(2)} KRM).`
+      );
+      return false;
+    }
+
+    setLocalExchanges((prev) =>
+      prev.map((e) =>
+        e.id === exchangeId
+          ? {
+              ...e,
+              seller_uid: currentProfile.universal_id,
+              seller_auth_uid: firebaseUser?.uid || currentProfile.uid,
+              status: 'Escrow Locked',
+              obligation_status: 'HasObligations',
+            }
+          : e
+      )
+    );
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.exchanges.has(exchangeId)) {
+      try {
+        await updateDoc(doc(db, 'point_exchanges', exchangeId), {
+          seller_uid: currentProfile.universal_id,
+          seller_auth_uid: firebaseUser.uid,
+          status: 'Escrow Locked',
+          obligation_status: 'HasObligations',
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `point_exchanges/${exchangeId}`);
+      }
+    }
+    const buyerProf = profiles.find((p) => p.universal_id === exc.buyer_uid);
+    if (buyerProf && isLiveFirestore && firebaseUser) {
+      try {
+        const nid = makeId('notif');
+        await setDoc(doc(db, 'notifications', nid), {
+          actor_uid: currentProfile.universal_id,
+          target_uid: buyerProf.universal_id,
+          target_auth_uid: buyerProf.uid,
+          title: `KRM Seller Locked Escrow (${exc.exchange_code})`,
+          message: `${currentProfile.universal_id} locked ${exc.points_requested} KRM in escrow for your Cash-In request. Pay ${exc.cash_amount} ${exc.currency} ($${exc.usd_amount ?? exc.points_requested * 10} USD) and submit payment proof.`,
+          is_admin_alert: false,
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // non-fatal
+      }
+    }
+    pushToast(
+      'success',
+      `Locked ${exc.points_requested} KRM in escrow for ${exc.buyer_uid}. Awaiting their $${exc.usd_amount ?? exc.points_requested * 10} USD (${exc.cash_amount} ${exc.currency}) proof.`
     );
     return true;
   };
@@ -5359,7 +5414,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     currency,
     notes
   ) => {
-    return requestSellKaramToPool(pointsRequested, currency, notes);
+    return requestP2pCashOut(pointsRequested, currency, notes);
   };
 
   const submitExchangeProof: AliradaContextValue['submitExchangeProof'] = async (
@@ -5369,25 +5424,40 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!requireVerifiedAuth()) return false;
     const exc = pointExchanges.find((e) => e.id === exchangeId);
     if (!exc) return false;
-    if (exc.exchange_mode === 'SELL_TO_POOL' && !isAdmin) {
-      pushToast('warning', 'Reserve Pool cash-out payouts are confirmed and disbursed by Platform Admin.');
+    if (exc.status !== 'Escrow Locked') {
+      pushToast('warning', `Exchange ${exc.exchange_code} cannot accept proof while status is ${exc.status}.`);
       return false;
     }
-    if (exc.seller_uid === currentProfile.universal_id) {
-      pushToast('error', 'You cannot settle your own point exchange listing.');
+    if (exc.seller_uid.toUpperCase() === currentProfile.universal_id.toUpperCase()) {
+      pushToast('error', 'You cannot settle your own KRM cash-out listing.');
       return false;
     }
+    if (
+      exc.exchange_mode === 'P2P_CASH_IN' &&
+      exc.buyer_uid &&
+      exc.buyer_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase()
+    ) {
+      pushToast('error', 'Only the Cash-In requester can submit payment proof for this claimed request.');
+      return false;
+    }
+    const cleanProof = sanitizeExternalLink(paymentProof) || paymentProof.trim();
+    if (!cleanProof) {
+      pushToast('error', 'Cash payment proof or transfer reference is required.');
+      return false;
+    }
+    const isCashInBuyer = exc.exchange_mode === 'P2P_CASH_IN';
     setLocalExchanges((prev) =>
       prev.map((e) =>
         e.id === exchangeId
           ? {
               ...e,
-              buyer_uid: isAdmin && exc.exchange_mode === 'SELL_TO_POOL' ? 'POOL' : currentProfile.universal_id,
-              buyer_auth_uid:
-                isAdmin && exc.exchange_mode === 'SELL_TO_POOL'
-                  ? 'POOL'
-                  : firebaseUser?.uid || currentProfile.uid,
-              payment_proof: paymentProof,
+              ...(isCashInBuyer
+                ? {}
+                : {
+                    buyer_uid: currentProfile.universal_id,
+                    buyer_auth_uid: firebaseUser?.uid || currentProfile.uid,
+                  }),
+              payment_proof: cleanProof,
               status: 'Proof Submitted',
               obligation_status: 'HasObligations',
             }
@@ -5397,10 +5467,13 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (isLiveFirestore && firebaseUser && !SEED_IDS.exchanges.has(exchangeId)) {
       try {
         await updateDoc(doc(db, 'point_exchanges', exchangeId), {
-          buyer_uid: isAdmin && exc.exchange_mode === 'SELL_TO_POOL' ? 'POOL' : currentProfile.universal_id,
-          buyer_auth_uid:
-            isAdmin && exc.exchange_mode === 'SELL_TO_POOL' ? 'POOL' : firebaseUser.uid,
-          payment_proof: paymentProof,
+          ...(isCashInBuyer
+            ? {}
+            : {
+                buyer_uid: currentProfile.universal_id,
+                buyer_auth_uid: firebaseUser.uid,
+              }),
+          payment_proof: cleanProof,
           status: 'Proof Submitted',
           obligation_status: 'HasObligations',
           updatedAt: serverTimestamp(),
@@ -5409,7 +5482,25 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         handleFirestoreError(err, OperationType.UPDATE, `point_exchanges/${exchangeId}`);
       }
     }
-    pushToast('success', 'Cash payment proof submitted for confirmation.');
+    const sellerProf = profiles.find((p) => p.universal_id === exc.seller_uid);
+    if (sellerProf && isLiveFirestore && firebaseUser) {
+      try {
+        const nid = makeId('notif');
+        await setDoc(doc(db, 'notifications', nid), {
+          actor_uid: currentProfile.universal_id,
+          target_uid: sellerProf.universal_id,
+          target_auth_uid: sellerProf.uid,
+          title: `Cash Payment Proof Submitted (${exc.exchange_code})`,
+          message: `${currentProfile.universal_id} submitted payment proof (${cleanProof}) for ${exc.points_requested} KRM ($${exc.usd_amount ?? exc.points_requested * 10} USD). Confirm receipt to release escrow.`,
+          is_admin_alert: false,
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // non-fatal
+      }
+    }
+    pushToast('success', 'Cash payment proof submitted. Awaiting seller cash confirmation.');
     return true;
   };
 
@@ -5417,16 +5508,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!requireVerifiedAuth()) return false;
     const exc = pointExchanges.find((e) => e.id === exchangeId);
     if (!exc) return false;
-    const isPoolFlow = exc.exchange_mode === 'BUY_FROM_POOL' || exc.exchange_mode === 'SELL_TO_POOL';
-    if (isPoolFlow && !isAdmin) {
-      pushToast('error', 'Reserve Pool deposits and payouts must be verified and released by Platform Admin.');
+    const isSeller = exc.seller_uid.toUpperCase() === currentProfile.universal_id.toUpperCase();
+    if (!isSeller && !isAdmin) {
+      pushToast('error', 'Only the KRM seller (cash receiver) or Admin can confirm cash receipt and release escrow.');
       return false;
     }
-    if (!isPoolFlow && exc.seller_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase() && !isAdmin) {
-      pushToast('error', 'Only the cash receiver (point seller) or Admin can confirm cash receipt and release escrow.');
-      return false;
-    }
-    if (exc.status !== 'Proof Submitted' && !(exc.exchange_mode === 'SELL_TO_POOL' && exc.status === 'Escrow Locked')) {
+    if (exc.status !== 'Proof Submitted') {
       pushToast('warning', `Exchange ${exc.exchange_code} cannot be released while status is ${exc.status}.`);
       return false;
     }
@@ -5446,13 +5533,27 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         handleFirestoreError(err, OperationType.UPDATE, `point_exchanges/${exchangeId}`);
       }
     }
+    const buyerProf = profiles.find((p) => p.universal_id === exc.buyer_uid);
+    if (buyerProf && isLiveFirestore && firebaseUser) {
+      try {
+        const nid = makeId('notif');
+        await setDoc(doc(db, 'notifications', nid), {
+          actor_uid: currentProfile.universal_id,
+          target_uid: buyerProf.universal_id,
+          target_auth_uid: buyerProf.uid,
+          title: `Karam Released (+${exc.points_requested} KRM · ${exc.exchange_code})`,
+          message: `${exc.seller_uid} confirmed your cash payment and released +${exc.points_requested} KRM ($${exc.usd_amount ?? exc.points_requested * 10} USD).`,
+          is_admin_alert: false,
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch {
+        // non-fatal
+      }
+    }
     pushToast(
       'success',
-      exc.exchange_mode === 'BUY_FROM_POOL'
-        ? `Cash deposit verified: +${exc.points_requested} KRM issued to ${exc.buyer_uid} & $${exc.usd_amount ?? exc.points_requested * 10} USD added to Reserve Pool.`
-        : exc.exchange_mode === 'SELL_TO_POOL'
-          ? `Reserve Pool cash payout confirmed: $${exc.usd_amount ?? 0} USD (${exc.cash_amount} ${exc.currency}) disbursed & ${exc.points_requested} KRM redeemed.`
-          : 'Escrow released to buyer and exchange obligation cleared.'
+      `Cash confirmed & +${exc.points_requested} KRM released to ${exc.buyer_uid} (Receipt ${resolveReceiptNumber(exc.receipt_number, exc.exchange_code)}).`
     );
     return true;
   };
@@ -5461,15 +5562,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!requireVerifiedAuth()) return false;
     const exc = pointExchanges.find((e) => e.id === exchangeId);
     if (!exc) return false;
-    const isBuyerCancellingPoolBuy =
-      exc.exchange_mode === 'BUY_FROM_POOL' &&
-      exc.status === 'Proof Submitted' &&
-      (exc.buyer_uid === currentProfile.universal_id || isAdmin);
-    if (exc.status !== 'Escrow Locked' && !isBuyerCancellingPoolBuy && !isAdmin) {
-      pushToast(
-        'error',
-        'Only pending Escrow Locked cash-out requests or unverified Pool buy-ins can be cancelled.'
-      );
+    const isBuyerCancellingOpenCashIn =
+      exc.exchange_mode === 'P2P_CASH_IN' &&
+      exc.status === 'Open' &&
+      (exc.buyer_uid?.toUpperCase() === currentProfile.universal_id.toUpperCase() || isAdmin);
+    if (exc.status !== 'Escrow Locked' && exc.status !== 'Proof Submitted' && !isBuyerCancellingOpenCashIn && !isAdmin) {
+      pushToast('error', 'Only pending Open or Escrowed P2P exchanges can be cancelled.');
       return false;
     }
     if (
@@ -5477,11 +5575,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       exc.buyer_uid !== currentProfile.universal_id &&
       !isAdmin
     ) {
-      pushToast('error', 'Only the request owner or administrator can cancel this exchange.');
+      pushToast('error', 'Only the exchange participant or administrator can cancel this exchange.');
       return false;
     }
     const nextStatus: PointExchange['status'] =
-      exc.exchange_mode === 'BUY_FROM_POOL' ? 'Cancelled' : 'Deactivated';
+      exc.exchange_mode === 'P2P_CASH_IN' && exc.status === 'Open' ? 'Cancelled' : 'Deactivated';
     setLocalExchanges((prev) =>
       prev.map((e) =>
         e.id === exchangeId
@@ -6777,8 +6875,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         sendBatchPayment,
         deleteBatchPayment,
         createPointExchange,
-        requestBuyKaramFromPool,
-        requestSellKaramToPool,
+        requestP2pCashIn,
+        requestP2pCashOut,
+        fulfillP2pCashIn,
         submitExchangeProof,
         releasePointExchange,
         deactivatePointExchange,
