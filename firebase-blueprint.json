@@ -178,6 +178,8 @@
         "category": { "type": "string", "maxLength": 100 },
         "description": { "type": "string", "maxLength": 2000 },
         "delivery_method": { "type": "string", "maxLength": 100 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
         "location": { "type": "string", "maxLength": 160 },
         "google_map_link": { "type": "string", "maxLength": 512 },
         "contact_info": { "type": "string", "maxLength": 200 },

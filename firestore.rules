@@ -270,7 +270,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'listing_code', 'owner_uid', 'owner_auth_uid', 'listing_type', 'title',
-          'category', 'description', 'delivery_method', 'location', 'google_map_link',
+          'category', 'description', 'delivery_method', 'country', 'city', 'location', 'google_map_link',
           'contact_info', 'image_urls', 'video_url', 'evidence_link', 'price_points',
           'payment_model', 'end_date', 'investment_goal_points', 'budget_doc_url',
           'presentation_url', 'linked_project_id', 'entity_type', 'availability_status',
@@ -284,6 +284,8 @@ service cloud.firestore {
         isNonEmptyStr(data.category, 100) &&
         isNonEmptyStr(data.description, 2000) &&
         (!('delivery_method' in data) || isOptStr(data.delivery_method, 100)) &&
+        (!('country' in data) || isOptStr(data.country, 80)) &&
+        (!('city' in data) || isOptStr(data.city, 80)) &&
         (!('location' in data) || isOptStr(data.location, 160)) &&
         (!('google_map_link' in data) || isOptStr(data.google_map_link, 512)) &&
         (!('contact_info' in data) || isOptStr(data.contact_info, 200)) &&
@@ -1045,7 +1047,7 @@ service cloud.firestore {
           isAdmin() ||
           (existing().owner_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['availability_status', 'is_deactivated', 'updatedAt'])) ||
           (existing().owner_auth_uid == request.auth.uid && existing().obligation_status == 'None' && incoming().diff(existing()).affectedKeys().hasOnly([
-            'title', 'category', 'description', 'delivery_method', 'location', 'google_map_link',
+            'title', 'category', 'description', 'delivery_method', 'country', 'city', 'location', 'google_map_link',
             'contact_info', 'image_urls', 'video_url', 'evidence_link', 'price_points',
             'payment_model', 'end_date', 'investment_goal_points', 'budget_doc_url', 'presentation_url',
             'linked_project_id', 'availability_status', 'is_deactivated', 'updatedAt'

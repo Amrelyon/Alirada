@@ -162,6 +162,8 @@ export interface Listing {
   category: string;
   description: string;
   delivery_method?: string;
+  country?: string;
+  city?: string;
   location?: string;
   google_map_link?: string;
   contact_info?: string;

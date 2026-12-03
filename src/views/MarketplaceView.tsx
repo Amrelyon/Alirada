@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Check,
   ChevronLeft,
   ChevronRight,
   ExternalLink,
   Flag,
+  Globe,
   Link2,
   MapPin,
   Play,
@@ -17,10 +19,38 @@ import {
   X,
 } from 'lucide-react';
 import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaContext';
+import { LEVEL_1_SERVICE_CATEGORIES } from '../data/masterData';
 import { computeListingDemandCount, karamToUsd, resolveReceiptNumber } from '../lib/ledgerMath';
 import { getEmbeddableVideoUrl, normalizeMediaImageUrl } from '../lib/mediaUtils';
-import { Listing, Order, PaymentModel } from '../types/alirada';
+import { AliradaProfile, Listing, Order, PaymentModel } from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
+
+const extractListingArea = (
+  listing: Listing,
+  ownerProfile?: AliradaProfile
+): { country: string; city: string } => {
+  let country = (listing.country || '').trim();
+  let city = (listing.city || '').trim();
+
+  if ((!country || !city) && listing.location) {
+    const cleanedLoc = listing.location.replace(/\s*&\s*Remote/gi, '').trim();
+    const parts = cleanedLoc
+      .split(',')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length >= 2) {
+      if (!country) country = parts[parts.length - 1];
+      if (!city) city = parts[parts.length - 2];
+    } else if (parts.length === 1 && !city && !country) {
+      city = parts[0];
+    }
+  }
+
+  if (!country && ownerProfile?.country) country = ownerProfile.country.trim();
+  if (!city && ownerProfile?.city) city = ownerProfile.city.trim();
+
+  return { country, city };
+};
 
 export const MarketplaceView: React.FC = () => {
   const {
@@ -28,6 +58,7 @@ export const MarketplaceView: React.FC = () => {
     currentProfile,
     myObligationBoundary,
     isAdmin,
+    profiles,
     listings,
     projects,
     orders,
@@ -52,6 +83,11 @@ export const MarketplaceView: React.FC = () => {
   const [subTab, setSubTab] = useState<'browse' | 'orders'>('browse');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'All' | 'Product' | 'Service' | 'Course'>('All');
+  const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
+  const [activeOnly, setActiveOnly] = useState<boolean>(true);
+  const [areaScope, setAreaScope] = useState<'global' | 'country' | 'city'>('global');
+  const [countryFilter, setCountryFilter] = useState<string>('');
+  const [cityFilter, setCityFilter] = useState<string>('');
   const [carouselIdx, setCarouselIdx] = useState<Record<string, number>>({});
 
   // Modals & Submit Locks
@@ -66,13 +102,17 @@ export const MarketplaceView: React.FC = () => {
 
   // Create Listing Form
   const [newType, setNewType] = useState<'Product' | 'Service' | 'Course'>('Product');
+  const [newCategory, setNewCategory] = useState(
+    LEVEL_1_SERVICE_CATEGORIES[0] || systemConfig.custom_categories[0] || 'Crafts & Production'
+  );
   const [newTitle, setNewTitle] = useState('');
-  const [newCategory, setNewCategory] = useState(systemConfig.custom_categories[0] || 'Crafts & Production');
   const [newDescription, setNewDescription] = useState('');
   const [newHours, setNewHours] = useState(6);
   const [newHardship, setNewHardship] = useState(5);
   const [newPaymentModel, setNewPaymentModel] = useState<PaymentModel>('One-Time');
   const [newEndDate, setNewEndDate] = useState('');
+  const [newCountry, setNewCountry] = useState(currentProfile.country || '');
+  const [newCity, setNewCity] = useState(currentProfile.city || '');
   const [newLocation, setNewLocation] = useState('');
   const [newMapLink, setNewMapLink] = useState('');
   const [newImagesRaw, setNewImagesRaw] = useState('/src/assets/images/listing_artisan_craft_1795619022780.jpg');
@@ -90,6 +130,13 @@ export const MarketplaceView: React.FC = () => {
   const [delNotes, setDelNotes] = useState('');
   const [delRejectionReason, setDelRejectionReason] = useState('');
 
+  useEffect(() => {
+    if (createOpen) {
+      if (!newCountry && currentProfile.country) setNewCountry(currentProfile.country);
+      if (!newCity && currentProfile.city) setNewCity(currentProfile.city);
+    }
+  }, [createOpen, currentProfile.country, currentProfile.city, newCountry, newCity]);
+
   const sortedLinkableProjects = useMemo(() => {
     const uid = currentProfile.universal_id;
     return [...projects].sort((a, b) => {
@@ -99,19 +146,169 @@ export const MarketplaceView: React.FC = () => {
     });
   }, [projects, currentProfile.universal_id]);
 
-  const filteredListings = useMemo(() => {
+  const profileByUid = useMemo(() => {
+    const map = new Map<string, AliradaProfile>();
+    profiles.forEach((p) => {
+      map.set(p.universal_id, p);
+    });
+    return map;
+  }, [profiles]);
+
+  const level1ServiceCategories = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    const pushUnique = (val?: string) => {
+      const trimmed = (val || '').trim();
+      if (!trimmed) return;
+      const key = trimmed.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      list.push(trimmed);
+    };
+    LEVEL_1_SERVICE_CATEGORIES.forEach(pushUnique);
+    systemConfig.custom_categories.forEach(pushUnique);
+    listings.forEach((l) => pushUnique(l.category));
+    return list;
+  }, [systemConfig.custom_categories, listings]);
+
+  const listingsWithArea = useMemo(
+    () =>
+      listings.map((l) => ({
+        listing: l,
+        area: extractListingArea(l, profileByUid.get(l.owner_uid)),
+      })),
+    [listings, profileByUid]
+  );
+
+  const availableCountries = useMemo(() => {
+    const map = new Map<string, string>();
+    listingsWithArea.forEach(({ area }) => {
+      if (area.country) {
+        const key = area.country.toLowerCase();
+        if (!map.has(key)) map.set(key, area.country);
+      }
+    });
+    profiles.forEach((p) => {
+      const c = (p.country || '').trim();
+      if (c && !map.has(c.toLowerCase())) map.set(c.toLowerCase(), c);
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [listingsWithArea, profiles]);
+
+  const availableCities = useMemo(() => {
+    const map = new Map<string, string>();
+    const normCountry = countryFilter.trim().toLowerCase();
+    listingsWithArea.forEach(({ area }) => {
+      if (normCountry && area.country.toLowerCase() !== normCountry) return;
+      if (area.city) {
+        const key = area.city.toLowerCase();
+        if (!map.has(key)) map.set(key, area.city);
+      }
+    });
+    profiles.forEach((p) => {
+      const pc = (p.country || '').trim().toLowerCase();
+      const city = (p.city || '').trim();
+      if (normCountry && pc !== normCountry) return;
+      if (city && !map.has(city.toLowerCase())) map.set(city.toLowerCase(), city);
+    });
+    return Array.from(map.values()).sort((a, b) => a.localeCompare(b));
+  }, [listingsWithArea, profiles, countryFilter]);
+
+  const baseMatchedListings = useMemo(() => {
+    const normCountry = countryFilter.trim().toLowerCase();
+    const normCity = cityFilter.trim().toLowerCase();
     const q = search.trim().toLowerCase();
-    return listings.filter((l) => {
+
+    return listingsWithArea.filter(({ listing: l, area }) => {
+      if (activeOnly && getEffectiveListingAvailability(l) !== 'Active') return false;
       if (typeFilter !== 'All' && l.listing_type !== typeFilter) return false;
+
+      const locLower = (l.location || '').toLowerCase();
+
+      if (areaScope === 'country') {
+        if (normCountry) {
+          if (area.country.toLowerCase() !== normCountry && !locLower.includes(normCountry)) {
+            return false;
+          }
+        } else if (!area.country) {
+          return false;
+        }
+      } else if (areaScope === 'city') {
+        if (normCountry && area.country.toLowerCase() !== normCountry && !locLower.includes(normCountry)) {
+          return false;
+        }
+        if (normCity) {
+          if (area.city.toLowerCase() !== normCity && !locLower.includes(normCity)) {
+            return false;
+          }
+        } else if (!area.city) {
+          return false;
+        }
+      }
+
       if (!q) return true;
       return (
         l.title.toLowerCase().includes(q) ||
         l.category.toLowerCase().includes(q) ||
         l.listing_code.toLowerCase().includes(q) ||
-        l.description.toLowerCase().includes(q)
+        l.description.toLowerCase().includes(q) ||
+        l.owner_uid.toLowerCase().includes(q) ||
+        area.country.toLowerCase().includes(q) ||
+        area.city.toLowerCase().includes(q) ||
+        locLower.includes(q)
       );
     });
-  }, [listings, search, typeFilter]);
+  }, [listingsWithArea, activeOnly, typeFilter, areaScope, countryFilter, cityFilter, search]);
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    baseMatchedListings.forEach(({ listing }) => {
+      const key = listing.category.trim().toLowerCase();
+      counts.set(key, (counts.get(key) || 0) + 1);
+    });
+    return counts;
+  }, [baseMatchedListings]);
+
+  const filteredListingsWithArea = useMemo(() => {
+    if (categoryFilter === 'ALL') return baseMatchedListings;
+    const target = categoryFilter.trim().toLowerCase();
+    return baseMatchedListings.filter(({ listing }) => listing.category.trim().toLowerCase() === target);
+  }, [baseMatchedListings, categoryFilter]);
+
+  const activeTotalCount = useMemo(
+    () => listings.filter((l) => getEffectiveListingAvailability(l) === 'Active').length,
+    [listings]
+  );
+
+  const handleSelectAreaScope = (scope: 'global' | 'country' | 'city') => {
+    setAreaScope(scope);
+    if (scope === 'global') {
+      setCountryFilter('');
+      setCityFilter('');
+    } else if (scope === 'country') {
+      setCityFilter('');
+      if (!countryFilter && currentProfile.country) {
+        setCountryFilter(currentProfile.country.trim());
+      }
+    } else if (scope === 'city') {
+      if (!countryFilter && currentProfile.country) {
+        setCountryFilter(currentProfile.country.trim());
+      }
+      if (!cityFilter && currentProfile.city) {
+        setCityFilter(currentProfile.city.trim());
+      }
+    }
+  };
+
+  const resetMarketplaceFilters = () => {
+    setSearch('');
+    setTypeFilter('All');
+    setCategoryFilter('ALL');
+    setActiveOnly(true);
+    setAreaScope('global');
+    setCountryFilter('');
+    setCityFilter('');
+  };
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -122,12 +319,18 @@ export const MarketplaceView: React.FC = () => {
         .split(',')
         .map((s) => normalizeMediaImageUrl(s.trim()))
         .filter(Boolean);
+      const cleanCountry = newCountry.trim();
+      const cleanCity = newCity.trim();
+      const computedLocation =
+        newLocation.trim() || [cleanCity, cleanCountry].filter(Boolean).join(', ');
       const ok = await createListing({
         listing_type: newType,
         title: newTitle,
         category: newCategory,
         description: newDescription,
-        location: newLocation,
+        country: cleanCountry || undefined,
+        city: cleanCity || undefined,
+        location: computedLocation,
         google_map_link: newMapLink,
         image_urls: imgs.length > 0 ? imgs : ['/src/assets/images/listing_solar_kit_1795619023780.jpg'],
         video_url: newVideoUrl,
@@ -141,6 +344,7 @@ export const MarketplaceView: React.FC = () => {
         setCreateOpen(false);
         setNewTitle('');
         setNewDescription('');
+        setNewLocation('');
         setNewLinkedProjectId('');
       }
     } finally {
@@ -256,39 +460,227 @@ export const MarketplaceView: React.FC = () => {
       {subTab === 'browse' && (
         <>
           {/* Filter Bar */}
-          <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-stone-400 absolute start-3 top-2.5" />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Search products, services, courses, codes..."
-                className="w-full ps-9 pe-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B] text-stone-900 dark:text-stone-100"
-              />
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-4 space-y-3">
+            <div className="flex flex-col lg:flex-row gap-3 items-stretch lg:items-center justify-between">
+              <div className="relative flex-1 max-w-md">
+                <Search className="w-4 h-4 text-stone-400 absolute start-3 top-2.5" />
+                <input
+                  type="text"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search products, services, courses, cities, codes..."
+                  className="w-full ps-9 pe-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5">
+                {/* Listing Type Filter */}
+                <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 rounded-lg">
+                  {(['All', 'Product', 'Service', 'Course'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => setTypeFilter(t)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        typeFilter === t
+                          ? 'bg-white dark:bg-[#1D222C] text-stone-900 dark:text-stone-100 shadow-sm'
+                          : 'text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                      }`}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Active Listings Only Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setActiveOnly((prev) => !prev)}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-lg border inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    activeOnly
+                      ? 'bg-emerald-500/10 border-emerald-600/40 text-emerald-700 dark:text-emerald-400'
+                      : 'bg-stone-100 dark:bg-[#0B0D10] border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-300'
+                  }`}
+                  title="Show active listings only or include deactivated listings"
+                >
+                  {activeOnly && <Check className="w-3.5 h-3.5" />}
+                  <span>
+                    {activeOnly
+                      ? `Active Listings Only (${activeTotalCount})`
+                      : `All Statuses (${listings.length})`}
+                  </span>
+                </button>
+              </div>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-lg self-start">
-              {(['All', 'Product', 'Service', 'Course'] as const).map((t) => (
+            {/* Area Scope Filter: Global / Country / City */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-stone-200/80 dark:border-stone-800">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400 inline-flex items-center gap-1">
+                  <Globe className="w-3.5 h-3.5 text-[#B88B1E] dark:text-[#D4AF37]" />
+                  Area Scope:
+                </span>
+                <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 rounded-lg">
+                  {(
+                    [
+                      ['global', 'Global'],
+                      ['country', 'Country'],
+                      ['city', 'City'],
+                    ] as const
+                  ).map(([scopeKey, scopeLabel]) => (
+                    <button
+                      key={scopeKey}
+                      type="button"
+                      onClick={() => handleSelectAreaScope(scopeKey)}
+                      className={`px-2.5 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                        areaScope === scopeKey
+                          ? 'bg-white dark:bg-[#1D222C] text-stone-900 dark:text-stone-100 shadow-sm'
+                          : 'text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                      }`}
+                    >
+                      {scopeLabel}
+                    </button>
+                  ))}
+                </div>
+
+                {(areaScope === 'country' || areaScope === 'city') && (
+                  <select
+                    aria-label="Filter by country"
+                    value={countryFilter}
+                    onChange={(e) => {
+                      setCountryFilter(e.target.value);
+                      setCityFilter('');
+                    }}
+                    className="px-2.5 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
+                  >
+                    <option value="">All Countries</option>
+                    {availableCountries.map((country) => (
+                      <option key={country} value={country}>
+                        {country}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {areaScope === 'city' && (
+                  <select
+                    aria-label="Filter by city"
+                    value={cityFilter}
+                    onChange={(e) => setCityFilter(e.target.value)}
+                    className="px-2.5 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
+                  >
+                    <option value="">All Cities</option>
+                    {availableCities.map((city) => (
+                      <option key={city} value={city}>
+                        {city}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2 text-[11px] text-stone-500 dark:text-stone-400">
+                <span>
+                  Showing {filteredListingsWithArea.length} of {listings.length} listings
+                </span>
+                {(search ||
+                  typeFilter !== 'All' ||
+                  categoryFilter !== 'ALL' ||
+                  !activeOnly ||
+                  areaScope !== 'global') && (
+                  <button
+                    type="button"
+                    onClick={resetMarketplaceFilters}
+                    className="text-[#B88B1E] dark:text-[#D4AF37] hover:underline font-medium"
+                  >
+                    Reset
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Level-1 Service Categories */}
+            <div className="pt-2 border-t border-stone-200/80 dark:border-stone-800 space-y-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-stone-400">
+                  Service Categories (Level 1)
+                </span>
+                <select
+                  aria-label="Select Level 1 service category"
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="sm:hidden w-full px-2.5 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
+                >
+                  <option value="ALL">All Categories ({baseMatchedListings.length})</option>
+                  {level1ServiceCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat} ({categoryCounts.get(cat.toLowerCase()) || 0})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="hidden sm:flex flex-wrap items-center gap-1.5">
                 <button
-                  key={t}
                   type="button"
-                  onClick={() => setTypeFilter(t)}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                    typeFilter === t
-                      ? 'bg-white dark:bg-[#1D222C] text-stone-900 dark:text-stone-100 shadow-sm'
-                      : 'text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+                  onClick={() => setCategoryFilter('ALL')}
+                  className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
+                    categoryFilter === 'ALL'
+                      ? 'bg-[#B88B1E] dark:bg-[#D4AF37] border-[#B88B1E] dark:border-[#D4AF37] text-white dark:text-stone-950 font-semibold'
+                      : 'bg-stone-50 dark:bg-[#0B0D10] border-stone-200 dark:border-stone-800 text-stone-600 dark:text-stone-300 hover:border-stone-400 dark:hover:border-stone-600'
                   }`}
                 >
-                  {t}
+                  All Categories ({baseMatchedListings.length})
                 </button>
-              ))}
+                {level1ServiceCategories.map((cat) => {
+                  const count = categoryCounts.get(cat.toLowerCase()) || 0;
+                  const isSelected = categoryFilter.toLowerCase() === cat.toLowerCase();
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setCategoryFilter(isSelected ? 'ALL' : cat)}
+                      className={`px-2.5 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
+                        isSelected
+                          ? 'bg-[#B88B1E] dark:bg-[#D4AF37] border-[#B88B1E] dark:border-[#D4AF37] text-white dark:text-stone-950 font-semibold'
+                          : count > 0
+                            ? 'bg-stone-50 dark:bg-[#0B0D10] border-stone-200 dark:border-stone-800 text-stone-700 dark:text-stone-200 hover:border-[#B88B1E] dark:hover:border-[#D4AF37]'
+                            : 'bg-stone-50/50 dark:bg-[#0B0D10]/50 border-stone-200/70 dark:border-stone-800/70 text-stone-400 dark:text-stone-500 hover:text-stone-700 dark:hover:text-stone-300'
+                      }`}
+                    >
+                      {cat} ({count})
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
           {/* Listing Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-            {filteredListings.map((item) => {
+          {filteredListingsWithArea.length === 0 ? (
+            <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-10 text-center space-y-3">
+              <p className="text-sm font-medium text-stone-700 dark:text-stone-200">
+                No listings match the selected Level-1 category, status, or area scope filters.
+              </p>
+              <p className="text-xs text-stone-500 dark:text-stone-400">
+                Active filters: {activeOnly ? 'Active Only' : 'All Statuses'} ·{' '}
+                {categoryFilter === 'ALL' ? 'All Categories' : categoryFilter} · Scope:{' '}
+                {areaScope === 'global'
+                  ? 'Global'
+                  : areaScope === 'country'
+                    ? countryFilter || 'All Countries'
+                    : [cityFilter || 'All Cities', countryFilter].filter(Boolean).join(', ')}
+              </p>
+              <button
+                type="button"
+                onClick={resetMarketplaceFilters}
+                className="px-4 py-2 text-xs font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950"
+              >
+                Reset Marketplace Filters
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+              {filteredListingsWithArea.map(({ listing: item, area }) => {
               const images = item.image_urls.length > 0 ? item.image_urls : [];
               const idx = carouselIdx[item.id] || 0;
               const currentImg = images[idx] ? normalizeMediaImageUrl(images[idx]) : '';
@@ -372,6 +764,14 @@ export const MarketplaceView: React.FC = () => {
                       <h3 className="text-base font-semibold text-stone-900 dark:text-stone-100 leading-snug">
                         {item.title}
                       </h3>
+                      {(area.city || area.country || item.location) && (
+                        <p className="text-[11px] text-stone-500 dark:text-stone-400 inline-flex items-center gap-1">
+                          <MapPin className="w-3 h-3 shrink-0 text-[#B88B1E] dark:text-[#D4AF37]" />
+                          <span>
+                            {[area.city, area.country].filter(Boolean).join(', ') || item.location}
+                          </span>
+                        </p>
+                      )}
                       {linkedProject && (
                         <p className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] inline-flex items-center gap-1">
                           <Link2 className="w-3 h-3" />
@@ -652,6 +1052,7 @@ export const MarketplaceView: React.FC = () => {
               );
             })}
           </div>
+          )}
         </>
       )}
 
@@ -861,14 +1262,21 @@ export const MarketplaceView: React.FC = () => {
                   </select>
                 </div>
                 <div>
-                  <label className="block font-medium text-stone-600 dark:text-stone-300 mb-1">Category</label>
-                  <input
-                    type="text"
+                  <label className="block font-medium text-stone-600 dark:text-stone-300 mb-1">
+                    Service Category (Level 1)
+                  </label>
+                  <select
                     required
                     value={newCategory}
                     onChange={(e) => setNewCategory(e.target.value)}
                     className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                  />
+                  >
+                    {level1ServiceCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
                 </div>
               </div>
               <div>
@@ -953,9 +1361,34 @@ export const MarketplaceView: React.FC = () => {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-medium text-stone-600 dark:text-stone-300 mb-1">Location</label>
+                  <label className="block font-medium text-stone-600 dark:text-stone-300 mb-1">Country</label>
                   <input
                     type="text"
+                    placeholder="e.g. Jordan"
+                    value={newCountry}
+                    onChange={(e) => setNewCountry(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-stone-600 dark:text-stone-300 mb-1">City</label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Amman"
+                    value={newCity}
+                    onChange={(e) => setNewCity(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-stone-600 dark:text-stone-300 mb-1">
+                    Area / Pickup Details (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. Amman & Remote"
                     value={newLocation}
                     onChange={(e) => setNewLocation(e.target.value)}
                     className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"

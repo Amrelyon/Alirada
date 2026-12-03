@@ -2780,6 +2780,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return false;
     }
+      const cleanCountry = (payload.country ?? currentProfile.country ?? '').trim().slice(0, 80);
+    const cleanCity = (payload.city ?? currentProfile.city ?? '').trim().slice(0, 80);
     const record: Listing = {
       ...payload,
       id,
@@ -2789,6 +2791,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       title: cleanTitle,
       category: cleanCategory,
       description: cleanDescription,
+      country: cleanCountry,
+      city: cleanCity,
       image_urls: cleanImages,
       google_map_link: sanitizeExternalLink(payload.google_map_link),
       video_url: sanitizeExternalLink(payload.video_url),
@@ -2812,6 +2816,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           category: record.category,
           description: record.description,
           delivery_method: (record.delivery_method || '').slice(0, 100),
+          country: cleanCountry,
+          city: cleanCity,
           location: (record.location || '').slice(0, 160),
           google_map_link: record.google_map_link || '',
           contact_info: (record.contact_info || '').slice(0, 200),
@@ -2860,6 +2866,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           'category',
           'description',
           'delivery_method',
+          'country',
+          'city',
           'location',
           'google_map_link',
           'contact_info',

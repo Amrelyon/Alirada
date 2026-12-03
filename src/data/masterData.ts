@@ -208,6 +208,10 @@ export const UNIVERSAL_SERVICES_MASTER_LIST: MasterServiceItem[] = RAW_SERVICES.
   })
 );
 
+export const LEVEL_1_SERVICE_CATEGORIES: string[] = Array.from(
+  new Set(UNIVERSAL_SERVICES_MASTER_LIST.map((s) => s.category))
+);
+
 export const DEFAULT_SYSTEM_CONFIG: SystemConfigState = {
   negative_points_floor: -6000,
   daily_warn_hours: 8,
@@ -467,6 +471,8 @@ export const SEED_LISTINGS: Listing[] = [
     description:
       'Assembled by cooperative engineers in Freiburg. Provides 3.5kWh LiFePO4 storage with dual pure-sine AC outlets and solar MPPT input. Priced strictly on 30 production hours × hardship 6.',
     delivery_method: 'Cooperative Freight or Workshop Pickup',
+    country: 'Germany',
+    city: 'Freiburg',
     location: 'Freiburg, Germany',
     google_map_link: 'https://maps.google.com/?q=Freiburg+im+Breisgau',
     contact_info: 'workshop@helios-coop.org',
@@ -495,6 +501,8 @@ export const SEED_LISTINGS: Listing[] = [
     description:
       'Kiln-fired stoneware pitcher paired with unbleached handwoven linen cloth produced by neighborhood artisans.',
     delivery_method: 'Parcel Post & Local Courier',
+    country: 'Morocco',
+    city: 'Marrakesh',
     location: 'Marrakesh, Morocco',
     google_map_link: 'https://maps.google.com/?q=Marrakesh',
     image_urls: ['/src/assets/images/listing_artisan_craft_1795619022780.jpg'],
@@ -517,6 +525,8 @@ export const SEED_LISTINGS: Listing[] = [
     description:
       '4-week hands-on workshop certifying members for field solar mounting, structural joinery, and safety compliance.',
     delivery_method: 'Hybrid Studio + Live Mentorship',
+    country: 'Jordan',
+    city: 'Amman',
     location: 'Amman & Remote',
     image_urls: ['/src/assets/images/listing_civic_academy_1795619024414.jpg'],
     price_points: 60,
