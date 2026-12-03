@@ -56,7 +56,7 @@ const SERVICE_META: Record<
   p2p_transfer: { label: 'P2P Transfer', shortLabel: 'P2P Pay', icon: ArrowLeftRight },
   c2p_payment: { label: 'C2P Checkout', shortLabel: 'C2P Pay', icon: ShieldCheck },
   batch_payment: { label: 'Batch Payment', shortLabel: 'Batch Pay', icon: Layers },
-  point_exchange: { label: 'P2P Cash Exchange', shortLabel: 'Cash $10/KRM', icon: Repeat },
+  point_exchange: { label: 'P2P Cash Exchange', shortLabel: 'P2P Cash', icon: Repeat },
 };
 
 export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
@@ -166,7 +166,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     { uid: '', points: 25, percentage: 100 },
   ]);
 
-  // P2P Cash Exchange inputs ($10/KRM)
+  // P2P Cash Exchange inputs (Dynamic Karam USD Reference)
   const [excSubMode, setExcSubMode] = useState<'buy' | 'sell'>('buy');
   const [excActionKind, setExcActionKind] = useState<'accept_offer' | 'post_request'>('accept_offer');
   const [selectedExcId, setSelectedExcId] = useState('');
@@ -1669,7 +1669,11 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                       }`}
                     >
                       <Icon className="w-3.5 h-3.5 shrink-0" />
-                      <span className="truncate">{meta.shortLabel}</span>
+                      <span className="truncate">
+                        {svc === 'point_exchange'
+                          ? `Cash $${poolMetrics.karamUsdPeg.toFixed(2)}/KRM`
+                          : meta.shortLabel}
+                      </span>
                     </button>
                   );
                 })}
@@ -2437,7 +2441,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                         : 'text-stone-500'
                     }`}
                   >
-                    Cash In ($10/KRM)
+                    Cash In (${poolMetrics.karamUsdPeg.toFixed(2)}/KRM)
                   </button>
                   <button
                     type="button"
@@ -2448,7 +2452,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                         : 'text-stone-500'
                     }`}
                   >
-                    Cash Out ($10/KRM)
+                    Cash Out (${poolMetrics.karamUsdPeg.toFixed(2)}/KRM)
                   </button>
                 </div>
 

@@ -37,120 +37,128 @@ interface GuideSectionItem {
   rules: string[];
 }
 
-const PLATFORM_GUIDE_SECTIONS: GuideSectionItem[] = [
-  {
-    id: 'overview',
-    title: '1. Identity, Universal UID & Karam (KRM) Balance Mechanics',
-    subtitle: 'Verified member onboarding, Universal ID tracking, and Karam ($10 USD anchor) accounting.',
-    targetSection: 'home',
-    actionLabel: 'Open Home Overview',
-    icon: BookOpen,
-    steps: [
-      'Register or sign in with Google or verified email to receive a sequential Universal ID (e.g. UID-10).',
-      'Karam (KRM) is Alirada’s labor-backed currency: 1 KRM = 1 hour × Hardship 1 = $10.00 USD anchor, aligned dynamically to EUR, GBP, JOD, SAR, AED, and EGP.',
-      'Your Net Karam Balance equals Carried Balance + Total Earned (Service Logs + Sales + Dividends + P2P Cash-Ins + Incoming P2P/C2P/Batches) minus Total Deductions (Requested Servant + Orders + Investments + Cash-Outs + Penalties).',
-    ],
-    rules: [
-      'A negative Karam floor protects community credit circulation without locking new members out of basic services.',
-      'Every action ties transparently to your Universal UID across both LTR English and Arabic RTL modes.',
-    ],
-  },
-  {
-    id: 'ledger',
-    title: '2. Service Ledger, Effort Calculator & Single Unified Ledger',
-    subtitle: '1 KRM = 1 hour × Hardship = $10.00 USD effort calculator & one Unified UID Transaction Ledger.',
-    targetSection: 'ledger',
-    actionLabel: 'Open Service & Unified Ledger',
-    icon: Compass,
-    steps: [
-      'Open Service Ledger → Log Service and choose from 150+ standardized services (plus any admin-added custom services).',
-      'Only the Service Receiver confirms receipt (Confirmed or Disputed) so Karam releases accurately; switch to the Unified Ledger tab for the single platform-wide search, receipt tracker, and full filters.',
-      'Karam credited equals Hours × Hardship Level (1 KRM = $10.00 USD value); every transaction carries a permanent Receipt # and trace back to its listing_id or project_id.',
-    ],
-    rules: [
-      'Alirada maintains ONE single Unified Ledger across all tabs—every service card also shows its own issued transactions directly beneath the card with inline fulfillment controls.',
-      'Hardship levels range from Level 1 ($10 USD/hr) up to Level 10 ($100 USD/hr hazardous/extreme service).',
-    ],
-  },
-  {
-    id: 'marketplace',
-    title: '3. Marketplace Listings, Obligation Boundary & Escrow Resolution',
-    subtitle: 'Sell products or services with delivery-confirmed escrow and the 4h × H4 Obligation Boundary.',
-    targetSection: 'marketplace',
-    actionLabel: 'Open Marketplace',
-    icon: ShoppingBag,
-    steps: [
-      'Create listings for Products, Services, Courses, or Subscriptions priced in Karam (KRM) with live $USD equivalence and optional project income links.',
-      'Obligation Boundary: Members cannot carry active recurring obligations (Monthly Installment or Monthly Subscription) exceeding 4 hours daily × Hardship 4 (16 KRM/day · 480 KRM per 30-day cycle); any obligation above this limit must be paid One-Time.',
-      'Every Listing card displays all issued Orders & C2P Refs directly underneath with inline Buyer Confirm/Reject, Cancel & Refund, and automatic obligation_status unlocking once settled.',
-    ],
-    rules: [
-      'Platform micro-fees are collected into the platform fee pool only on completed settlements.',
-      'If an order ever references an orphaned listing_id, both buyers/sellers and Admins can cancel, fulfill, or unlock it from Marketplace, Projects, or Admin Obligations Queue.',
-    ],
-  },
-  {
-    id: 'projects',
-    title: '4. Community Projects, Automatic District Needs & Jobs',
-    subtitle: 'Automatic community demand calculation across District, City, Country, and Global scopes.',
-    targetSection: 'projects',
-    actionLabel: 'Open Projects & Jobs',
-    icon: FolderKanban,
-    steps: [
-      'Browse Community Project Needs filtered by District, City, Country, or Global view to see which projects are most needed and create the highest employment.',
-      'When creating a project, choose its Level 1 Category (20 categories) and Level 2 Project Type (110+ types); Alirada automatically updates District/City/Country/Global supply vs minimum standard.',
-      'Under Investments & Reports, track individual linked orders and shareholder investment transactions with direct Principal Return, Cancel & Refund, and Unified Ledger inspection.',
-    ],
-    rules: [
-      'Demand remaining and Employment Priority are computed automatically from the Admin-editable Master Standards table.',
-      'Shareholder equity percentages update proportionally and unlock project obligations cleanly when settled.',
-    ],
-  },
-  {
-    id: 'payments',
-    title: '5. C2P API, P2P Transfers, Widgets, Batches & P2P Cash Exchange',
-    subtitle: 'User-to-User Cash-In & Cash-Out at $10.00 USD per 1 KRM, aligned FX rates, and 4h × H4 obligation guardrails.',
-    targetSection: 'payments',
-    actionLabel: 'Open Payments & Exchange',
-    icon: Repeat,
-    steps: [
-      'Cash In ($10.00 USD/KRM from Other Users): Accept any seller’s escrowed Cash-Out offer and submit your cash transfer proof, OR post a P2P Cash-In request so another member locks their KRM in escrow for you.',
-      'Cash Out ($10.00 USD/KRM to Other Users): Lock positive earned KRM in escrow at $10.00 USD/KRM (or aligned EUR/GBP/JOD/SAR/AED/EGP rate), OR fulfill an open Cash-In request; once you confirm cash receipt, release the escrowed KRM to the buyer.',
-      'Issue C2P checkouts, P2P transfers (bound by the 4h/day × H4 recurring Obligation Boundary), and Batch Transfers to multiple UIDs—all flowing into the single Unified Ledger.',
-    ],
-    rules: [
-      'Alirada never acts as a central bank: members Cash In and Cash Out peer-to-peer with other members at the fixed $10.00 USD per KRM rate.',
-      'Every transaction across Services, Orders, P2P, C2P, Batches, Widgets, Investments, and P2P Cash Exchanges shares ONE Unified UID Transaction Ledger.',
-    ],
-  },
-  {
-    id: 'governance',
-    title: '6. People, Anti-Fraud Verification, Governance & Two-Economy Safeguards',
-    subtitle: 'Real-time camera portraits, unique counterparty recognition, Video Call KYC, and labor-currency discipline.',
-    targetSection: 'governance',
-    actionLabel: 'Open People & Gov',
-    icon: Users,
-    steps: [
-      'Capture your portrait directly from your live camera during registration or profile updates; every snapshot appends to your inspectable Picture Log History.',
-      'Whenever you deal with a counterparty, submit your required first-time recognition (+1 Upward or -1 Compensate)—and update it anytime afterward if needed.',
-      'Because KRM trades peer-to-peer for $10.00 USD/KRM, strict receiver confirmation, Picture Log checks, and Video Call KYC keep every working hour genuine.',
-      'Configure Legacy Beneficiaries (percentage split) and Successor Email, or manage Charity/Vulnerable Entity grants.',
-    ],
-    rules: [
-      'Recognition UID uniqueness and cross-UID overlap are monitored automatically to prevent collusion rings.',
-      'KRM sellers confirm cash receipt before escrowed KRM releases, protecting both sides during P2P Cash-In and Cash-Out.',
-    ],
-  },
-];
+const buildPlatformGuideSections = (karamUsdPeg: number): GuideSectionItem[] => {
+  const pegStr = karamUsdPeg.toFixed(2);
+  const maxHardshipUsd = (karamUsdPeg * 10).toFixed(0);
+  const level1Usd = karamUsdPeg.toFixed(0);
+  return [
+    {
+      id: 'overview',
+      title: '1. Identity, Universal UID & Karam (KRM) Balance Mechanics',
+      subtitle: `Verified member onboarding, Universal ID tracking, and Karam ($${pegStr} USD reference, initially $10.00) accounting.`,
+      targetSection: 'home',
+      actionLabel: 'Open Home Overview',
+      icon: BookOpen,
+      steps: [
+        'Register or sign in with Google or verified email to receive a sequential Universal ID (e.g. UID-10).',
+        `Karam (KRM) is Alirada’s labor-backed currency: 1 KRM = 1 hour × Hardship 1 = $${pegStr} USD reference (initially $10.00 USD, adjustable by Admin to preserve purchasing power as global economic conditions change) and aligned dynamically to EUR, GBP, JOD, SAR, AED, and EGP.`,
+        'Your Net Karam Balance equals Carried Balance + Total Earned (Service Logs + Sales + Dividends + P2P Cash-Ins + Incoming P2P/C2P/Batches) minus Total Deductions (Requested Servant + Orders + Investments + Cash-Outs + Penalties).',
+      ],
+      rules: [
+        'A negative Karam floor protects community credit circulation without locking new members out of basic services.',
+        'Every action ties transparently to your Universal UID across both LTR English and Arabic RTL modes.',
+      ],
+    },
+    {
+      id: 'ledger',
+      title: '2. Service Ledger, Effort Calculator & Single Unified Ledger',
+      subtitle: `1 KRM = 1 hour × Hardship = $${pegStr} USD effort calculator & one Unified UID Transaction Ledger.`,
+      targetSection: 'ledger',
+      actionLabel: 'Open Service & Unified Ledger',
+      icon: Compass,
+      steps: [
+        'Open Service Ledger → Log Service and choose from 150+ standardized services (plus any admin-added custom services).',
+        'Only the Service Receiver confirms receipt (Confirmed or Disputed) so Karam releases accurately; switch to the Unified Ledger tab for the single platform-wide search, receipt tracker, and full filters.',
+        `Karam credited equals Hours × Hardship Level (1 KRM = $${pegStr} USD active reference); every transaction carries a permanent Receipt # and trace back to its listing_id or project_id.`,
+      ],
+      rules: [
+        'Alirada maintains ONE single Unified Ledger across all tabs—every service card also shows its own issued transactions directly beneath the card with inline fulfillment controls.',
+        `Hardship levels range from Level 1 ($${level1Usd} USD/hr) up to Level 10 ($${maxHardshipUsd} USD/hr hazardous/extreme service).`,
+      ],
+    },
+    {
+      id: 'marketplace',
+      title: '3. Marketplace Listings, Obligation Boundary & Escrow Resolution',
+      subtitle: 'Sell products or services with delivery-confirmed escrow and the 4h × H4 Obligation Boundary.',
+      targetSection: 'marketplace',
+      actionLabel: 'Open Marketplace',
+      icon: ShoppingBag,
+      steps: [
+        'Create listings for Products, Services, Courses, or Subscriptions priced in Karam (KRM) with live $USD equivalence and optional project income links.',
+        'Obligation Boundary: Members cannot carry active recurring obligations (Monthly Installment or Monthly Subscription) exceeding 4 hours daily × Hardship 4 (16 KRM/day · 480 KRM per 30-day cycle); any obligation above this limit must be paid One-Time.',
+        'Every Listing card displays all issued Orders & C2P Refs directly underneath with inline Buyer Confirm/Reject, Cancel & Refund, and automatic obligation_status unlocking once settled.',
+      ],
+      rules: [
+        'Platform micro-fees are collected into the platform fee pool only on completed settlements.',
+        'If an order ever references an orphaned listing_id, both buyers/sellers and Admins can cancel, fulfill, or unlock it from Marketplace, Projects, or Admin Obligations Queue.',
+      ],
+    },
+    {
+      id: 'projects',
+      title: '4. Community Projects, Automatic District Needs & Jobs',
+      subtitle: 'Automatic community demand calculation across District, City, Country, and Global scopes.',
+      targetSection: 'projects',
+      actionLabel: 'Open Projects & Jobs',
+      icon: FolderKanban,
+      steps: [
+        'Browse Community Project Needs filtered by District, City, Country, or Global view to see which projects are most needed and create the highest employment.',
+        'When creating a project, choose its Level 1 Category (20 categories) and Level 2 Project Type (110+ types); Alirada automatically updates District/City/Country/Global supply vs minimum standard.',
+        'Under Investments & Reports, track individual linked orders and shareholder investment transactions with direct Principal Return, Cancel & Refund, and Unified Ledger inspection.',
+      ],
+      rules: [
+        'Demand remaining and Employment Priority are computed automatically from the Admin-editable Master Standards table.',
+        'Shareholder equity percentages update proportionally and unlock project obligations cleanly when settled.',
+      ],
+    },
+    {
+      id: 'payments',
+      title: '5. C2P API, P2P Transfers, Widgets, Batches & P2P Cash Exchange',
+      subtitle: `User-to-User Cash-In & Cash-Out at $${pegStr} USD per 1 KRM (initial $10.00 baseline), aligned FX rates, and 4h × H4 obligation guardrails.`,
+      targetSection: 'payments',
+      actionLabel: 'Open Payments & Exchange',
+      icon: Repeat,
+      steps: [
+        `Cash In ($${pegStr} USD/KRM from Other Users): Accept any seller’s escrowed Cash-Out offer and submit your cash transfer proof, OR post a P2P Cash-In request so another member locks their KRM in escrow for you.`,
+        `Cash Out ($${pegStr} USD/KRM to Other Users): Lock positive earned KRM in escrow at $${pegStr} USD/KRM (or aligned EUR/GBP/JOD/SAR/AED/EGP rate), OR fulfill an open Cash-In request; once you confirm cash receipt, release the escrowed KRM to the buyer.`,
+        'Issue C2P checkouts, P2P transfers (bound by the 4h/day × H4 recurring Obligation Boundary), and Batch Transfers to multiple UIDs—all flowing into the single Unified Ledger.',
+      ],
+      rules: [
+        `Alirada never acts as a central bank: members Cash In and Cash Out peer-to-peer with other members at the active $${pegStr} USD per KRM reference (initially $10.00 USD, adjustable by Admin to preserve purchasing power).`,
+        'Every transaction across Services, Orders, P2P, C2P, Batches, Widgets, Investments, and P2P Cash Exchanges shares ONE Unified UID Transaction Ledger.',
+      ],
+    },
+    {
+      id: 'governance',
+      title: '6. People, Anti-Fraud Verification, Governance & Two-Economy Safeguards',
+      subtitle: 'Real-time camera portraits, unique counterparty recognition, Video Call KYC, and labor-currency discipline.',
+      targetSection: 'governance',
+      actionLabel: 'Open People & Gov',
+      icon: Users,
+      steps: [
+        'Capture your portrait directly from your live camera during registration or profile updates; every snapshot appends to your inspectable Picture Log History.',
+        'Whenever you deal with a counterparty, submit your required first-time recognition (+1 Upward or -1 Compensate)—and update it anytime afterward if needed.',
+        `Because KRM trades peer-to-peer at $${pegStr} USD/KRM, strict receiver confirmation, Picture Log checks, and Video Call KYC keep every working hour genuine.`,
+        'Configure Legacy Beneficiaries (percentage split) and Successor Email, or manage Charity/Vulnerable Entity grants.',
+      ],
+      rules: [
+        'Recognition UID uniqueness and cross-UID overlap are monitored automatically to prevent collusion rings.',
+        'KRM sellers confirm cash receipt before escrowed KRM releases, protecting both sides during P2P Cash-In and Cash-Out.',
+      ],
+    },
+  ];
+};
 
 export const PlatformGuideView: React.FC = () => {
   const { setActiveSection, setActiveGeneralWidgetCode, systemConfig } = useAlirada();
   const [topic, setTopic] = useState<GuideTopicId>('all');
   const [searchTerm, setSearchTerm] = useState('');
+  const karamUsdPeg = Math.max(0.01, Number(systemConfig.karam_usd_peg ?? 10));
+
+  const guideSections = useMemo(() => buildPlatformGuideSections(karamUsdPeg), [karamUsdPeg]);
 
   const filteredSections = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
-    return PLATFORM_GUIDE_SECTIONS.filter((sec) => {
+    return guideSections.filter((sec) => {
       if (topic !== 'all' && sec.id !== topic) return false;
       if (!q) return true;
       return (
@@ -160,7 +168,7 @@ export const PlatformGuideView: React.FC = () => {
         sec.rules.some((r) => r.toLowerCase().includes(q))
       );
     });
-  }, [topic, searchTerm]);
+  }, [guideSections, topic, searchTerm]);
 
   const showPlatformSetup =
     topic === 'all' ||
@@ -340,11 +348,14 @@ export const PlatformGuideView: React.FC = () => {
 
           <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1.5 text-[11px] text-stone-600 dark:text-stone-300 leading-relaxed">
             <p className="font-semibold text-stone-900 dark:text-stone-100">
-              Two-Economy Fusion Summary (Labor Ledger + Peer-to-Peer $10.00 USD/KRM Exchange)
+              Two-Economy Fusion Summary (Labor Ledger + Peer-to-Peer ${karamUsdPeg.toFixed(2)} USD/KRM Reference)
             </p>
             <p>
               · <strong>Working People as the Exchange Network:</strong> Alirada never acts as a bank—members Cash In and Cash Out directly with other members at{' '}
-              <span className="font-mono-tabular">$10.00 USD per 1 KRM</span> (aligned across world currencies), backed by smart KRM escrow locks and receiver/seller confirmation.
+              <span className="font-mono-tabular">${karamUsdPeg.toFixed(2)} USD per 1 KRM</span> (aligned across world currencies), backed by smart KRM escrow locks and receiver/seller confirmation.
+            </p>
+            <p>
+              · <strong>Purchasing-Power Adjustability:</strong> 1 Karam is initially referenced at $10.00 USD. The Admin may adjust this USD reference over time to preserve the purchasing power and living value represented by Karam as global economic conditions change.
             </p>
             <p>
               · <strong>Essential Safeguards Beyond Listing:</strong> Pair P2P escrow with strict anti-fraud (camera portraits, Video Call KYC, unique recognition) so every KRM traded for real money represents verified real work, and enforce the 4h/day × H4 recurring Obligation Boundary to prevent over-indebtedness.

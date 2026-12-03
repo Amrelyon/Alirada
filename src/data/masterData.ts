@@ -212,13 +212,18 @@ export const LEVEL_1_SERVICE_CATEGORIES: string[] = Array.from(
   new Set(UNIVERSAL_SERVICES_MASTER_LIST.map((s) => s.category))
 );
 
+export const INITIAL_KARAM_USD_REFERENCE = 10;
+
 export const DEFAULT_SYSTEM_CONFIG: SystemConfigState = {
   negative_points_floor: -6000,
   daily_warn_hours: 8,
   daily_max_hours: 10,
   daily_micro_fee: 0.1,
   total_micro_fees_collected: 48.6,
-  karam_usd_peg: 10,
+  karam_usd_peg: INITIAL_KARAM_USD_REFERENCE,
+  karam_peg_initial_usd: INITIAL_KARAM_USD_REFERENCE,
+  karam_peg_adjustment_reason: 'Initial baseline reference (1 Karam = $10.00 USD)',
+  karam_peg_history: [],
   currency_rates_per_usd: {
     USD: 1,
     EUR: 0.92,

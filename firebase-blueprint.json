@@ -562,7 +562,7 @@
     },
     "SystemConfig": {
       "title": "SystemConfig",
-      "description": "Platform configuration for points floor, daily hour caps, micro-fee, video link, and dynamic lists.",
+      "description": "Platform configuration for points floor, daily hour caps, micro-fee, adjustable Karam USD reference (initially $10 USD) & peg adjustment history, video link, and dynamic lists.",
       "type": "object",
       "properties": {
         "key": { "type": "string", "maxLength": 64 },

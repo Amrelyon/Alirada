@@ -29,6 +29,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ROOT_ADMIN_EMAIL, useAlirada } from '../context/AliradaContext';
+import { INITIAL_KARAM_USD_REFERENCE } from '../data/masterData';
 import {
   computeAllRecognitionFraudAlerts,
   getAlignedCurrencyRates,
@@ -113,7 +114,12 @@ export const AdminConsoleView: React.FC = () => {
   const [warnHrs, setWarnHrs] = useState(systemConfig.daily_warn_hours);
   const [maxHrs, setMaxHrs] = useState(systemConfig.daily_max_hours);
   const [microFee, setMicroFee] = useState(systemConfig.daily_micro_fee);
-  const [karamPeg, setKaramPeg] = useState(systemConfig.karam_usd_peg ?? 10);
+  const [karamPeg, setKaramPeg] = useState(
+    systemConfig.karam_usd_peg ?? INITIAL_KARAM_USD_REFERENCE
+  );
+  const [karamPegReason, setKaramPegReason] = useState(
+    systemConfig.karam_peg_adjustment_reason || ''
+  );
   const [obMaxHrs, setObMaxHrs] = useState(systemConfig.obligation_daily_max_hours ?? 4);
   const [obMaxHardship, setObMaxHardship] = useState(
     systemConfig.obligation_daily_max_hardship ?? 4
@@ -241,7 +247,8 @@ export const AdminConsoleView: React.FC = () => {
     setWarnHrs(systemConfig.daily_warn_hours);
     setMaxHrs(systemConfig.daily_max_hours);
     setMicroFee(systemConfig.daily_micro_fee);
-    setKaramPeg(systemConfig.karam_usd_peg ?? 10);
+    setKaramPeg(systemConfig.karam_usd_peg ?? INITIAL_KARAM_USD_REFERENCE);
+    setKaramPegReason(systemConfig.karam_peg_adjustment_reason || '');
     setObMaxHrs(systemConfig.obligation_daily_max_hours ?? 4);
     setObMaxHardship(systemConfig.obligation_daily_max_hardship ?? 4);
     setFxRates(getAlignedCurrencyRates(systemConfig));
@@ -356,7 +363,9 @@ export const AdminConsoleView: React.FC = () => {
       daily_warn_hours: Number(warnHrs),
       daily_max_hours: Number(maxHrs),
       daily_micro_fee: Number(microFee),
-      karam_usd_peg: Math.max(0.01, Number(karamPeg) || 10),
+      karam_usd_peg: Math.max(0.01, Number(karamPeg) || INITIAL_KARAM_USD_REFERENCE),
+      karam_peg_adjustment_reason:
+        karamPegReason.trim() || 'Global economic & purchasing power preservation adjustment',
       obligation_daily_max_hours: Math.max(1, Number(obMaxHrs) || 4),
       obligation_daily_max_hardship: Math.max(1, Number(obMaxHardship) || 4),
       reserve_pool_seed_usd: 0,
@@ -684,21 +693,67 @@ export const AdminConsoleView: React.FC = () => {
             </div>
           </div>
 
-          {/* Karam ($10 USD Peg), Reserve Pool Seed & Obligation Boundary */}
+          {/* Karam USD Reference Adjustability (Initial $10 USD Baseline) & Obligation Boundary */}
           <div className="pt-3 border-t border-stone-200 dark:border-stone-800 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-semibold text-stone-900 dark:text-stone-100">
-                Karam Currency Anchor &amp; Obligation Boundary
-              </p>
+              <div>
+                <p className="font-semibold text-stone-900 dark:text-stone-100">
+                  Karam Currency Reference &amp; Obligation Boundary
+                </p>
+                <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                  1 Karam is initially referenced at ${INITIAL_KARAM_USD_REFERENCE.toFixed(2)} USD. Adjust this reference to preserve the purchasing power and living value represented by Karam as global economic conditions change.
+                </p>
+              </div>
               <span className="font-mono-tabular text-[11px] text-[#B88B1E] dark:text-[#D4AF37]">
                 Recurring Limit: {Math.max(1, Number(obMaxHrs) || 4) * Math.max(1, Number(obMaxHardship) || 4)} KRM/day (
                 {Math.max(1, Number(obMaxHrs) || 4) * Math.max(1, Number(obMaxHardship) || 4) * 30} KRM/cycle)
               </span>
             </div>
 
+            {(() => {
+              const initialRef = systemConfig.karam_peg_initial_usd ?? INITIAL_KARAM_USD_REFERENCE;
+              const liveDraft = Math.max(0.01, Number(karamPeg) || initialRef);
+              const pctDelta = ((liveDraft - initialRef) / initialRef) * 100;
+              return (
+                <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular">
+                  <span>
+                    Initial Reference: <strong>${initialRef.toFixed(2)} USD</strong> · Active Draft:{' '}
+                    <strong className="text-[#B88B1E] dark:text-[#D4AF37]">
+                      ${liveDraft.toFixed(2)} USD / KRM
+                    </strong>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded font-semibold ${
+                      Math.abs(pctDelta) < 0.01
+                        ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                        : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                    }`}
+                  >
+                    {Math.abs(pctDelta) < 0.01
+                      ? '100% Initial Baseline ($10.00)'
+                      : `${pctDelta > 0 ? '+' : ''}${pctDelta.toFixed(1)}% vs Initial $${initialRef.toFixed(2)}`}
+                  </span>
+                </div>
+              );
+            })()}
+
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block font-medium mb-1">1 KRM Peg ($ USD)</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="font-medium">1 KRM Reference ($ USD)</label>
+                  {Number(karamPeg) !== INITIAL_KARAM_USD_REFERENCE && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setKaramPeg(INITIAL_KARAM_USD_REFERENCE);
+                        setKaramPegReason('Restored to initial $10.00 USD baseline reference');
+                      }}
+                      className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] hover:underline font-medium"
+                    >
+                      Reset to $10.00
+                    </button>
+                  )}
+                </div>
                 <input
                   type="number"
                   step="0.01"
@@ -732,9 +787,23 @@ export const AdminConsoleView: React.FC = () => {
               </div>
             </div>
 
+            <div>
+              <label className="block font-medium mb-1">
+                Purchasing Power Adjustment Reason (Logged When Reference Changes)
+              </label>
+              <input
+                type="text"
+                maxLength={240}
+                value={karamPegReason}
+                onChange={(e) => setKaramPegReason(e.target.value)}
+                placeholder="e.g. Global CPI / living-cost adjustment to preserve Karam living value"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+            </div>
+
             <div className="space-y-1.5">
               <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                Aligned World Currency Rates per $1.00 USD (1 KRM = ${Number(karamPeg || 10).toFixed(2)} USD × rate):
+                Aligned World Currency Rates per $1.00 USD (1 KRM = ${Number(karamPeg || INITIAL_KARAM_USD_REFERENCE).toFixed(2)} USD × rate):
               </p>
               <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                 {Object.keys(fxRates)
@@ -761,6 +830,30 @@ export const AdminConsoleView: React.FC = () => {
                   ))}
               </div>
             </div>
+
+            {Array.isArray(systemConfig.karam_peg_history) &&
+              systemConfig.karam_peg_history.length > 0 && (
+                <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1.5 text-[11px]">
+                  <p className="font-semibold text-stone-800 dark:text-stone-200">
+                    USD Reference Adjustment Audit Log ({systemConfig.karam_peg_history.length})
+                  </p>
+                  <div className="max-h-28 overflow-y-auto divide-y divide-stone-200/70 dark:divide-stone-800">
+                    {systemConfig.karam_peg_history.map((entry, idx) => (
+                      <div key={`${entry.adjusted_at}-${idx}`} className="py-1 flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
+                          ${Number(entry.previous_peg_usd).toFixed(2)} → ${Number(entry.new_peg_usd).toFixed(2)} USD/KRM
+                        </span>
+                        <span className="text-stone-600 dark:text-stone-300 flex-1 min-w-[140px]">
+                          {entry.reason}
+                        </span>
+                        <span className="font-mono-tabular text-stone-500">
+                          {entry.adjusted_by_uid} · {entry.adjusted_at.slice(0, 10)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
           </div>
 
           <div>
@@ -990,7 +1083,7 @@ export const AdminConsoleView: React.FC = () => {
           {/* Collected Platform Fees Pool Batch Transfer (Single / Multi Account · % or Points · Save Templates) */}
           <AdminFeePoolTransferCard />
 
-          {/* P2P Karam Currency Exchange Monitor ($10/KRM) */}
+          {/* P2P Karam Currency Exchange Monitor */}
           <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-4 text-xs">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
@@ -999,11 +1092,11 @@ export const AdminConsoleView: React.FC = () => {
                   Karam (KRM) Peer-to-Peer Cash Exchange Monitor
                 </h2>
                 <p className="text-stone-500 dark:text-stone-400">
-                  Users Cash In and Cash Out directly with other users at ${poolMetrics.karamUsdPeg.toFixed(2)} USD / 1 KRM (aligned FX below).
+                  Users Cash In and Cash Out directly with other users at ${poolMetrics.karamUsdPeg.toFixed(2)} USD / 1 KRM (initial $10.00 USD reference; admin-adjustable to preserve purchasing power).
                 </p>
               </div>
               <span className="font-mono-tabular text-[11px] px-2.5 py-1 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-semibold self-start">
-                Fixed P2P Rate: ${poolMetrics.karamUsdPeg.toFixed(2)} USD/KRM
+                Active Reference: ${poolMetrics.karamUsdPeg.toFixed(2)} USD/KRM
               </span>
             </div>
 

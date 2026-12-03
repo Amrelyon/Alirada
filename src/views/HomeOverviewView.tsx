@@ -260,17 +260,20 @@ export const HomeOverviewView: React.FC = () => {
               Karam (KRM) — Labor-Backed Currency
             </p>
             <p className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] font-semibold">
-              1 KRM = 1h × Hardship = ${poolMetrics.karamUsdPeg.toFixed(2)} USD Anchor
+              1 KRM = 1h × Hardship = ${poolMetrics.karamUsdPeg.toFixed(2)} USD Reference
             </p>
             <p className="font-mono-tabular text-[11px] text-stone-500 dark:text-stone-400">
               EUR {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.EUR ?? 0.92)).toFixed(2)} · GBP {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.GBP ?? 0.79)).toFixed(2)} · JOD {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.JOD ?? 0.709)).toFixed(2)} · SAR {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.SAR ?? 3.75)).toFixed(2)}
+            </p>
+            <p className="text-[11px] text-stone-500 dark:text-stone-400">
+              Initially referenced at $10.00 USD · Admin-adjustable to preserve purchasing power.
             </p>
           </div>
 
           <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-4 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <span className="font-semibold text-stone-900 dark:text-stone-100">
-                P2P Cash Exchange ($10/KRM)
+                P2P Cash Exchange (${poolMetrics.karamUsdPeg.toFixed(2)}/KRM)
               </span>
               <button
                 type="button"
@@ -281,7 +284,7 @@ export const HomeOverviewView: React.FC = () => {
               </button>
             </div>
             <p className="font-mono-tabular text-stone-700 dark:text-stone-200">
-              Cash-In &amp; Cash-Out Fixed: <strong className="text-emerald-700 dark:text-emerald-400">${poolMetrics.karamUsdPeg.toFixed(2)} USD / KRM</strong>
+              Cash-In &amp; Cash-Out Reference: <strong className="text-emerald-700 dark:text-emerald-400">${poolMetrics.karamUsdPeg.toFixed(2)} USD / KRM</strong>
             </p>
             <p className="font-mono-tabular text-[11px] text-stone-500 dark:text-stone-400">
               Open Cash-Out Offers: <strong>{poolMetrics.openCashOutKaram} KRM</strong> (${poolMetrics.openCashOutUsd.toFixed(0)}) · Cash-In Requests: <strong>{poolMetrics.openCashInKaram} KRM</strong>

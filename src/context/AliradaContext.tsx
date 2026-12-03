@@ -868,6 +868,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             setSystemConfig((prev) => ({
               ...prev,
               ...data.value,
+              karam_peg_initial_usd:
+                data.value?.karam_peg_initial_usd ?? prev.karam_peg_initial_usd ?? 10,
+              karam_peg_history: Array.isArray(data.value?.karam_peg_history)
+                ? data.value.karam_peg_history
+                : prev.karam_peg_history || [],
               currency_rates_per_usd: {
                 ...DEFAULT_SYSTEM_CONFIG.currency_rates_per_usd,
                 ...(data.value?.currency_rates_per_usd || {}),
@@ -1487,6 +1492,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
               setSystemConfig((prev) => ({
                 ...prev,
                 ...data.value,
+                karam_peg_initial_usd:
+                  data.value?.karam_peg_initial_usd ?? prev.karam_peg_initial_usd ?? 10,
+                karam_peg_history: Array.isArray(data.value?.karam_peg_history)
+                  ? data.value.karam_peg_history
+                  : prev.karam_peg_history || [],
                 currency_rates_per_usd: {
                   ...DEFAULT_SYSTEM_CONFIG.currency_rates_per_usd,
                   ...(data.value?.currency_rates_per_usd || {}),
@@ -6377,7 +6387,48 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const updateSystemConfig: AliradaContextValue['updateSystemConfig'] = async (patch) => {
     if (!requireVerifiedAuth() || !isAdmin) return;
-    const next = { ...systemConfig, ...patch };
+    const prevPeg = Math.max(0.01, Number(systemConfig.karam_usd_peg ?? 10));
+    const incomingPeg =
+      patch.karam_usd_peg !== undefined
+        ? Math.max(0.01, Number(Number(patch.karam_usd_peg).toFixed(2)) || 10)
+        : prevPeg;
+    const pegChanged = patch.karam_usd_peg !== undefined && incomingPeg !== prevPeg;
+    const nowIso = new Date().toISOString();
+    const actorUid = currentProfile.universal_id || 'UID-1';
+    const cleanedReason =
+      (patch.karam_peg_adjustment_reason ?? systemConfig.karam_peg_adjustment_reason ?? '')
+        .trim()
+        .slice(0, 240) || 'Global economic & purchasing power preservation adjustment';
+    const prevHistory = Array.isArray(systemConfig.karam_peg_history)
+      ? systemConfig.karam_peg_history
+      : [];
+    const nextHistory = pegChanged
+      ? [
+          {
+            previous_peg_usd: prevPeg,
+            new_peg_usd: incomingPeg,
+            reason: cleanedReason,
+            adjusted_by_uid: actorUid,
+            adjusted_at: nowIso,
+          },
+          ...prevHistory,
+        ].slice(0, 25)
+      : (patch.karam_peg_history ?? prevHistory).slice(0, 25);
+
+    const next: SystemConfigState = {
+      ...systemConfig,
+      ...patch,
+      karam_usd_peg: incomingPeg,
+      karam_peg_initial_usd: systemConfig.karam_peg_initial_usd ?? 10,
+      karam_peg_history: nextHistory,
+      ...(pegChanged
+        ? {
+            karam_peg_updated_at: nowIso,
+            karam_peg_updated_by_uid: actorUid,
+            karam_peg_adjustment_reason: cleanedReason,
+          }
+        : {}),
+    };
     setSystemConfig(next);
     if (isLiveFirestore && firebaseUser && isAdmin) {
       try {
@@ -6396,7 +6447,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         handleFirestoreError(err, OperationType.WRITE, 'system_config/platform');
       }
     }
-    pushToast('success', 'System configuration updated.');
+    pushToast(
+      'success',
+      pegChanged
+        ? `Karam USD reference updated ($${prevPeg.toFixed(2)} → $${incomingPeg.toFixed(2)} USD / KRM).`
+        : 'System configuration updated.'
+    );
   };
 
   const applyAdminDiscipline: AliradaContextValue['applyAdminDiscipline'] = async (

@@ -73,7 +73,7 @@ const ALL_SERVICE_OPTIONS: { id: PaymentWidgetServiceType; label: string; hint: 
   { id: 'p2p_transfer', label: 'P2P Transfer', hint: 'Send P2P points or confirm incoming P2P code' },
   { id: 'c2p_payment', label: 'C2P Checkout', hint: 'Pay open C2P checkout links issued by Target UID' },
   { id: 'batch_payment', label: 'Batch Payment', hint: 'Send or save multi-UID batch by fixed KRM or %' },
-  { id: 'point_exchange', label: 'P2P Cash Exchange', hint: 'Cash in & cash out at $10/KRM with other users' },
+  { id: 'point_exchange', label: 'P2P Cash Exchange', hint: 'Cash in & cash out at active USD reference rate with other users' },
 ];
 
 interface ServiceSelectorGridProps {

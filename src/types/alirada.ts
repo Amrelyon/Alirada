@@ -599,6 +599,14 @@ export interface AdminDelegate {
   created_at: string;
 }
 
+export interface KaramPegHistoryEntry {
+  previous_peg_usd: number;
+  new_peg_usd: number;
+  reason: string;
+  adjusted_by_uid: string;
+  adjusted_at: string;
+}
+
 export interface SystemConfigState {
   negative_points_floor: number;
   daily_warn_hours: number;
@@ -606,6 +614,11 @@ export interface SystemConfigState {
   daily_micro_fee: number;
   total_micro_fees_collected: number;
   karam_usd_peg: number;
+  karam_peg_initial_usd?: number;
+  karam_peg_updated_at?: string;
+  karam_peg_updated_by_uid?: string;
+  karam_peg_adjustment_reason?: string;
+  karam_peg_history?: KaramPegHistoryEntry[];
   currency_rates_per_usd: Record<string, number>;
   obligation_daily_max_hours: number;
   obligation_daily_max_hardship: number;

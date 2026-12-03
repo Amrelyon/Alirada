@@ -1363,7 +1363,7 @@ export function buildUidUnifiedTransactions(
     const rateLabel = Number(e.pool_rate_usd) > 0 ? Number(e.pool_rate_usd) : 10;
     const confStatus =
       e.status === 'Open'
-        ? 'Open Cash-In Request ($10/KRM) · Awaiting KRM Seller'
+        ? `Open Cash-In Request ($${rateLabel.toFixed(2)}/KRM) · Awaiting KRM Seller`
         : e.status === 'Escrow Locked'
           ? isCashIn
             ? `KRM Locked by ${e.seller_uid} · Awaiting Buyer Cash Proof`
@@ -1811,7 +1811,7 @@ export function buildAllUnifiedTransactions(
     const rateLabel = Number(e.pool_rate_usd) > 0 ? Number(e.pool_rate_usd) : 10;
     const confStatus =
       e.status === 'Open'
-        ? 'Open Cash-In Request ($10/KRM) · Awaiting KRM Seller'
+        ? `Open Cash-In Request ($${rateLabel.toFixed(2)}/KRM) · Awaiting KRM Seller`
         : e.status === 'Escrow Locked'
           ? isCashIn
             ? `KRM Locked by ${e.seller_uid} · Awaiting Buyer Cash Proof`

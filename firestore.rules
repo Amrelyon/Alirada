@@ -763,6 +763,10 @@ service cloud.firestore {
       return data.keys().hasAll(['key', 'value', 'category', 'updatedAt']) &&
         data.keys().hasOnly(['key', 'value', 'category', 'description', 'updatedAt']) &&
         isNonEmptyStr(data.key, 64) &&
+        data.value is map &&
+        (!('karam_usd_peg' in data.value) || (data.value.karam_usd_peg is number && data.value.karam_usd_peg >= 0.01 && data.value.karam_usd_peg <= 100000)) &&
+        (!('karam_peg_adjustment_reason' in data.value) || isOptStr(data.value.karam_peg_adjustment_reason, 240)) &&
+        (!('karam_peg_history' in data.value) || (data.value.karam_peg_history is list && data.value.karam_peg_history.size() <= 25)) &&
         isNonEmptyStr(data.category, 64) &&
         (!('description' in data) || isOptStr(data.description, 300)) &&
         data.updatedAt is timestamp;

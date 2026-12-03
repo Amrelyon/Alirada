@@ -173,7 +173,7 @@ export const PaymentsExchangeView: React.FC = () => {
     });
   }, [otherMembers, profiles]);
 
-  // P2P Cash-In / Cash-Out Exchange Form ($10/KRM)
+  // P2P Cash-In / Cash-Out Exchange Form (Dynamic Karam USD Reference)
   const [p2pExcMode, setP2pExcMode] = useState<'CASH_IN' | 'CASH_OUT'>('CASH_IN');
   const [excPoints, setExcPoints] = useState(10);
   const [excCurrency, setExcCurrency] = useState('USD');
@@ -1419,16 +1419,16 @@ export const PaymentsExchangeView: React.FC = () => {
 
       {subTab === 'exchange' && (
         <div className="space-y-6">
-          {/* P2P Cash-In / Cash-Out ($10/KRM) & Aligned World Currency Strip */}
+          {/* P2P Cash-In / Cash-Out & Aligned World Currency Strip */}
           <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-4 text-xs">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               <div>
-                <p className="text-stone-500 dark:text-stone-400">P2P Exchange Rate</p>
+                <p className="text-stone-500 dark:text-stone-400">P2P Reference Rate</p>
                 <p className="text-xl font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
                   ${poolMetrics.karamUsdPeg.toFixed(2)} USD / KRM
                 </p>
-                <p className="text-[11px] font-mono-tabular text-stone-500">
-                  Fixed for both Cash-In &amp; Cash-Out between users
+                <p className="text-[11px] text-stone-500">
+                  Initial $10.00 USD baseline · Admin-adjustable for purchasing power
                 </p>
               </div>
               <div>
@@ -1481,10 +1481,10 @@ export const PaymentsExchangeView: React.FC = () => {
               className="lg:col-span-5 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4 text-xs"
             >
               <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
-                P2P Cash-In &amp; Cash-Out ($10.00 USD / KRM)
+                P2P Cash-In &amp; Cash-Out (${poolMetrics.karamUsdPeg.toFixed(2)} USD / KRM)
               </h2>
               <p className="text-stone-500 dark:text-stone-400 leading-relaxed">
-                Exchange Karam directly with other Alirada members at <strong>${poolMetrics.karamUsdPeg.toFixed(2)} USD per 1 KRM</strong> (or aligned world currency equivalent). Cash In by posting a buy request or accepting any seller&apos;s escrowed offer; Cash Out by locking positive KRM for another user to pay you cash.
+                Exchange Karam directly with other Alirada members at <strong>${poolMetrics.karamUsdPeg.toFixed(2)} USD per 1 KRM</strong> (initially referenced at $10.00 USD and adjustable by Admin to preserve Karam&apos;s purchasing power). Cash In by posting a buy request or accepting any seller&apos;s escrowed offer; Cash Out by locking positive KRM for another user to pay you cash.
               </p>
 
               <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-stone-100 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
@@ -1580,7 +1580,7 @@ export const PaymentsExchangeView: React.FC = () => {
 
             <div className="lg:col-span-7 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
               <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
-                Peer-to-Peer Cash-In &amp; Cash-Out Board ($10/KRM)
+                Peer-to-Peer Cash-In &amp; Cash-Out Board (${poolMetrics.karamUsdPeg.toFixed(2)}/KRM)
               </h2>
               <div className="divide-y divide-stone-100 dark:divide-stone-800/70">
                 {pointExchanges.map((exc) => {

@@ -12,6 +12,7 @@ import {
   UserPlus,
   Video,
 } from 'lucide-react';
+import { useAlirada } from '../context/AliradaContext';
 
 interface AdminGuideCardProps {
   onJumpToTab?: (tab: 'operations' | 'fraud') => void;
@@ -28,7 +29,9 @@ interface AdminGuideSection {
   criticalRules: string[];
 }
 
-const ADMIN_GUIDE_SECTIONS: AdminGuideSection[] = [
+const buildAdminGuideSections = (karamUsdPeg: number): AdminGuideSection[] => {
+  const pegStr = karamUsdPeg.toFixed(2);
+  return [
   {
     id: 'source-camera',
     title: '1. Source Anti-Fraud: Real-Time Camera Portraits & Picture Log History',
@@ -128,7 +131,7 @@ const ADMIN_GUIDE_SECTIONS: AdminGuideSection[] = [
     steps: [
       'Root Admin can grant scoped Admin Task Delegation (Economy Settings, Member Discipline, Charity Approvals, Reports Queue, Cycle Archiving, Mock Data Purge) to trusted verified emails/UIDs.',
       'Before opening to public live communities, run the 2-step Mock & Demo Data Purge so only real live accounts and transactions exist.',
-      'Adjust Negative Floor, Daily Warn/Max Hours, Karam USD Peg ($10), Aligned FX rates, Obligation Boundary (4h × H4), Daily Micro-Fee, Marketplace Categories, and Master Project Standards as the cooperative scales.',
+      `Adjust Negative Floor, Daily Warn/Max Hours, Karam USD Reference (initially $10.00, active $${pegStr}), Aligned FX rates, Obligation Boundary (4h × H4), Daily Micro-Fee, Marketplace Categories, and Master Project Standards as the cooperative scales.`,
     ],
     criticalRules: [
       'Only the Root Admin account can grant or revoke admin task delegations.',
@@ -155,28 +158,34 @@ const ADMIN_GUIDE_SECTIONS: AdminGuideSection[] = [
   },
   {
     id: 'karam-p2p-exchange',
-    title: '8. Karam ($10 USD Peg), P2P Cash-In / Cash-Out & Obligation Boundary SOP',
+    title: `8. Karam ($${pegStr} USD Reference · Initial $10.00), P2P Exchange & Obligation Boundary SOP`,
     targetTab: 'operations',
     actionLabel: 'Open P2P Exchange Monitor',
     icon: Coins,
     summary:
-      'Oversee user-to-user Cash-In and Cash-Out exchanges at $10.00 USD/KRM, maintain aligned world FX rates, and enforce the 4h × H4 recurring cap.',
+      `Oversee user-to-user Cash-In and Cash-Out exchanges at $${pegStr} USD/KRM, maintain aligned world FX rates, preserve purchasing power, and enforce the 4h × H4 recurring cap.`,
     steps: [
-      'Members Cash In and Cash Out directly with other members at $10.00 USD per 1 KRM via P2P Cash-In requests (Open -> KRM Seller Locks Escrow -> Buyer Proof -> Seller Release) or P2P Cash-Out offers (Escrow Locked -> Buyer Proof -> Seller Release).',
+      `Members Cash In and Cash Out directly with other members at $${pegStr} USD per 1 KRM via P2P Cash-In requests (Open -> KRM Seller Locks Escrow -> Buyer Proof -> Seller Release) or P2P Cash-Out offers (Escrow Locked -> Buyer Proof -> Seller Release).`,
+      '1 Karam is initially referenced at $10.00 USD. Adjust 1 KRM Reference ($ USD) and record an economic reason in Operations & Economy whenever global inflation or economic shifts require preserving Karam’s living purchasing power.',
       'Use the P2P Cash Exchange Monitor and Obligations Queue to mediate any disputed cash proofs, force-release verified swaps, or cancel & unlock stale escrow holds.',
-      'Keep Karam USD Peg ($10), aligned world currency rates (EUR, GBP, JOD, SAR, AED, EGP), and the 4h/day × H4 Obligation Boundary calibrated under Platform Economy Settings.',
+      `Keep Karam USD Reference ($${pegStr}), aligned world currency rates (EUR, GBP, JOD, SAR, AED, EGP), and the 4h/day × H4 Obligation Boundary calibrated under Platform Economy Settings.`,
     ],
     criticalRules: [
       'Only positive active KRM balances may be locked for P2P Cash-Out, protecting buyers from unbacked negative-debt exchanges.',
-      'Verify high-hardship service logs and live Video Call KYC to keep labor-backed KRM trusted at $10.00 USD peer-to-peer parity.',
+      `Every adjustment to the Karam USD Reference is logged in the USD Reference Adjustment Audit Log with timestamp, Admin UID, and economic reason so purchasing-power changes stay transparent.`,
+      `Verify high-hardship service logs and live Video Call KYC to keep labor-backed KRM trusted at $${pegStr} USD peer-to-peer parity.`,
     ],
   },
 ];
+};
 
 export const AdminGuideCard: React.FC<AdminGuideCardProps> = ({ onJumpToTab }) => {
+  const { systemConfig } = useAlirada();
   const [query, setQuery] = useState('');
+  const karamUsdPeg = Math.max(0.01, Number(systemConfig.karam_usd_peg ?? 10));
+  const sections = buildAdminGuideSections(karamUsdPeg);
 
-  const filtered = ADMIN_GUIDE_SECTIONS.filter((item) => {
+  const filtered = sections.filter((item) => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
     return (
