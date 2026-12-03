@@ -33,7 +33,7 @@ export const ServiceLedgerView: React.FC = () => {
   const [selectedService, setSelectedService] = useState(UNIVERSAL_SERVICES_MASTER_LIST[0].name);
   const [customService, setCustomService] = useState('');
   const [recipientUid, setRecipientUid] = useState(
-    profiles.find((p) => p.universal_id !== currentProfile.universal_id)?.universal_id || 'UID-2'
+    profiles.find((p) => p.universal_id !== currentProfile.universal_id)?.universal_id || ''
   );
   const [hours, setHours] = useState<number>(3);
   const [hardship, setHardship] = useState<number>(4);
@@ -44,7 +44,9 @@ export const ServiceLedgerView: React.FC = () => {
   const [notes, setNotes] = useState('');
 
   // Deduction Form State
-  const [servantUid, setServantUid] = useState('UID-2');
+  const [servantUid, setServantUid] = useState(
+    profiles.find((p) => p.universal_id !== currentProfile.universal_id)?.universal_id || ''
+  );
   const [relatedLogId, setRelatedLogId] = useState('');
   const [deductedScore, setDeductedScore] = useState<number>(20);
   const [deductionEvidence, setDeductionEvidence] = useState('');

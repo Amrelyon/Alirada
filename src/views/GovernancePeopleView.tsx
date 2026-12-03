@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Award, CheckCircle2, Lock, Mail, MessageSquare, Plus, Search, Send, Shield, User, Users, Vote } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
 import { getPendingRecognitionUids } from '../lib/ledgerMath';
@@ -41,11 +41,16 @@ export const GovernancePeopleView: React.FC = () => {
   const [msgBody, setMsgBody] = useState('');
   const [sendingMsg, setSendingMsg] = useState(false);
 
+  const defaultPeerUid = useMemo(
+    () => profiles.find((p) => p.universal_id !== currentProfile.universal_id)?.universal_id || '',
+    [profiles, currentProfile.universal_id]
+  );
+
   // Governance Delegation Form
   const [govScope, setGovScope] = useState<'INSTITUTIONAL' | 'PLATFORM'>('INSTITUTIONAL');
   const [govEntity, setGovEntity] = useState(currentProfile.full_name);
   const [govDelegateEmail, setGovDelegateEmail] = useState('');
-  const [govDelegateUid, setGovDelegateUid] = useState('UID-2');
+  const [govDelegateUid, setGovDelegateUid] = useState(defaultPeerUid);
   const [govTasks, setGovTasks] = useState('Approve Orders, Audit Service Logs');
   const [govSuccessor, setGovSuccessor] = useState('');
   const [govAbsentDays, setGovAbsentDays] = useState(180);
@@ -56,8 +61,27 @@ export const GovernancePeopleView: React.FC = () => {
   const [beneficiaries, setBeneficiaries] = useState<LegacyBeneficiary[]>(
     currentProfile.legacy_beneficiaries && currentProfile.legacy_beneficiaries.length > 0
       ? currentProfile.legacy_beneficiaries
-      : [{ uid: 'UID-2', email: 'nadia.khoury@alirada.org', percentage: 100 }]
+      : []
   );
+
+  useEffect(() => {
+    if (!govDelegateUid && defaultPeerUid) {
+      setGovDelegateUid(defaultPeerUid);
+    }
+  }, [govDelegateUid, defaultPeerUid]);
+
+  useEffect(() => {
+    setAbsentDays(currentProfile.absent_period_days || 365);
+    setSuccessorEmail(currentProfile.successor_email || '');
+    if (currentProfile.legacy_beneficiaries && currentProfile.legacy_beneficiaries.length > 0) {
+      setBeneficiaries(currentProfile.legacy_beneficiaries);
+    }
+  }, [
+    currentProfile.uid,
+    currentProfile.absent_period_days,
+    currentProfile.successor_email,
+    currentProfile.legacy_beneficiaries,
+  ]);
 
   const filteredProfiles = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -708,7 +732,7 @@ export const GovernancePeopleView: React.FC = () => {
               <button
                 type="button"
                 onClick={() =>
-                  setBeneficiaries((prev) => [...prev, { uid: 'UID-4', email: '', percentage: 0 }])
+                  setBeneficiaries((prev) => [...prev, { uid: '', email: '', percentage: 0 }])
                 }
                 className="text-[#B88B1E] dark:text-[#D4AF37] inline-flex items-center gap-1"
               >

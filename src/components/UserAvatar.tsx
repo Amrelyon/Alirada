@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAlirada } from '../context/AliradaContext';
 import { normalizeMediaImageUrl } from '../lib/mediaUtils';
 
@@ -20,10 +20,15 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   const { profiles, setInspectedUid, setAuthModalOpen } = useAlirada();
   const [imgError, setImgError] = useState(false);
 
-  const profile = profiles.find((p) => p.universal_id === universalId);
+  const normalizedId = (universalId || '').trim().toUpperCase();
+  const profile = profiles.find((p) => p.universal_id.trim().toUpperCase() === normalizedId);
   const displayName =
-    universalId === 'GUEST' ? 'Guest Visitor' : profile?.full_name || universalId;
+    normalizedId === 'GUEST' ? 'Guest Visitor' : profile?.full_name || universalId;
   const imgUrl = normalizeMediaImageUrl(profile?.profile_image_url);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [imgUrl, normalizedId]);
 
   const dimClass =
     size === 'lg' ? 'w-14 h-14 text-base' : size === 'md' ? 'w-9 h-9 text-xs' : 'w-7 h-7 text-[11px]';

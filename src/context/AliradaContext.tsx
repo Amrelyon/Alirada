@@ -150,6 +150,11 @@ interface AliradaContextValue {
   mockRecordCount: number;
   currentProfile: AliradaProfile;
   profiles: AliradaProfile[];
+  uidCollisions: {
+    universalId: string;
+    reason: 'DUPLICATE_LIVE' | 'RESERVED_RANGE';
+    profiles: AliradaProfile[];
+  }[];
   pictureLogs: ProfilePictureLog[];
   metricsMap: Record<string, LedgerMetrics>;
   poolMetrics: PoolLiquidityMetrics;
@@ -501,6 +506,7 @@ interface AliradaContextValue {
   archiveCurrentCycle: (nextCycleName: string) => Promise<void>;
   grantAdminDelegation: (delegateEmail: string, delegateUid: string, tasks: string[]) => Promise<boolean>;
   revokeAdminDelegation: (delegateId: string) => Promise<boolean>;
+  repairDuplicateProfileUid: (targetAuthUid: string, nextUniversalId?: string) => Promise<string | null>;
   deleteMockData: () => Promise<boolean>;
   markNotificationRead: (id: string) => Promise<void>;
 }
@@ -558,11 +564,61 @@ const SEED_IDS = {
   notifs: new Set(['notif_seed_1']),
 };
 
-function mergeProfilesByUid(live: AliradaProfile[], seed: AliradaProfile[]): AliradaProfile[] {
-  const byUniversalId = new Map<string, AliradaProfile>();
-  for (const item of seed) byUniversalId.set(item.universal_id, item);
-  for (const item of live) byUniversalId.set(item.universal_id, item);
-  return Array.from(byUniversalId.values());
+function stripSeedsWhenCleared<T extends { id: string }>(
+  items: T[],
+  seedIds: Set<string>,
+  mockCleared: boolean
+): T[] {
+  return mockCleared ? items.filter((item) => !seedIds.has(item.id)) : items;
+}
+
+function parseUniversalIdNumber(universalId?: string): number | null {
+  const match = /^UID-(\d+)$/i.exec((universalId || '').trim());
+  if (!match) return null;
+  const num = Number(match[1]);
+  return Number.isFinite(num) ? num : null;
+}
+
+function mergeProfilesSafely(
+  live: AliradaProfile[],
+  seed: AliradaProfile[],
+  mockCleared: boolean
+): AliradaProfile[] {
+  // Always preserve every live Firestore account by unique auth uid / doc id so colliding universal_ids never drop users
+  const byDocKey = new Map<string, AliradaProfile>();
+  const liveUniversalIds = new Set<string>();
+
+  for (const item of live) {
+    const cleanUid = (item.universal_id || '').trim().toUpperCase();
+    const normalizedItem: AliradaProfile = {
+      ...item,
+      universal_id: cleanUid || 'PENDING',
+    };
+    const key = normalizedItem.uid || normalizedItem.id;
+    byDocKey.set(key, normalizedItem);
+    if (cleanUid) liveUniversalIds.add(cleanUid);
+  }
+
+  if (!mockCleared) {
+    for (const item of seed) {
+      if (SEED_IDS.profiles.has(item.id)) {
+        const seedUid = (item.universal_id || '').trim().toUpperCase();
+        const key = item.uid || item.id;
+        if (!byDocKey.has(key) && !liveUniversalIds.has(seedUid)) {
+          byDocKey.set(key, item);
+        }
+      }
+    }
+  }
+
+  return Array.from(byDocKey.values()).sort((a, b) => {
+    const na = parseUniversalIdNumber(a.universal_id);
+    const nb = parseUniversalIdNumber(b.universal_id);
+    if (na !== null && nb !== null && na !== nb) return na - nb;
+    if (na !== null && nb === null) return -1;
+    if (na === null && nb !== null) return 1;
+    return (a.universal_id || '').localeCompare(b.universal_id || '');
+  });
 }
 
 export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -856,6 +912,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             const isBootAdmin = (user.email || '').toLowerCase() === ROOT_ADMIN_EMAIL;
             let assignedUid = 'UID-1';
             if (!isBootAdmin) {
+              // Permanently reserve UID-1..UID-9 so live signups start at UID-10+ and never collide with UID-4 or seed profiles
+              const usedNums = new Set<number>([1, 2, 3, 4, 5, 6, 7, 8, 9]);
               let maxNum = 9;
               try {
                 const existingSnap = await getDocs(
@@ -863,13 +921,20 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 );
                 existingSnap.docs.forEach((d) => {
                   const u = String((d.data() as { universal_id?: string }).universal_id || '');
-                  const n = Number(u.replace('UID-', ''));
-                  if (!Number.isNaN(n) && n > maxNum) maxNum = n;
+                  const n = parseUniversalIdNumber(u);
+                  if (n !== null) {
+                    usedNums.add(n);
+                    if (n > maxNum) maxNum = n;
+                  }
                 });
               } catch {
-                maxNum = Math.max(10, Math.floor(100 + Math.random() * 800));
+                maxNum = Math.max(100, Math.floor(100 + Math.random() * 800));
               }
-              assignedUid = `UID-${maxNum + 1}`;
+              let candidate = Math.max(10, maxNum + 1);
+              while (usedNums.has(candidate)) {
+                candidate += 1;
+              }
+              assignedUid = `UID-${candidate}`;
             }
 
             const defaultAvatar =
@@ -1172,11 +1237,16 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       q2: ReturnType<typeof query>
     ) => bindMultiCollection<T>(colName, setter, [q1, q2]);
 
-    bindCollection<AliradaProfile>(
-      'profiles',
-      setLiveProfiles,
-      query(collection(db, 'profiles'), where('user_status', 'in', ['Active', 'Warning', 'Frozen']))
-    );
+    if (isAdmin) {
+      bindCollection<AliradaProfile>('profiles', setLiveProfiles);
+    } else {
+      bindDualCollection<AliradaProfile>(
+        'profiles',
+        setLiveProfiles,
+        query(collection(db, 'profiles'), where('user_status', 'in', ['Active', 'Warning', 'Frozen'])),
+        query(collection(db, 'profiles'), where('uid', '==', firebaseUser.uid))
+      );
+    }
 
     bindCollection<ProfilePictureLog>(
       'profile_pictures',
@@ -1439,10 +1509,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     };
   }, [isLiveFirestore, firebaseUser, isAdmin]);
 
-  const recognitionVotes = useMemo(
-    () => (isLiveFirestore ? mergeById(liveVotes, localVotes) : localVotes),
-    [isLiveFirestore, liveVotes, localVotes]
-  );
+  const recognitionVotes = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localVotes, SEED_IDS.votes, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveVotes, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveVotes, localVotes, mockDataCleared]);
 
   const hasRecognitionLink = (uidA?: string, uidB?: string): boolean => {
     const a = (uidA || '').trim().toUpperCase();
@@ -1455,11 +1525,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     );
   };
 
-  // Combined merged collections (Live Firestore overrides seed by ID / UID; seed records stay clean until purged)
+  // Combined merged collections (Live Firestore accounts preserved by unique uid; seed records stripped when mockDataCleared)
   const rawMergedProfiles = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localProfiles, SEED_IDS.profiles, mockDataCleared);
     const merged = isLiveFirestore
-      ? mergeProfilesByUid(liveProfiles, localProfiles)
-      : localProfiles;
+      ? mergeProfilesSafely(liveProfiles, cleanLocal, mockDataCleared)
+      : cleanLocal;
     return merged.map((p) => {
       const priv = privateProfileMap[p.uid];
       const pubContact = profileContactMap[p.uid];
@@ -1594,63 +1665,101 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     });
   }, [isLiveFirestore, firebaseUser, rawMergedProfiles, recognitionVotes, profileContactMap]);
 
+  const uidCollisions = useMemo(() => {
+    if (!isLiveFirestore) return [];
+    const grouped = new Map<string, AliradaProfile[]>();
+    const results: {
+      universalId: string;
+      reason: 'DUPLICATE_LIVE' | 'RESERVED_RANGE';
+      profiles: AliradaProfile[];
+    }[] = [];
+
+    liveProfiles.forEach((p) => {
+      const uidNorm = (p.universal_id || '').trim().toUpperCase();
+      if (!uidNorm) return;
+      const list = grouped.get(uidNorm) || [];
+      list.push(p);
+      grouped.set(uidNorm, list);
+    });
+
+    grouped.forEach((list, uidNorm) => {
+      if (list.length > 1) {
+        results.push({ universalId: uidNorm, reason: 'DUPLICATE_LIVE', profiles: list });
+        return;
+      }
+      const num = parseUniversalIdNumber(uidNorm);
+      const sole = list[0];
+      const soleEmail = (privateProfileMap[sole.uid]?.email || sole.email || '').toLowerCase();
+      if (
+        num !== null &&
+        num >= 1 &&
+        num <= 9 &&
+        !(num === 1 && soleEmail === ROOT_ADMIN_EMAIL)
+      ) {
+        results.push({ universalId: uidNorm, reason: 'RESERVED_RANGE', profiles: list });
+      }
+    });
+
+    return results;
+  }, [isLiveFirestore, liveProfiles, privateProfileMap]);
+
   const pictureLogs = useMemo(() => {
     const merged = isLiveFirestore ? mergeById(livePictureLogs, localPictureLogs) : localPictureLogs;
     return [...merged].sort((a, b) => b.created_at.localeCompare(a.created_at));
   }, [isLiveFirestore, livePictureLogs, localPictureLogs]);
 
-  const serviceLogs = useMemo(
-    () => (isLiveFirestore ? mergeById(liveServiceLogs, localServiceLogs) : localServiceLogs),
-    [isLiveFirestore, liveServiceLogs, localServiceLogs]
-  );
-  const deductionLogs = useMemo(
-    () => (isLiveFirestore ? mergeById(liveDeductionLogs, localDeductionLogs) : localDeductionLogs),
-    [isLiveFirestore, liveDeductionLogs, localDeductionLogs]
-  );
-  const listings = useMemo(
-    () => (isLiveFirestore ? mergeById(liveListings, localListings) : localListings),
-    [isLiveFirestore, liveListings, localListings]
-  );
-  const projects = useMemo(
-    () => (isLiveFirestore ? mergeById(liveProjects, localProjects) : localProjects),
-    [isLiveFirestore, liveProjects, localProjects]
-  );
-  const hierarchyItems = useMemo(
-    () => (isLiveFirestore ? mergeById(liveHierarchy, localHierarchy) : localHierarchy),
-    [isLiveFirestore, liveHierarchy, localHierarchy]
-  );
-  const employmentPostings = useMemo(
-    () => (isLiveFirestore ? mergeById(liveEmployment, localEmployment) : localEmployment),
-    [isLiveFirestore, liveEmployment, localEmployment]
-  );
-  const orders = useMemo(
-    () => (isLiveFirestore ? mergeById(liveOrders, localOrders) : localOrders),
-    [isLiveFirestore, liveOrders, localOrders]
-  );
+  const serviceLogs = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localServiceLogs, SEED_IDS.serviceLogs, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveServiceLogs, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveServiceLogs, localServiceLogs, mockDataCleared]);
+  const deductionLogs = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localDeductionLogs, SEED_IDS.deductions, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveDeductionLogs, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveDeductionLogs, localDeductionLogs, mockDataCleared]);
+  const listings = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localListings, SEED_IDS.listings, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveListings, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveListings, localListings, mockDataCleared]);
+  const projects = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localProjects, SEED_IDS.projects, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveProjects, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveProjects, localProjects, mockDataCleared]);
+  const hierarchyItems = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localHierarchy, SEED_IDS.hierarchy, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveHierarchy, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveHierarchy, localHierarchy, mockDataCleared]);
+  const employmentPostings = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localEmployment, SEED_IDS.jobs, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveEmployment, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveEmployment, localEmployment, mockDataCleared]);
+  const orders = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localOrders, SEED_IDS.orders, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveOrders, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveOrders, localOrders, mockDataCleared]);
   const deliveries = useMemo(
     () => (isLiveFirestore ? mergeById(liveDeliveries, localDeliveries) : localDeliveries),
     [isLiveFirestore, liveDeliveries, localDeliveries]
   );
-  const investments = useMemo(
-    () => (isLiveFirestore ? mergeById(liveInvestments, localInvestments) : localInvestments),
-    [isLiveFirestore, liveInvestments, localInvestments]
-  );
-  const projectReports = useMemo(
-    () => (isLiveFirestore ? mergeById(liveProjectReports, localProjectReports) : localProjectReports),
-    [isLiveFirestore, liveProjectReports, localProjectReports]
-  );
-  const pointExchanges = useMemo(
-    () => (isLiveFirestore ? mergeById(liveExchanges, localExchanges) : localExchanges),
-    [isLiveFirestore, liveExchanges, localExchanges]
-  );
-  const transactionRefs = useMemo(
-    () => (isLiveFirestore ? mergeById(liveRefs, localRefs) : localRefs),
-    [isLiveFirestore, liveRefs, localRefs]
-  );
-  const batchPayments = useMemo(
-    () => (isLiveFirestore ? mergeById(liveBatches, localBatches) : localBatches),
-    [isLiveFirestore, liveBatches, localBatches]
-  );
+  const investments = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localInvestments, SEED_IDS.investments, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveInvestments, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveInvestments, localInvestments, mockDataCleared]);
+  const projectReports = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localProjectReports, SEED_IDS.projectReports, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveProjectReports, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveProjectReports, localProjectReports, mockDataCleared]);
+  const pointExchanges = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localExchanges, SEED_IDS.exchanges, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveExchanges, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveExchanges, localExchanges, mockDataCleared]);
+  const transactionRefs = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localRefs, SEED_IDS.refs, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveRefs, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveRefs, localRefs, mockDataCleared]);
+  const batchPayments = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localBatches, SEED_IDS.batches, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveBatches, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveBatches, localBatches, mockDataCleared]);
   const paymentWidgets = useMemo(
     () => (isLiveFirestore ? mergeById(liveWidgets, localWidgets) : localWidgets),
     [isLiveFirestore, liveWidgets, localWidgets]
@@ -1659,18 +1768,18 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     () => (isLiveFirestore ? mergeById(liveTargetConfigs, localTargetConfigs) : localTargetConfigs),
     [isLiveFirestore, liveTargetConfigs, localTargetConfigs]
   );
-  const governanceDelegates = useMemo(
-    () => (isLiveFirestore ? mergeById(liveGov, localGov) : localGov),
-    [isLiveFirestore, liveGov, localGov]
-  );
+  const governanceDelegates = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localGov, SEED_IDS.gov, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveGov, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveGov, localGov, mockDataCleared]);
   const userReports = useMemo(
     () => (isLiveFirestore ? mergeById(liveReports, localReports) : localReports),
     [isLiveFirestore, liveReports, localReports]
   );
-  const notifications = useMemo(
-    () => (isLiveFirestore ? mergeById(liveNotifications, localNotifications) : localNotifications),
-    [isLiveFirestore, liveNotifications, localNotifications]
-  );
+  const notifications = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localNotifications, SEED_IDS.notifs, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveNotifications, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveNotifications, localNotifications, mockDataCleared]);
 
   const mockRecordCount = useMemo(() => {
     return (
@@ -4145,7 +4254,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .join(' > ');
 
     const fallbackRecipient =
-      profiles.find((p) => p.universal_id !== currentProfile.universal_id)?.universal_id || 'UID-2';
+      profiles.find((p) => p.universal_id !== currentProfile.universal_id)?.universal_id || '';
     const recipientUid =
       project.owner_uid === currentProfile.universal_id ? fallbackRecipient : project.owner_uid;
 
@@ -6681,6 +6790,89 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
+  const repairDuplicateProfileUid: AliradaContextValue['repairDuplicateProfileUid'] = async (
+    targetAuthUid,
+    nextUniversalId
+  ) => {
+    if (!requireVerifiedAuth() || !isAdmin) return null;
+    const target = profiles.find((p) => p.uid === targetAuthUid || p.id === targetAuthUid);
+    if (!target || SEED_IDS.profiles.has(target.id)) return null;
+
+    const usedNums = new Set<number>([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    let maxNum = 9;
+    profiles.forEach((p) => {
+      if (p.uid !== target.uid) {
+        const n = parseUniversalIdNumber(p.universal_id);
+        if (n !== null) {
+          usedNums.add(n);
+          if (n > maxNum) maxNum = n;
+        }
+      }
+    });
+
+    let resolvedNextUid = (nextUniversalId || '').trim().toUpperCase();
+    if (!/^UID-[0-9]+$/.test(resolvedNextUid) || usedNums.has(Number(resolvedNextUid.replace('UID-', '')))) {
+      let candidate = Math.max(10, maxNum + 1);
+      while (usedNums.has(candidate)) {
+        candidate += 1;
+      }
+      resolvedNextUid = `UID-${candidate}`;
+    }
+
+    const oldUid = target.universal_id;
+    setLocalProfiles((prev) =>
+      prev.map((p) => (p.uid === target.uid ? { ...p, universal_id: resolvedNextUid } : p))
+    );
+    setLocalPictureLogs((prev) =>
+      prev.map((pic) => (pic.auth_uid === target.uid ? { ...pic, user_uid: resolvedNextUid } : pic))
+    );
+
+    if (isLiveFirestore && firebaseUser && isAdmin) {
+      try {
+        await updateDoc(doc(db, 'profiles', target.uid), {
+          universal_id: resolvedNextUid,
+          updatedAt: serverTimestamp(),
+        });
+        await setDoc(
+          doc(db, 'profile_contacts', target.uid),
+          {
+            uid: target.uid,
+            universal_id: resolvedNextUid,
+            contact_visibility: target.contact_visibility || 'hidden',
+            contact_info: target.contact_visibility === 'hidden' ? '' : target.contact_info || '',
+            authorized_viewer_auth_uids: [],
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        const targetPics = livePictureLogs.filter((pic) => pic.auth_uid === target.uid);
+        for (const pic of targetPics) {
+          await updateDoc(doc(db, 'profile_pictures', pic.id), {
+            user_uid: resolvedNextUid,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        const notifId = makeId('notif');
+        await setDoc(doc(db, 'notifications', notifId), {
+          actor_uid: currentProfile.universal_id,
+          target_uid: resolvedNextUid,
+          target_auth_uid: target.uid,
+          title: 'Universal ID Assigned & Verified',
+          message: `Administrator reassigned your colliding Universal ID from ${oldUid} to unique ${resolvedNextUid}.`,
+          is_admin_alert: false,
+          read: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `profiles/${target.uid}`);
+        return null;
+      }
+    }
+
+    pushToast('success', `Reassigned ${target.full_name} from ${oldUid} to unique ${resolvedNextUid}.`);
+    return resolvedNextUid;
+  };
+
   const revokeAdminDelegation: AliradaContextValue['revokeAdminDelegation'] = async (delegateId) => {
     if (!requireVerifiedAuth() || !isRootAdmin || !firebaseUser) {
       pushToast('error', `Only root administrator (${ROOT_ADMIN_EMAIL}) can revoke delegations.`);
@@ -6775,6 +6967,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         mockRecordCount,
         currentProfile,
         profiles,
+        uidCollisions,
         pictureLogs,
         metricsMap,
         poolMetrics,
@@ -6903,6 +7096,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         archiveCurrentCycle,
         grantAdminDelegation,
         revokeAdminDelegation,
+        repairDuplicateProfileUid,
         deleteMockData,
         markNotificationRead,
       }}

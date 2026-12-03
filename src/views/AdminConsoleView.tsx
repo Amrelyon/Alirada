@@ -58,6 +58,7 @@ export const AdminConsoleView: React.FC = () => {
     mockDataCleared,
     mockRecordCount,
     profiles,
+    uidCollisions,
     pictureLogs,
     recognitionVotes,
     userReports,
@@ -84,6 +85,7 @@ export const AdminConsoleView: React.FC = () => {
     resolveUserReport,
     grantAdminDelegation,
     revokeAdminDelegation,
+    repairDuplicateProfileUid,
     deleteMockData,
     sendDirectMessage,
     setInspectedUid,
@@ -1899,6 +1901,62 @@ export const AdminConsoleView: React.FC = () => {
                 ))}
               </div>
             </div>
+
+            {uidCollisions.length > 0 ? (
+              <div className="p-4 rounded-xl border border-amber-500/50 bg-amber-50/70 dark:bg-amber-950/20 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <p className="font-semibold text-amber-800 dark:text-amber-300 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4" />
+                    UID Collision / Reserved-ID Alert ({uidCollisions.length})
+                  </p>
+                  <span className="text-[11px] text-amber-700 dark:text-amber-400">
+                    UID-1..UID-9 are reserved. Reassign colliding or legacy accounts to sequential unique UID-10+ IDs.
+                  </span>
+                </div>
+                <div className="space-y-2">
+                  {uidCollisions.map((col) => (
+                    <div
+                      key={`${col.reason}_${col.universalId}`}
+                      className="p-2.5 rounded-lg bg-white/80 dark:bg-[#0B0D10] border border-amber-500/30 space-y-1.5"
+                    >
+                      <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
+                        {col.universalId} —{' '}
+                        {col.reason === 'DUPLICATE_LIVE'
+                          ? `Shared by ${col.profiles.length} accounts`
+                          : 'Legacy account inside reserved seed range (UID-2..UID-9)'}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {col.profiles.map((cp) => (
+                          <div
+                            key={cp.uid}
+                            className="flex items-center gap-2 px-2.5 py-1.5 rounded border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#12151B]"
+                          >
+                            <span className="font-medium text-stone-800 dark:text-stone-200">
+                              {cp.full_name}
+                            </span>
+                            <span className="text-[11px] text-stone-500 font-mono-tabular">
+                              ({cp.email || cp.uid.slice(0, 8)})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => repairDuplicateProfileUid(cp.uid)}
+                              className="px-2 py-0.5 rounded bg-[#B88B1E] text-white font-semibold hover:bg-[#9C7415]"
+                            >
+                              Assign Next Unique UID
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="px-3 py-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 text-emerald-700 dark:text-emerald-400 text-[11px] flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                Universal ID Registry Integrity Verified — All loaded accounts hold unique sequential UIDs with zero UID-4 / reserved-range conflicts.
+              </div>
+            )}
 
             <div className="overflow-x-auto max-h-96 overflow-y-auto">
               <table className="w-full text-start">

@@ -1,10 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Coins, Copy, Percent, Plus, Save, Send, Trash2 } from 'lucide-react';
 import { BatchPayment, BatchRecipient } from '../types/alirada';
 import { useAlirada } from '../context/AliradaContext';
 
 export const AdminFeePoolTransferCard: React.FC = () => {
   const {
+    currentProfile,
+    profiles,
     systemConfig,
     batchPayments,
     saveBatchPayment,
@@ -12,6 +14,17 @@ export const AdminFeePoolTransferCard: React.FC = () => {
     deleteBatchPayment,
     pushToast,
   } = useAlirada();
+
+  const defaultRecipientUid = useMemo(() => {
+    const charity = profiles.find(
+      (p) =>
+        p.entity_type === 'Charity / Vulnerable Entity' &&
+        p.universal_id !== currentProfile.universal_id
+    );
+    if (charity) return charity.universal_id;
+    const peer = profiles.find((p) => p.universal_id !== currentProfile.universal_id);
+    return peer?.universal_id || '';
+  }, [profiles, currentProfile.universal_id]);
 
   const [editingBatchId, setEditingBatchId] = useState<string | undefined>(undefined);
   const [batchName, setBatchName] = useState('Platform Fee Pool Distribution');
@@ -22,8 +35,28 @@ export const AdminFeePoolTransferCard: React.FC = () => {
   const [recurrence, setRecurrence] = useState<'Once' | 'Weekly' | 'Monthly'>('Once');
   const [notes, setNotes] = useState('');
   const [recipients, setRecipients] = useState<BatchRecipient[]>([
-    { uid: 'UID-4', points: 10, percentage: 100, note: 'Mutual aid grant share' },
+    { uid: defaultRecipientUid, points: 10, percentage: 100, note: 'Mutual aid grant share' },
   ]);
+
+  useEffect(() => {
+    setRecipients((prev) => {
+      if (prev.length === 1 && !prev[0].uid && defaultRecipientUid) {
+        return [{ ...prev[0], uid: defaultRecipientUid }];
+      }
+      if (
+        defaultRecipientUid &&
+        prev.length > 0 &&
+        prev.some((r) => r.uid && !profiles.some((p) => p.universal_id === r.uid.trim().toUpperCase()))
+      ) {
+        return prev.map((r, idx) =>
+          r.uid && !profiles.some((p) => p.universal_id === r.uid.trim().toUpperCase())
+            ? { ...r, uid: idx === 0 ? defaultRecipientUid : '' }
+            : r
+        );
+      }
+      return prev;
+    });
+  }, [defaultRecipientUid, profiles]);
 
   const savedFeeBatches = useMemo(
     () => batchPayments.filter((b) => b.funding_source === 'PLATFORM_FEES'),
@@ -230,7 +263,7 @@ export const AdminFeePoolTransferCard: React.FC = () => {
                 onClick={() =>
                   setRecipients((prev) => [
                     ...prev,
-                    { uid: 'UID-2', points: 10, percentage: 0, note: '' },
+                    { uid: '', points: 10, percentage: 0, note: '' },
                   ])
                 }
                 className="text-[#B88B1E] dark:text-[#D4AF37] inline-flex items-center gap-1 font-medium"
@@ -238,6 +271,14 @@ export const AdminFeePoolTransferCard: React.FC = () => {
                 <Plus className="w-3.5 h-3.5" /> Add Account
               </button>
             </div>
+
+            <datalist id="admin-fee-pool-uids">
+              {profiles.map((p) => (
+                <option key={p.id} value={p.universal_id}>
+                  {p.full_name} ({p.entity_type})
+                </option>
+              ))}
+            </datalist>
 
             {recipients.map((rec, idx) => {
               const rowPts =
@@ -250,7 +291,8 @@ export const AdminFeePoolTransferCard: React.FC = () => {
                 <div key={idx} className="grid grid-cols-12 gap-2 items-center">
                   <input
                     type="text"
-                    placeholder="UID-1"
+                    list="admin-fee-pool-uids"
+                    placeholder="Target UID"
                     value={rec.uid}
                     onChange={(e) =>
                       setRecipients((prev) =>

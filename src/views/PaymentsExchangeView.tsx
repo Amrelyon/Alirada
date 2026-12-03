@@ -150,8 +150,28 @@ export const PaymentsExchangeView: React.FC = () => {
   const [batchSchedule, setBatchSchedule] = useState('');
   const [batchNotes, setBatchNotes] = useState('');
   const [recipients, setRecipients] = useState<BatchRecipient[]>([
-    { uid: 'UID-2', points: 25, percentage: 100, note: 'Field support' },
+    { uid: '', points: 25, percentage: 100, note: 'Field support' },
   ]);
+
+  useEffect(() => {
+    const fallbackUid = otherMembers[0]?.universal_id || '';
+    if (!fallbackUid) return;
+    setRecipients((prev) => {
+      if (prev.length === 1 && !prev[0].uid) {
+        return [{ ...prev[0], uid: fallbackUid }];
+      }
+      if (
+        prev.some((r) => r.uid && !profiles.some((p) => p.universal_id === r.uid.trim().toUpperCase()))
+      ) {
+        return prev.map((r, idx) =>
+          r.uid && !profiles.some((p) => p.universal_id === r.uid.trim().toUpperCase())
+            ? { ...r, uid: idx === 0 ? fallbackUid : '' }
+            : r
+        );
+      }
+      return prev;
+    });
+  }, [otherMembers, profiles]);
 
   // P2P Cash-In / Cash-Out Exchange Form ($10/KRM)
   const [p2pExcMode, setP2pExcMode] = useState<'CASH_IN' | 'CASH_OUT'>('CASH_IN');
@@ -1163,7 +1183,7 @@ export const PaymentsExchangeView: React.FC = () => {
                   onClick={() =>
                     setRecipients((prev) => [
                       ...prev,
-                      { uid: 'UID-4', points: 15, percentage: 0, note: '' },
+                      { uid: '', points: 15, percentage: 0, note: '' },
                     ])
                   }
                   className="text-[#B88B1E] dark:text-[#D4AF37] inline-flex items-center gap-1"
@@ -1185,7 +1205,7 @@ export const PaymentsExchangeView: React.FC = () => {
                   <div key={idx} className="grid grid-cols-12 gap-1.5 items-center">
                     <input
                       type="text"
-                      placeholder="UID-2"
+                      placeholder="Target UID"
                       value={rec.uid}
                       onChange={(e) =>
                         setRecipients((prev) =>
