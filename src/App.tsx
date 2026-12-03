@@ -104,7 +104,7 @@ const AliradaWorkspace: React.FC = () => {
             {firebaseUser ? (
               <div className="flex items-center gap-2">
                 <span className="hidden sm:inline text-[11px] font-mono-tabular text-stone-600 dark:text-stone-300">
-                  {currentProfile.universal_id} · {myBalance.toFixed(2)} pts
+                  {currentProfile.universal_id} · {myBalance.toFixed(2)} KRM
                 </span>
                 <button
                   type="button"
@@ -254,7 +254,7 @@ const AliradaWorkspace: React.FC = () => {
               <div className="flex items-center justify-between text-xs text-stone-500 dark:text-stone-400">
                 <span>Balance</span>
                 <span className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                  {myBalance} pts
+                  {myBalance} KRM
                 </span>
               </div>
             </>

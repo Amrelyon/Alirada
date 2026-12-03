@@ -5,8 +5,10 @@ import {
   Investment,
   LedgerMetrics,
   Listing,
+  ObligationBoundaryStatus,
   Order,
   PointExchange,
+  PoolLiquidityMetrics,
   ProjectInvestmentReport,
   RecognitionVote,
   RequestedServantLog,
@@ -1351,15 +1353,41 @@ export function buildUidUnifiedTransactions(
 
   for (const e of data.pointExchanges) {
     const rcp = resolveReceiptNumber(e.receipt_number, e.exchange_code);
+    const mode = e.exchange_mode || 'P2P_SWAP';
+    const isBuyPool = mode === 'BUY_FROM_POOL';
+    const isSellPool = mode === 'SELL_TO_POOL';
     const sellerDeducted =
       e.status === 'Escrow Locked' || e.status === 'Proof Submitted' || e.status === 'Released';
     const isUnfulfilledExc = e.status === 'Escrow Locked' || e.status === 'Proof Submitted';
-    const confStatus =
-      e.status === 'Released'
-        ? `Cash Confirmed by Point Seller (${e.seller_uid})`
+    const usdEq = round2(Number(e.usd_amount) || (isBuyPool ? e.points_requested * 10 : 0));
+    const confStatus = isBuyPool
+      ? e.status === 'Released'
+        ? 'Cash Deposit Confirmed by Admin · Karam Issued'
         : e.status === 'Proof Submitted'
-          ? 'Proof Submitted · Awaiting Seller Confirmation'
-          : e.status;
+          ? 'Deposit Proof Submitted · Awaiting Admin Release'
+          : e.status
+      : isSellPool
+        ? e.status === 'Released'
+          ? 'Cash Payout Confirmed by Admin · Karam Redeemed'
+          : isUnfulfilledExc
+            ? 'Karam Locked · Awaiting Reserve Pool Payout'
+            : e.status
+        : e.status === 'Released'
+          ? `Cash Confirmed by Point Seller (${e.seller_uid})`
+          : e.status === 'Proof Submitted'
+            ? 'Proof Submitted · Awaiting Seller Confirmation'
+            : e.status;
+    const summaryText = isBuyPool
+      ? `Pool Buy-In: +${e.points_requested} KRM ($${usdEq} USD · ${e.cash_amount} ${e.currency})`
+      : isSellPool
+        ? `Pool Cash-Out: ${e.points_requested} KRM → $${usdEq} USD (${e.cash_amount} ${e.currency}${e.pool_rate_usd !== undefined ? ` @ $${e.pool_rate_usd}/KRM` : ''})`
+        : `${e.points_requested} KRM ↔ ${e.cash_amount} ${e.currency}`;
+    const paymentModelText = isBuyPool
+      ? `Pool Buy-In @ $${e.pool_rate_usd ?? 10}/KRM (${e.cash_amount} ${e.currency})`
+      : isSellPool
+        ? `Pool Cash-Out @ $${e.pool_rate_usd ?? 0}/KRM (${e.cash_amount} ${e.currency})`
+        : `${e.cash_amount} ${e.currency}`;
+
     if (normUid(e.seller_uid) === normalized) {
       rows.push({
         id: `exc_s_${e.id}`,
@@ -1375,14 +1403,14 @@ export function buildUidUnifiedTransactions(
         amount: e.points_requested,
         direction: sellerDeducted ? '-' : 'Escrow',
         status: e.status,
-        payment_model: `${e.cash_amount} ${e.currency}`,
+        payment_model: paymentModelText,
         confirmation_status: confStatus,
-        confirmed_by_uid: e.status === 'Released' ? e.seller_uid : undefined,
+        confirmed_by_uid: e.status === 'Released' ? (isSellPool ? 'ADMIN' : e.seller_uid) : undefined,
         obligationStatus: e.obligation_status,
         isUnfulfilled: isUnfulfilledExc,
         evidence_link: e.payment_proof,
         notes: e.notes,
-        summary: `${e.points_requested} pts ↔ ${e.cash_amount} ${e.currency}`,
+        summary: summaryText,
         created_at: e.created_at,
       });
     }
@@ -1401,14 +1429,14 @@ export function buildUidUnifiedTransactions(
         amount: e.points_requested,
         direction: e.status === 'Released' ? '+' : 'Escrow',
         status: e.status,
-        payment_model: `${e.cash_amount} ${e.currency}`,
+        payment_model: paymentModelText,
         confirmation_status: confStatus,
-        confirmed_by_uid: e.status === 'Released' ? e.seller_uid : undefined,
+        confirmed_by_uid: e.status === 'Released' ? (isBuyPool ? 'ADMIN' : e.seller_uid) : undefined,
         obligationStatus: e.obligation_status,
         isUnfulfilled: isUnfulfilledExc,
         evidence_link: e.payment_proof,
         notes: e.notes,
-        summary: `${e.points_requested} pts ↔ ${e.cash_amount} ${e.currency}`,
+        summary: summaryText,
         created_at: e.created_at,
       });
     }
@@ -1785,7 +1813,28 @@ export function buildAllUnifiedTransactions(
 
   for (const e of data.pointExchanges) {
     const rcp = resolveReceiptNumber(e.receipt_number, e.exchange_code);
+    const mode = e.exchange_mode || 'P2P_SWAP';
+    const isBuyPool = mode === 'BUY_FROM_POOL';
+    const isSellPool = mode === 'SELL_TO_POOL';
     const isUnfulfilledExc = e.status === 'Escrow Locked' || e.status === 'Proof Submitted';
+    const usdEq = round2(Number(e.usd_amount) || (isBuyPool ? e.points_requested * 10 : 0));
+    const confStatus = isBuyPool
+      ? e.status === 'Released'
+        ? 'Cash Deposit Confirmed by Admin · Karam Issued'
+        : e.status === 'Proof Submitted'
+          ? 'Deposit Proof Submitted · Awaiting Admin Release'
+          : e.status
+      : isSellPool
+        ? e.status === 'Released'
+          ? 'Cash Payout Confirmed by Admin · Karam Redeemed'
+          : isUnfulfilledExc
+            ? 'Karam Locked · Awaiting Reserve Pool Payout'
+            : e.status
+        : e.status === 'Released'
+          ? `Cash Confirmed by Point Seller (${e.seller_uid})`
+          : e.status === 'Proof Submitted'
+            ? 'Proof Submitted · Awaiting Seller Confirmation'
+            : e.status;
     rows.push({
       id: `all_exc_${e.id}`,
       rawId: e.id,
@@ -1793,26 +1842,29 @@ export function buildAllUnifiedTransactions(
       receipt_number: rcp,
       code: e.exchange_code,
       category: 'Exchange',
-      role: 'Issuer / Sender',
+      role: isBuyPool ? 'Receiver / Counterparty' : 'Issuer / Sender',
       issuerUid: e.seller_uid,
       receiverUid: e.buyer_uid || 'OPEN',
-      counterpartyUid: e.buyer_uid || 'OPEN',
+      counterpartyUid: isBuyPool ? e.buyer_uid || 'POOL' : e.buyer_uid || 'OPEN',
       amount: e.points_requested,
-      direction: e.status === 'Released' ? '+' : 'Escrow',
+      direction: e.status === 'Released' ? (isSellPool ? '-' : '+') : 'Escrow',
       status: e.status,
-      payment_model: `${e.cash_amount} ${e.currency}`,
-      confirmation_status:
-        e.status === 'Released'
-          ? `Cash Confirmed by Point Seller (${e.seller_uid})`
-          : e.status === 'Proof Submitted'
-            ? 'Proof Submitted · Awaiting Seller Confirmation'
-            : e.status,
-      confirmed_by_uid: e.status === 'Released' ? e.seller_uid : undefined,
+      payment_model: isBuyPool
+        ? `Pool Buy-In @ $${e.pool_rate_usd ?? 10}/KRM (${e.cash_amount} ${e.currency})`
+        : isSellPool
+          ? `Pool Cash-Out @ $${e.pool_rate_usd ?? 0}/KRM (${e.cash_amount} ${e.currency})`
+          : `${e.cash_amount} ${e.currency}`,
+      confirmation_status: confStatus,
+      confirmed_by_uid: e.status === 'Released' ? (isBuyPool || isSellPool ? 'ADMIN' : e.seller_uid) : undefined,
       obligationStatus: e.obligation_status,
       isUnfulfilled: isUnfulfilledExc,
       evidence_link: e.payment_proof,
       notes: e.notes,
-      summary: `${e.points_requested} pts ↔ ${e.cash_amount} ${e.currency}`,
+      summary: isBuyPool
+        ? `Pool Buy-In: +${e.points_requested} KRM ($${usdEq} USD · ${e.cash_amount} ${e.currency})`
+        : isSellPool
+          ? `Pool Cash-Out: ${e.points_requested} KRM → $${usdEq} USD (${e.cash_amount} ${e.currency})`
+          : `${e.points_requested} KRM ↔ ${e.cash_amount} ${e.currency}`,
       created_at: e.created_at,
     });
   }
@@ -1960,6 +2012,174 @@ export function getPendingRecognitionUids(
       .map((v) => normUid(v.target_uid))
   );
   return getDealtCounterpartyUids(me, data).filter((uid) => !recognized.has(uid));
+}
+
+export const DEFAULT_CURRENCY_RATES_PER_USD: Record<string, number> = {
+  USD: 1,
+  EUR: 0.92,
+  GBP: 0.79,
+  JOD: 0.709,
+  SAR: 3.75,
+  AED: 3.6725,
+  EGP: 49.5,
+};
+
+export function getAlignedCurrencyRates(
+  config?: Partial<SystemConfigState>
+): Record<string, number> {
+  const custom = config?.currency_rates_per_usd || {};
+  const merged: Record<string, number> = { ...DEFAULT_CURRENCY_RATES_PER_USD };
+  for (const [cur, val] of Object.entries(custom)) {
+    const n = Number(val);
+    if (cur.trim() && Number.isFinite(n) && n > 0) {
+      merged[cur.trim().toUpperCase()] = n;
+    }
+  }
+  merged.USD = 1;
+  return merged;
+}
+
+export function convertUsdToCurrency(
+  usdAmount: number,
+  currency: string,
+  config?: Partial<SystemConfigState>
+): number {
+  const rates = getAlignedCurrencyRates(config);
+  const rate = rates[(currency || 'USD').toUpperCase()] ?? 1;
+  return round2((Number(usdAmount) || 0) * rate);
+}
+
+export function karamToUsd(
+  karam: number,
+  config?: Partial<SystemConfigState>
+): number {
+  const peg = Math.max(0.01, Number(config?.karam_usd_peg) || 10);
+  return round2((Number(karam) || 0) * peg);
+}
+
+export function computePoolLiquidityMetrics(
+  profiles: AliradaProfile[],
+  metricsMap: Record<string, LedgerMetrics>,
+  pointExchanges: PointExchange[],
+  config: Partial<SystemConfigState>
+): PoolLiquidityMetrics {
+  const karamUsdPeg = Math.max(0.01, Number(config.karam_usd_peg) || 10);
+  const seedReserveUsd = Math.max(0, Number(config.reserve_pool_seed_usd) || 0);
+  const currencyRates = getAlignedCurrencyRates(config);
+
+  const poolInflowUsd = round2(
+    pointExchanges
+      .filter((e) => e.exchange_mode === 'BUY_FROM_POOL' && e.status === 'Released')
+      .reduce(
+        (acc, e) =>
+          acc + (Number(e.usd_amount) || round2((Number(e.points_requested) || 0) * karamUsdPeg)),
+        0
+      )
+  );
+
+  const poolOutflowUsd = round2(
+    pointExchanges
+      .filter((e) => e.exchange_mode === 'SELL_TO_POOL' && e.status === 'Released')
+      .reduce((acc, e) => acc + (Number(e.usd_amount) || 0), 0)
+  );
+
+  const pendingCashOutCommittedUsd = round2(
+    pointExchanges
+      .filter(
+        (e) =>
+          e.exchange_mode === 'SELL_TO_POOL' &&
+          (e.status === 'Escrow Locked' || e.status === 'Proof Submitted')
+      )
+      .reduce((acc, e) => acc + (Number(e.usd_amount) || 0), 0)
+  );
+
+  const reservePoolUsd = round2(Math.max(0, seedReserveUsd + poolInflowUsd - poolOutflowUsd));
+  const availablePoolUsd = round2(Math.max(0, reservePoolUsd - pendingCashOutCommittedUsd));
+
+  const totalActivePositiveKaram = round2(
+    profiles
+      .filter((p) => p.user_status !== 'Blocked' && p.user_status !== 'Frozen')
+      .reduce((acc, p) => acc + Math.max(0, Number(metricsMap[p.universal_id]?.balance) || 0), 0)
+  );
+
+  const rawBackingUsdPerKaram =
+    totalActivePositiveKaram > 0
+      ? Number((reservePoolUsd / totalActivePositiveKaram).toFixed(4))
+      : 0;
+  const cashOutRateUsd =
+    totalActivePositiveKaram > 0
+      ? Number(Math.min(karamUsdPeg, rawBackingUsdPerKaram).toFixed(4))
+      : 0;
+  const pegRatioPct = round2(Math.min(100, (cashOutRateUsd / karamUsdPeg) * 100));
+
+  return {
+    karamUsdPeg,
+    buyRateUsd: karamUsdPeg,
+    poolInflowUsd,
+    poolOutflowUsd,
+    seedReserveUsd,
+    reservePoolUsd,
+    pendingCashOutCommittedUsd,
+    availablePoolUsd,
+    totalActivePositiveKaram,
+    rawBackingUsdPerKaram,
+    cashOutRateUsd,
+    pegRatioPct,
+    currencyRates,
+  };
+}
+
+export function computeUserObligationBoundary(
+  uid: string,
+  orders: Order[],
+  transactionRefs: TransactionRef[],
+  config: Partial<SystemConfigState>
+): ObligationBoundaryStatus {
+  const uidNorm = normUid(uid);
+  const dailyMaxHours = Math.max(1, Number(config.obligation_daily_max_hours) || 4);
+  const dailyMaxHardship = Math.max(1, Number(config.obligation_daily_max_hardship) || 4);
+  const dailyCapKaram = round2(dailyMaxHours * dailyMaxHardship);
+  const cycleDays = 30;
+  const cycleCapKaram = round2(dailyCapKaram * cycleDays);
+
+  const recurringOrders = orders.filter(
+    (o) =>
+      normUid(o.buyer_uid) === uidNorm &&
+      (o.payment_model === 'Monthly Installment' || o.payment_model === 'Monthly Subscription') &&
+      o.order_status !== 'Cancelled' &&
+      o.order_status !== 'Rejected' &&
+      o.order_status !== 'Completed' &&
+      o.delivery_status !== 'Cancelled' &&
+      o.delivery_status !== 'Rejected'
+  );
+  const recurringRefs = transactionRefs.filter(
+    (r) =>
+      normUid(r.issuer_uid) === uidNorm &&
+      r.ref_type === 'P2P' &&
+      r.status === 'Pending' &&
+      !r.is_deactivated &&
+      (r.payment_model === 'Monthly Installment' || r.payment_model === 'Monthly Subscription')
+  );
+
+  const activeRecurringKaram = round2(
+    recurringOrders.reduce((acc, o) => acc + (Number(o.total_points) || 0), 0) +
+      recurringRefs.reduce((acc, r) => acc + (Number(r.points_amount) || 0), 0)
+  );
+  const remainingRecurringKaram = round2(Math.max(0, cycleCapKaram - activeRecurringKaram));
+  const utilizationPct =
+    cycleCapKaram > 0 ? round2(Math.min(100, (activeRecurringKaram / cycleCapKaram) * 100)) : 0;
+
+  return {
+    dailyMaxHours,
+    dailyMaxHardship,
+    dailyCapKaram,
+    cycleDays,
+    cycleCapKaram,
+    activeRecurringKaram,
+    remainingRecurringKaram,
+    utilizationPct,
+    activeRecurringCount: recurringOrders.length + recurringRefs.length,
+  };
 }
 
 export async function sha256Hex(input: string): Promise<string> {

@@ -182,7 +182,7 @@ export const ServiceLedgerView: React.FC = () => {
             >
               {currentProfile.universal_id}
             </button>{' '}
-            · Earned: +{myMetrics?.total_earned ?? 0} pts · Deducted: -{myMetrics?.total_deductions ?? 0} pts · Balance: {myMetrics?.balance ?? 0} pts · Daily Hours on {loggedDate}: {myTodayHours}h / {systemConfig.daily_max_hours}h
+            · Earned: +{myMetrics?.total_earned ?? 0} KRM · Deducted: -{myMetrics?.total_deductions ?? 0} KRM · Balance: {myMetrics?.balance ?? 0} KRM · Daily Hours on {loggedDate}: {myTodayHours}h / {systemConfig.daily_max_hours}h
           </p>
         </div>
 
@@ -253,7 +253,7 @@ export const ServiceLedgerView: React.FC = () => {
                     </span>
                     <span>{log.service_type}</span>
                     <span className="text-stone-500">
-                      ({log.hours}h × H{log.hardship} = +{log.final_score} pts)
+                      ({log.hours}h × H{log.hardship} = +{log.final_score} KRM · ${((log.final_score || 0) * (systemConfig.karam_usd_peg || 10)).toFixed(2)} USD)
                     </span>
                   </p>
                   <div className="flex items-center gap-2 text-stone-500 dark:text-stone-400 flex-wrap">
@@ -459,17 +459,20 @@ export const ServiceLedgerView: React.FC = () => {
           <div className="lg:col-span-5 flex flex-col justify-between gap-4 border-t lg:border-t-0 lg:border-s border-stone-200 dark:border-stone-800 pt-4 lg:pt-0 lg:ps-6">
             <div className="space-y-4">
               <p className="text-xs font-semibold text-stone-500 dark:text-stone-400">
-                Live Score Calculation
+                Karam Effort Calculator
               </p>
               <div className="p-4 rounded-xl bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-2">
                 <p className="text-xs text-stone-500 dark:text-stone-400">
-                  Formula: Hours × Hardship
+                  1 Karam = 1 hour × Hardship = ${(systemConfig.karam_usd_peg || 10).toFixed(2)} USD
                 </p>
                 <p className="text-3xl font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
-                  +{liveScorePreview} pts
+                  +{liveScorePreview} KRM
+                </p>
+                <p className="text-xs font-mono-tabular text-emerald-700 dark:text-emerald-400 font-semibold">
+                  ≈ ${(liveScorePreview * (systemConfig.karam_usd_peg || 10)).toFixed(2)} USD Peg Value
                 </p>
                 <p className="text-xs font-mono-tabular text-stone-600 dark:text-stone-300">
-                  {hours || 0} hours × Level {hardship}
+                  {hours || 0} hours × Level {hardship} · Obligation Cap: {systemConfig.obligation_daily_max_hours || 4}h × H{systemConfig.obligation_daily_max_hardship || 4} = {(systemConfig.obligation_daily_max_hours || 4) * (systemConfig.obligation_daily_max_hardship || 4)} KRM/day
                 </p>
               </div>
 
@@ -538,7 +541,7 @@ export const ServiceLedgerView: React.FC = () => {
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
-                  Deducted Score (pts)
+                  Deducted Karam (KRM)
                 </label>
                 <input
                   type="number"

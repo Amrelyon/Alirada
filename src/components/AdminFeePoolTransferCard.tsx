@@ -90,7 +90,7 @@ export const AdminFeePoolTransferCard: React.FC = () => {
     if (totalComputedPts > systemConfig.total_micro_fees_collected + 0.001) {
       pushToast(
         'error',
-        `Cannot transfer ${totalComputedPts} pts: collected fee pool has ${systemConfig.total_micro_fees_collected.toFixed(2)} pts.`
+        `Cannot transfer ${totalComputedPts} KRM: collected fee pool has ${systemConfig.total_micro_fees_collected.toFixed(2)} KRM.`
       );
       return;
     }
@@ -135,7 +135,7 @@ export const AdminFeePoolTransferCard: React.FC = () => {
         <div className="px-3.5 py-2 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 shrink-0">
           <p className="text-[11px] text-stone-500 dark:text-stone-400">Available Collected Pool</p>
           <p className="text-lg font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
-            {systemConfig.total_micro_fees_collected.toFixed(2)} pts
+            {systemConfig.total_micro_fees_collected.toFixed(2)} KRM
           </p>
         </div>
       </div>
@@ -187,7 +187,7 @@ export const AdminFeePoolTransferCard: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-end p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
               <div>
                 <label className="block font-medium mb-1">
-                  Added Fee Pool Amount to Divide (pts)
+                  Added Fee Pool Amount to Divide (KRM)
                 </label>
                 <input
                   type="number"
@@ -206,7 +206,7 @@ export const AdminFeePoolTransferCard: React.FC = () => {
                   }
                   className="px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 font-medium hover:bg-stone-100 dark:hover:bg-stone-800"
                 >
-                  Use Full Pool ({systemConfig.total_micro_fees_collected.toFixed(2)} pts)
+                  Use Full Pool ({systemConfig.total_micro_fees_collected.toFixed(2)} KRM)
                 </button>
                 <button
                   type="button"
@@ -279,7 +279,7 @@ export const AdminFeePoolTransferCard: React.FC = () => {
                         className="w-20 px-2 py-1.5 font-mono-tabular rounded border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
                       />
                       <span className="font-mono-tabular text-[11px] text-stone-500 whitespace-nowrap">
-                        % = {rowPts} pts
+                        % = {rowPts} KRM
                       </span>
                     </div>
                   ) : (
@@ -354,12 +354,12 @@ export const AdminFeePoolTransferCard: React.FC = () => {
           <div className="flex items-center justify-between flex-wrap gap-2 text-xs font-mono-tabular pt-1">
             <span className="text-stone-600 dark:text-stone-300">
               Total Allocation:{' '}
-              <strong className="text-stone-900 dark:text-stone-100">{totalComputedPts} pts</strong>
-              {distMode === 'percentage' ? ` (${totalPct}% of ${poolPoints} pts)` : ''}
+              <strong className="text-stone-900 dark:text-stone-100">{totalComputedPts} KRM</strong>
+              {distMode === 'percentage' ? ` (${totalPct}% of ${poolPoints} KRM)` : ''}
             </span>
             {totalComputedPts > systemConfig.total_micro_fees_collected + 0.001 && (
               <span className="text-rose-600 dark:text-rose-400 font-semibold">
-                Exceeds available pool ({systemConfig.total_micro_fees_collected.toFixed(2)} pts)
+                Exceeds available pool ({systemConfig.total_micro_fees_collected.toFixed(2)} KRM)
               </span>
             )}
           </div>
@@ -404,9 +404,9 @@ export const AdminFeePoolTransferCard: React.FC = () => {
                     </div>
                     <p className="font-mono-tabular text-stone-500 dark:text-stone-400">
                       {b.distribution_mode === 'percentage'
-                        ? `% Mode (${b.pool_points || sum} pts pool)`
-                        : 'Specified Pts'}{' '}
-                      · {sum} pts · {b.recipients.length} account(s) · Sent {b.send_count}×
+                        ? `% Mode (${b.pool_points || sum} KRM pool)`
+                        : 'Specified KRM'}{' '}
+                      · {sum} KRM · {b.recipients.length} account(s) · Sent {b.send_count}×
                     </p>
                     <div className="flex items-center gap-2 flex-wrap">
                       <button

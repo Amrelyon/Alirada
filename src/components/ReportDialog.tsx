@@ -53,7 +53,7 @@ export const ReportDialog: React.FC = () => {
       return {
         reportedUid: log?.provider_uid || '',
         snapshot: log
-          ? `${log.log_number}: Provider ${log.provider_uid} → Recipient ${log.recipient_uid} · ${log.service_type} (${log.hours}h × H${log.hardship} = +${log.final_score} pts) · Date ${log.logged_date}`
+          ? `${log.log_number}: Provider ${log.provider_uid} → Recipient ${log.recipient_uid} · ${log.service_type} (${log.hours}h × H${log.hardship} = +${log.final_score} KRM) · Date ${log.logged_date}`
           : `Service Log: ${id}`,
       };
     }
@@ -62,7 +62,7 @@ export const ReportDialog: React.FC = () => {
       return {
         reportedUid: lst?.owner_uid || '',
         snapshot: lst
-          ? `${lst.listing_code}: "${lst.title}" (${lst.listing_type}, ${lst.price_points} pts ${lst.payment_model}) · Owner ${lst.owner_uid}`
+          ? `${lst.listing_code}: "${lst.title}" (${lst.listing_type}, ${lst.price_points} KRM ${lst.payment_model}) · Owner ${lst.owner_uid}`
           : `Listing: ${id}`,
       };
     }
@@ -71,7 +71,7 @@ export const ReportDialog: React.FC = () => {
       return {
         reportedUid: ord?.seller_uid || ord?.buyer_uid || '',
         snapshot: ord
-          ? `${ord.order_number}: Buyer ${ord.buyer_uid} → Seller ${ord.seller_uid} · ${ord.listing_code} × ${ord.quantity} (${ord.total_points} pts) · ${ord.order_status}/${ord.delivery_status}`
+          ? `${ord.order_number}: Buyer ${ord.buyer_uid} → Seller ${ord.seller_uid} · ${ord.listing_code} × ${ord.quantity} (${ord.total_points} KRM) · ${ord.order_status}/${ord.delivery_status}`
           : `Order: ${id}`,
       };
     }

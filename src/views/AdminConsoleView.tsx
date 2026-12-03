@@ -29,7 +29,11 @@ import {
   XCircle,
 } from 'lucide-react';
 import { ROOT_ADMIN_EMAIL, useAlirada } from '../context/AliradaContext';
-import { computeAllRecognitionFraudAlerts, resolveReceiptNumber } from '../lib/ledgerMath';
+import {
+  computeAllRecognitionFraudAlerts,
+  getAlignedCurrencyRates,
+  resolveReceiptNumber,
+} from '../lib/ledgerMath';
 import { normalizeMediaImageUrl, sanitizeExternalLink } from '../lib/mediaUtils';
 import { AdminFeePoolTransferCard } from '../components/AdminFeePoolTransferCard';
 import { AdminProjectStandardsCard } from '../components/AdminProjectStandardsCard';
@@ -68,6 +72,7 @@ export const AdminConsoleView: React.FC = () => {
     paymentWidgets,
     widgetTargetConfigs,
     systemConfig,
+    poolMetrics,
     updateSystemConfig,
     applyAdminDiscipline,
     sendVideoCallInvite,
@@ -106,6 +111,15 @@ export const AdminConsoleView: React.FC = () => {
   const [warnHrs, setWarnHrs] = useState(systemConfig.daily_warn_hours);
   const [maxHrs, setMaxHrs] = useState(systemConfig.daily_max_hours);
   const [microFee, setMicroFee] = useState(systemConfig.daily_micro_fee);
+  const [karamPeg, setKaramPeg] = useState(systemConfig.karam_usd_peg ?? 10);
+  const [obMaxHrs, setObMaxHrs] = useState(systemConfig.obligation_daily_max_hours ?? 4);
+  const [obMaxHardship, setObMaxHardship] = useState(
+    systemConfig.obligation_daily_max_hardship ?? 4
+  );
+  const [reserveSeedUsd, setReserveSeedUsd] = useState(systemConfig.reserve_pool_seed_usd ?? 0);
+  const [fxRates, setFxRates] = useState<Record<string, number>>(() =>
+    getAlignedCurrencyRates(systemConfig)
+  );
   const [videoUrl, setVideoUrl] = useState(systemConfig.intro_video_url);
   const [newCategory, setNewCategory] = useState('');
   const [newCustomService, setNewCustomService] = useState('');
@@ -226,6 +240,11 @@ export const AdminConsoleView: React.FC = () => {
     setWarnHrs(systemConfig.daily_warn_hours);
     setMaxHrs(systemConfig.daily_max_hours);
     setMicroFee(systemConfig.daily_micro_fee);
+    setKaramPeg(systemConfig.karam_usd_peg ?? 10);
+    setObMaxHrs(systemConfig.obligation_daily_max_hours ?? 4);
+    setObMaxHardship(systemConfig.obligation_daily_max_hardship ?? 4);
+    setReserveSeedUsd(systemConfig.reserve_pool_seed_usd ?? 0);
+    setFxRates(getAlignedCurrencyRates(systemConfig));
     setVideoUrl(systemConfig.intro_video_url);
   }, [systemConfig]);
 
@@ -324,11 +343,24 @@ export const AdminConsoleView: React.FC = () => {
 
   const handleSaveEconomy = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanRates: Record<string, number> = { USD: 1 };
+    for (const [k, v] of Object.entries(fxRates)) {
+      const code = k.trim().toUpperCase();
+      const num = Number(v);
+      if (code && code !== 'USD' && Number.isFinite(num) && num > 0) {
+        cleanRates[code] = num;
+      }
+    }
     await updateSystemConfig({
       negative_points_floor: Number(floor),
       daily_warn_hours: Number(warnHrs),
       daily_max_hours: Number(maxHrs),
       daily_micro_fee: Number(microFee),
+      karam_usd_peg: Math.max(0.01, Number(karamPeg) || 10),
+      obligation_daily_max_hours: Math.max(1, Number(obMaxHrs) || 4),
+      obligation_daily_max_hardship: Math.max(1, Number(obMaxHardship) || 4),
+      reserve_pool_seed_usd: Math.max(0, Number(reserveSeedUsd) || 0),
+      currency_rates_per_usd: cleanRates,
       intro_video_url: videoUrl.trim(),
     });
   };
@@ -652,6 +684,96 @@ export const AdminConsoleView: React.FC = () => {
             </div>
           </div>
 
+          {/* Karam ($10 USD Peg), Reserve Pool Seed & Obligation Boundary */}
+          <div className="pt-3 border-t border-stone-200 dark:border-stone-800 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-semibold text-stone-900 dark:text-stone-100">
+                Karam Currency Anchor &amp; Obligation Boundary
+              </p>
+              <span className="font-mono-tabular text-[11px] text-[#B88B1E] dark:text-[#D4AF37]">
+                Recurring Limit: {Math.max(1, Number(obMaxHrs) || 4) * Math.max(1, Number(obMaxHardship) || 4)} KRM/day (
+                {Math.max(1, Number(obMaxHrs) || 4) * Math.max(1, Number(obMaxHardship) || 4) * 30} KRM/cycle)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="block font-medium mb-1">1 KRM Peg ($ USD)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min={0.01}
+                  value={karamPeg}
+                  onChange={(e) => setKaramPeg(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Oblig. Max Hrs/Day</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  value={obMaxHrs}
+                  onChange={(e) => setObMaxHrs(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Oblig. Max Hardship</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={obMaxHardship}
+                  onChange={(e) => setObMaxHardship(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Seed Pool ($ USD)</label>
+                <input
+                  type="number"
+                  step="1"
+                  min={0}
+                  value={reserveSeedUsd}
+                  onChange={(e) => setReserveSeedUsd(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                Aligned World Currency Rates per $1.00 USD (1 KRM = ${Number(karamPeg || 10).toFixed(2)} USD × rate):
+              </p>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                {Object.keys(fxRates)
+                  .filter((c) => c !== 'USD')
+                  .map((cur) => (
+                    <div key={cur}>
+                      <label className="block text-[10px] font-mono-tabular text-stone-500 mb-0.5">
+                        {cur} / USD
+                      </label>
+                      <input
+                        type="number"
+                        step="0.001"
+                        min={0.001}
+                        value={fxRates[cur] ?? 1}
+                        onChange={(e) =>
+                          setFxRates((prev) => ({
+                            ...prev,
+                            [cur]: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full px-2 py-1.5 text-xs font-mono-tabular rounded border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                      />
+                    </div>
+                  ))}
+              </div>
+            </div>
+          </div>
+
           <div>
             <label className="block font-medium mb-1">Front-Page Intro Video URL (YouTube / Vimeo / Drive)</label>
             <input
@@ -675,7 +797,7 @@ export const AdminConsoleView: React.FC = () => {
               className="px-4 py-2 text-xs font-medium rounded-lg border border-stone-300 dark:border-stone-700 inline-flex items-center gap-1.5"
             >
               <Coins className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
-              Run Daily Micro-Fee ({systemConfig.total_micro_fees_collected} pts total)
+              Run Daily Micro-Fee ({systemConfig.total_micro_fees_collected} KRM total)
             </button>
           </div>
         </form>
@@ -801,7 +923,7 @@ export const AdminConsoleView: React.FC = () => {
                   min={0}
                   value={discPoints}
                   onChange={(e) => setDiscPoints(Number(e.target.value))}
-                  placeholder="Penalty pts"
+                  placeholder="Penalty KRM"
                   className="px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
                 />
                 <input
@@ -878,6 +1000,68 @@ export const AdminConsoleView: React.FC = () => {
 
           {/* Collected Platform Fees Pool Batch Transfer (Single / Multi Account · % or Points · Save Templates) */}
           <AdminFeePoolTransferCard />
+
+          {/* Reserve Pool Liquidity & Karam Backing Monitor */}
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-4 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
+                  <Coins className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                  Karam (KRM) Reserve Liquidity Pool &amp; Anchor Monitor
+                </h2>
+                <p className="text-stone-500 dark:text-stone-400">
+                  Buy-In Fixed: ${poolMetrics.buyRateUsd.toFixed(2)} USD / KRM · Cash-Out Rate = min($
+                  {poolMetrics.karamUsdPeg.toFixed(2)}, Reserve Pool ÷ Active Positive KRM).
+                </p>
+              </div>
+              <span className="font-mono-tabular text-[11px] px-2.5 py-1 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-semibold self-start">
+                Peg Backing: {poolMetrics.pegRatioPct.toFixed(1)}%
+              </span>
+            </div>
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
+                <p className="text-stone-500 dark:text-stone-400">Total Reserve Pool</p>
+                <p className="text-base font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
+                  ${poolMetrics.reservePoolUsd.toLocaleString('en-US', { minimumFractionDigits: 2 })} USD
+                </p>
+                <p className="text-[11px] font-mono-tabular text-stone-500">
+                  Available: ${poolMetrics.availablePoolUsd.toFixed(2)} · Committed: $
+                  {poolMetrics.pendingCashOutCommittedUsd.toFixed(2)}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
+                <p className="text-stone-500 dark:text-stone-400">Active Positive Supply</p>
+                <p className="text-base font-mono-tabular font-bold text-stone-900 dark:text-stone-100">
+                  {poolMetrics.totalActivePositiveKaram.toLocaleString('en-US', {
+                    maximumFractionDigits: 2,
+                  })}{' '}
+                  KRM
+                </p>
+                <p className="text-[11px] font-mono-tabular text-stone-500">
+                  Inflow +${poolMetrics.poolInflowUsd.toFixed(0)} · Outflow -$
+                  {poolMetrics.poolOutflowUsd.toFixed(0)}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
+                <p className="text-stone-500 dark:text-stone-400">Dynamic Cash-Out Rate</p>
+                <p className="text-base font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
+                  ${poolMetrics.cashOutRateUsd.toFixed(4)} USD / KRM
+                </p>
+                <p className="text-[11px] font-mono-tabular text-stone-500">
+                  Raw Pool/KRM: ${poolMetrics.rawBackingUsdPerKaram.toFixed(4)}
+                </p>
+              </div>
+              <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
+                <p className="text-stone-500 dark:text-stone-400">Aligned 1 KRM FX Grid</p>
+                <p className="text-[11px] font-mono-tabular text-stone-700 dark:text-stone-200 leading-relaxed">
+                  {Object.entries(poolMetrics.currencyRates)
+                    .map(([cur, rate]) => `${cur} ${(rate * poolMetrics.karamUsdPeg).toFixed(2)}`)
+                    .join(' · ')}
+                </p>
+              </div>
+            </div>
+          </div>
 
           {/* 1. Pending Obligations, Unfulfilled Payments & Orphaned listing_id Resolution Queue */}
           <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4 text-xs">
@@ -958,7 +1142,7 @@ export const AdminConsoleView: React.FC = () => {
                           </span>
                           <span className="text-stone-500">({o.order_number})</span>
                           <span className="font-semibold text-[#B88B1E] dark:text-[#D4AF37]">
-                            {o.total_points} pts
+                            {o.total_points} KRM
                           </span>
                           <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-700 dark:text-amber-300 text-[10px]">
                             listing_id: {o.listing_id}
@@ -1113,7 +1297,7 @@ export const AdminConsoleView: React.FC = () => {
                     >
                       <div className="space-y-0.5">
                         <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                          {ref.ref_type} · {rcp} ({ref.ref_code}) · {ref.points_amount} pts ·{' '}
+                          {ref.ref_type} · {rcp} ({ref.ref_code}) · {ref.points_amount} KRM ·{' '}
                           <span className="text-amber-700 dark:text-amber-400">{ref.status}</span>
                         </p>
                         <p className="text-[11px] text-stone-500 dark:text-stone-400">
@@ -1149,10 +1333,22 @@ export const AdminConsoleView: React.FC = () => {
                   );
                 })}
 
-              {/* Open Point Exchanges */}
+              {/* Open Pool & Point Exchanges */}
               {(obligationFilter === 'ALL' || obligationFilter === 'EXCHANGES') &&
                 obligationDesk.openExchanges.map((exc) => {
                   const rcp = resolveReceiptNumber(exc.receipt_number, exc.exchange_code);
+                  const modeLabel =
+                    exc.exchange_mode === 'BUY_FROM_POOL'
+                      ? 'POOL BUY-IN'
+                      : exc.exchange_mode === 'SELL_TO_POOL'
+                        ? 'POOL CASH-OUT'
+                        : 'P2P SWAP';
+                  const fulfillLabel =
+                    exc.exchange_mode === 'BUY_FROM_POOL'
+                      ? 'Verify Cash Deposit & Issue KRM'
+                      : exc.exchange_mode === 'SELL_TO_POOL'
+                        ? 'Confirm Cash Payout & Redeem'
+                        : 'Release Escrow';
                   return (
                     <div
                       key={`adm_exc_${exc.id}`}
@@ -1160,11 +1356,13 @@ export const AdminConsoleView: React.FC = () => {
                     >
                       <div className="space-y-0.5">
                         <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                          SWAP · {rcp} ({exc.exchange_code}) · {exc.points_requested} pts ↔{' '}
-                          {exc.cash_amount} {exc.currency} · {exc.status}
+                          {modeLabel} · {rcp} ({exc.exchange_code}) · {exc.points_requested} KRM ↔{' '}
+                          {exc.cash_amount} {exc.currency}
+                          {exc.usd_amount ? ` ($${exc.usd_amount} USD)` : ''} · {exc.status}
                         </p>
                         <p className="text-[11px] text-stone-500 dark:text-stone-400">
                           Seller: {exc.seller_uid} · Buyer: {exc.buyer_uid || 'Open Order'}
+                          {exc.payment_proof ? ` · Proof: ${exc.payment_proof}` : ''}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1175,12 +1373,16 @@ export const AdminConsoleView: React.FC = () => {
                               'point_exchange',
                               exc.id,
                               'FULFILL',
-                              'Admin released escrowed points'
+                              exc.exchange_mode === 'BUY_FROM_POOL'
+                                ? 'Admin verified Reserve Pool deposit & issued KRM'
+                                : exc.exchange_mode === 'SELL_TO_POOL'
+                                  ? 'Admin confirmed cash-out payout from Reserve Pool'
+                                  : 'Admin released escrowed KRM'
                             )
                           }
                           className="px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700"
                         >
-                          Release Escrow
+                          {fulfillLabel}
                         </button>
                         <button
                           type="button"
@@ -1189,7 +1391,7 @@ export const AdminConsoleView: React.FC = () => {
                               'point_exchange',
                               exc.id,
                               'CANCEL_AND_UNLOCK',
-                              'Admin cancelled swap & unlocked'
+                              'Admin cancelled exchange & unlocked'
                             )
                           }
                           className="px-2.5 py-1 rounded border border-rose-500/40 text-rose-700 dark:text-rose-400 hover:bg-rose-500/10"
@@ -1212,7 +1414,7 @@ export const AdminConsoleView: React.FC = () => {
                     >
                       <div className="space-y-0.5">
                         <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                          SERVICE · {rcp} · {srv.final_score} pts · Pending Confirmation
+                          SERVICE · {rcp} · {srv.final_score} KRM · Pending Confirmation
                         </p>
                         <p className="text-[11px] text-stone-500 dark:text-stone-400">
                           Provider: {srv.provider_uid} → Recipient: {srv.recipient_uid} ·{' '}
@@ -1264,7 +1466,7 @@ export const AdminConsoleView: React.FC = () => {
                     >
                       <div className="space-y-0.5">
                         <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                          INVESTMENT · {rcp} ({inv.investment_code}) · {inv.invested_points} pts ·{' '}
+                          INVESTMENT · {rcp} ({inv.investment_code}) · {inv.invested_points} KRM ·{' '}
                           listing_id: {inv.listing_id}
                         </p>
                         <p className="text-[11px] text-stone-500 dark:text-stone-400">
@@ -1388,7 +1590,7 @@ export const AdminConsoleView: React.FC = () => {
                         </p>
                         <p className="text-[11px] font-mono-tabular text-stone-500">
                           Status: {lst.is_deactivated ? 'Deactivated' : lst.availability_status} ·{' '}
-                          {lst.obligation_status} · {lst.price_points} pts
+                          {lst.obligation_status} · {lst.price_points} KRM
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -1599,7 +1801,7 @@ export const AdminConsoleView: React.FC = () => {
                     >
                       <div>
                         <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                          {r.ref_type} · {r.ref_code} ({r.points_amount} pts) · {r.status}
+                          {r.ref_type} · {r.ref_code} ({r.points_amount} KRM) · {r.status}
                         </p>
                         <p className="text-[11px] text-stone-500">
                           Issuer: {r.issuer_uid} → Receiver:{' '}
@@ -1645,22 +1847,52 @@ export const AdminConsoleView: React.FC = () => {
                     >
                       <div>
                         <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                          {e.exchange_code} · {e.points_requested} pts ↔ {e.cash_amount}{' '}
+                          {e.exchange_mode === 'BUY_FROM_POOL'
+                            ? 'POOL BUY-IN'
+                            : e.exchange_mode === 'SELL_TO_POOL'
+                              ? 'POOL CASH-OUT'
+                              : 'P2P SWAP'}{' '}
+                          · {e.exchange_code} · {e.points_requested} KRM ↔ {e.cash_amount}{' '}
                           {e.currency} · {e.status}
                         </p>
                         <p className="text-[11px] text-stone-500">
                           Seller: {e.seller_uid} · Buyer: {e.buyer_uid || 'Open'}
+                          {e.usd_amount ? ` · $${e.usd_amount} USD` : ''}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         {(e.status === 'Escrow Locked' || e.status === 'Proof Submitted') && (
-                          <button
-                            type="button"
-                            onClick={() => deactivatePointExchange(e.id)}
-                            className="px-2.5 py-1 rounded border border-amber-500/40 text-amber-700 dark:text-amber-400"
-                          >
-                            Deactivate Escrow
-                          </button>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                adminResolveObligation(
+                                  'point_exchange',
+                                  e.id,
+                                  'FULFILL',
+                                  e.exchange_mode === 'BUY_FROM_POOL'
+                                    ? 'Admin verified Reserve Pool deposit & issued KRM'
+                                    : e.exchange_mode === 'SELL_TO_POOL'
+                                      ? 'Admin confirmed cash-out payout from Reserve Pool'
+                                      : 'Admin released exchange'
+                                )
+                              }
+                              className="px-2.5 py-1 rounded bg-emerald-600 text-white hover:bg-emerald-700"
+                            >
+                              {e.exchange_mode === 'BUY_FROM_POOL'
+                                ? 'Verify & Issue'
+                                : e.exchange_mode === 'SELL_TO_POOL'
+                                  ? 'Confirm Payout'
+                                  : 'Release'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deactivatePointExchange(e.id)}
+                              className="px-2.5 py-1 rounded border border-amber-500/40 text-amber-700 dark:text-amber-400"
+                            >
+                              Cancel &amp; Unlock
+                            </button>
+                          </>
                         )}
                       </div>
                     </div>
@@ -1831,7 +2063,7 @@ export const AdminConsoleView: React.FC = () => {
                                 }
                                 className="px-2 py-1 rounded border border-amber-500/40 text-amber-700 dark:text-amber-400"
                               >
-                                -25 pts
+                                -25 KRM
                               </button>
                               {p.user_status === 'Active' ? (
                                 <>
@@ -2491,12 +2723,12 @@ export const AdminConsoleView: React.FC = () => {
                                     r.id,
                                     'Actioned',
                                     commentVal,
-                                    'PENALTY (-25 pts)'
+                                    'PENALTY (-25 KRM)'
                                   );
                                 }}
                                 className="px-2.5 py-1 rounded border border-amber-400/60 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 font-medium"
                               >
-                                Penalty 25 pts
+                                Penalty 25 KRM
                               </button>
                               <button
                                 type="button"

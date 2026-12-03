@@ -210,20 +210,20 @@ export const InvestmentAnalyticsChart: React.FC<InvestmentAnalyticsChartProps> =
           <div>
             <p className="text-stone-500 dark:text-stone-400">Invested Capital</p>
             <p className="font-mono-tabular font-semibold text-[#B88B1E] dark:text-[#D4AF37]">
-              {activePoint.invested} pts
+              {activePoint.invested} KRM
             </p>
           </div>
         )}
         <div>
           <p className="text-stone-500 dark:text-stone-400">Total Cost</p>
           <p className="font-mono-tabular font-semibold text-rose-700 dark:text-rose-400">
-            {activePoint.cost} pts
+            {activePoint.cost} KRM
           </p>
         </div>
         <div>
           <p className="text-stone-500 dark:text-stone-400">Total Income</p>
           <p className="font-mono-tabular font-semibold text-emerald-700 dark:text-emerald-400">
-            {activePoint.income} pts
+            {activePoint.income} KRM
           </p>
         </div>
         <div>
@@ -235,7 +235,7 @@ export const InvestmentAnalyticsChart: React.FC<InvestmentAnalyticsChartProps> =
                 : 'text-rose-700 dark:text-rose-400'
             }`}
           >
-            {activePoint.net >= 0 ? `+${activePoint.net}` : activePoint.net} pts
+            {activePoint.net >= 0 ? `+${activePoint.net}` : activePoint.net} KRM
           </p>
         </div>
       </div>

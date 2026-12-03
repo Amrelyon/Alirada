@@ -17,7 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaContext';
-import { computeListingDemandCount, resolveReceiptNumber } from '../lib/ledgerMath';
+import { computeListingDemandCount, karamToUsd, resolveReceiptNumber } from '../lib/ledgerMath';
 import { getEmbeddableVideoUrl, normalizeMediaImageUrl } from '../lib/mediaUtils';
 import { Listing, Order, PaymentModel } from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
@@ -26,6 +26,7 @@ export const MarketplaceView: React.FC = () => {
   const {
     isLiveFirestore,
     currentProfile,
+    myObligationBoundary,
     isAdmin,
     listings,
     projects,
@@ -391,10 +392,10 @@ export const MarketplaceView: React.FC = () => {
                         <UserAvatar universalId={item.owner_uid} showName showUid />
                         <div className="text-right">
                           <p className="text-lg font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
-                            {item.price_points} pts
+                            {item.price_points} KRM
                           </p>
-                          <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                            {item.payment_model}
+                          <p className="text-[11px] font-mono-tabular text-stone-500 dark:text-stone-400">
+                            ${karamToUsd(item.price_points, systemConfig).toFixed(2)} USD · {item.payment_model}
                             {item.end_date ? ` · Until ${item.end_date}` : ''}
                           </p>
                         </div>
@@ -472,7 +473,8 @@ export const MarketplaceView: React.FC = () => {
                                     </span>
                                   </div>
                                   <p className="text-stone-500 font-mono-tabular">
-                                    {ord.buyer_uid} → {ord.seller_uid} · {ord.total_points} pts
+                                    {ord.buyer_uid} → {ord.seller_uid} · {ord.total_points} KRM ($
+                                    {karamToUsd(ord.total_points, systemConfig).toFixed(2)} USD)
                                   </p>
                                   {isAwaiting && (
                                     <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
@@ -511,7 +513,7 @@ export const MarketplaceView: React.FC = () => {
                                 className="pt-1.5 border-t border-stone-200/70 dark:border-stone-800 flex items-center justify-between gap-2 font-mono-tabular"
                               >
                                 <span>
-                                  {r.ref_code} ({r.ref_type}) · {r.points_amount} pts · {r.status}
+                                  {r.ref_code} ({r.ref_type}) · {r.points_amount} KRM · {r.status}
                                 </span>
                                 {(r.status === 'Open' || r.status === 'Pending') && (
                                   <button
@@ -750,7 +752,7 @@ export const MarketplaceView: React.FC = () => {
                         <UserAvatar universalId={ord.seller_uid} showUid />
                       </td>
                       <td className="py-3 pr-3 text-right font-mono-tabular font-semibold">
-                        {ord.total_points} pts
+                        {ord.total_points} KRM
                       </td>
                       <td className="py-3 pr-3">
                         <span
@@ -913,12 +915,19 @@ export const MarketplaceView: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-medium text-stone-600 dark:text-stone-300 mb-1">Point Price</label>
+                  <label className="block font-medium text-stone-600 dark:text-stone-300 mb-1">Karam Price</label>
                   <div className="px-3 py-2 text-sm font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
-                    {newHours * newHardship} pts
+                    {newHours * newHardship} KRM (${karamToUsd(newHours * newHardship, systemConfig).toFixed(2)})
                   </div>
                 </div>
               </div>
+              {newPaymentModel !== 'One-Time' &&
+                newHours * newHardship > myObligationBoundary.cycleCapKaram && (
+                  <p className="text-[11px] text-rose-700 dark:text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">
+                    Exceeds Obligation Boundary ({myObligationBoundary.dailyMaxHours}h × H
+                    {myObligationBoundary.dailyMaxHardship} = {myObligationBoundary.cycleCapKaram} KRM/cycle). Switch to One-Time payment for this price.
+                  </p>
+                )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-stone-600 dark:text-stone-300 mb-1">Payment Model</label>
@@ -1088,16 +1097,44 @@ export const MarketplaceView: React.FC = () => {
                   className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
                 />
               </div>
+              {orderModalListing.payment_model !== 'One-Time' && (
+                <div className="p-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] space-y-1 text-[11px]">
+                  <p className="font-semibold text-stone-800 dark:text-stone-200">
+                    Obligation Boundary ({myObligationBoundary.dailyMaxHours}h/day × H
+                    {myObligationBoundary.dailyMaxHardship} = {myObligationBoundary.cycleCapKaram} KRM/cycle)
+                  </p>
+                  <p className="font-mono-tabular text-stone-500">
+                    Active Recurring: {myObligationBoundary.activeRecurringKaram} KRM · Remaining:{' '}
+                    {myObligationBoundary.remainingRecurringKaram} KRM
+                  </p>
+                  {orderModalListing.price_points * orderQty >
+                    myObligationBoundary.remainingRecurringKaram && (
+                    <p className="text-rose-700 dark:text-rose-400 font-medium">
+                      Exceeds your remaining recurring obligation boundary. Only One-Time payment listings are allowed above {myObligationBoundary.cycleCapKaram} KRM.
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="flex items-center justify-between pt-2 border-t border-stone-200 dark:border-stone-800">
-                <span className="text-sm font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
-                  Total: {(orderModalListing.price_points * orderQty).toFixed(2)} pts
-                </span>
+                <div>
+                  <span className="text-sm font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37] block">
+                    Total: {(orderModalListing.price_points * orderQty).toFixed(2)} KRM
+                  </span>
+                  <span className="text-[11px] font-mono-tabular text-stone-500">
+                    ${karamToUsd(orderModalListing.price_points * orderQty, systemConfig).toFixed(2)} USD Anchor
+                  </span>
+                </div>
                 <button
                   type="submit"
-                  disabled={submittingOrder}
+                  disabled={
+                    submittingOrder ||
+                    (orderModalListing.payment_model !== 'One-Time' &&
+                      orderModalListing.price_points * orderQty >
+                        myObligationBoundary.remainingRecurringKaram)
+                  }
                   className="px-4 py-2 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-50"
                 >
-                  {submittingOrder ? 'Processing...' : 'Confirm & Pay Points'}
+                  {submittingOrder ? 'Processing...' : 'Confirm & Pay Karam'}
                 </button>
               </div>
             </form>

@@ -433,7 +433,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
       currentProfile.universal_id !== 'GUEST' &&
       effectiveProjected < systemConfig.negative_points_floor
     ) {
-      const msg = `Payment exceeds negative points floor (${systemConfig.negative_points_floor} pts).`;
+      const msg = `Payment exceeds negative Karam floor (${systemConfig.negative_points_floor} KRM).`;
       pushToast('error', msg);
       notifyParent({ type: 'ALIRADA_C2P_ERROR', ref_code: normalizedCode, message: msg });
       return;
@@ -675,7 +675,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
                     )}
                     <div className="text-right">
                       <p className="text-lg font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
-                        {unitPoints} pts
+                        {unitPoints} KRM
                       </p>
                       <p className="text-[11px] text-stone-500 dark:text-stone-400">
                         {effectivePaymentModel}
@@ -711,7 +711,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
                     {effectiveTitle}
                   </span>
                   <span className="font-mono-tabular font-bold text-base text-[#B88B1E] dark:text-[#D4AF37]">
-                    {unitPoints} pts
+                    {unitPoints} KRM
                   </span>
                 </div>
                 {effectiveDescription && (
@@ -749,7 +749,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
                   </span>
                 )}
               </span>
-              <span className="font-mono-tabular">Unit: {unitPoints} pts</span>
+              <span className="font-mono-tabular">Unit: {unitPoints} KRM</span>
             </div>
 
             {receipt ? (
@@ -758,7 +758,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
                   <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                   <div className="space-y-1">
                     <p className="font-semibold text-sm text-emerald-900 dark:text-emerald-100">
-                      Payment Confirmed · {receipt.settledPoints} pts
+                      Payment Confirmed · {receipt.settledPoints} KRM
                     </p>
                     {receipt.receiptNumber && (
                       <p className="font-mono-tabular font-semibold text-emerald-800 dark:text-emerald-200">
@@ -767,7 +767,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
                     )}
                     <p className="text-emerald-800 dark:text-emerald-200">{receipt.message}</p>
                     <p className="font-mono-tabular text-emerald-700 dark:text-emerald-300">
-                      Updated Account Balance: {myBalance.toFixed(2)} pts
+                      Updated Account Balance: {myBalance.toFixed(2)} KRM
                     </p>
                     {receipt.order && (
                       <p className="font-mono-tabular text-emerald-700 dark:text-emerald-300">
@@ -897,20 +897,20 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
                         </strong>
                       </span>
                       <span className="font-mono-tabular">
-                        Floor: {systemConfig.negative_points_floor} pts
+                        Floor: {systemConfig.negative_points_floor} KRM
                       </span>
                     </div>
                     <div className="grid grid-cols-3 gap-2 pt-1 text-[11px] font-mono-tabular">
                       <div>
                         <span className="text-stone-500 block font-sans">Current Balance</span>
                         <span className="font-semibold text-stone-900 dark:text-stone-100">
-                          {myBalance.toFixed(2)} pts
+                          {myBalance.toFixed(2)} KRM
                         </span>
                       </div>
                       <div>
                         <span className="text-stone-500 block font-sans">Checkout Debit</span>
                         <span className="font-semibold text-rose-700 dark:text-rose-400">
-                          -{totalPoints.toFixed(2)} pts
+                          -{totalPoints.toFixed(2)} KRM
                         </span>
                       </div>
                       <div className="text-right">
@@ -922,7 +922,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
                               : 'text-emerald-700 dark:text-emerald-400'
                           }`}
                         >
-                          {projectedBalance.toFixed(2)} pts
+                          {projectedBalance.toFixed(2)} KRM
                         </span>
                       </div>
                     </div>
@@ -937,8 +937,8 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
                 {exceedsFloor && (
                   <div className="p-2.5 rounded-lg bg-rose-50 dark:bg-rose-950/30 border border-rose-300 dark:border-rose-800 text-[11px] text-rose-800 dark:text-rose-200 flex items-center gap-2">
                     <AlertTriangle className="w-4 h-4 shrink-0" />
-                    Insufficient point headroom: this transaction would cross the{' '}
-                    {systemConfig.negative_points_floor} pts negative floor.
+                    Insufficient Karam headroom: this transaction would cross the{' '}
+                    {systemConfig.negative_points_floor} KRM negative floor.
                   </div>
                 )}
 
@@ -950,7 +950,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
                       className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 inline-flex items-center justify-center gap-2"
                     >
                       <ShieldCheck className="w-4 h-4" />
-                      Sign In with Verified Account to Pay {totalPoints} pts
+                      Sign In with Verified Account to Pay {totalPoints} KRM
                     </button>
                     {isEmbed && (
                       <a
@@ -968,7 +968,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
                     <div>
                       <p className="text-[11px] text-stone-500">Matched Checkout Total</p>
                       <p className="text-lg font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
-                        {totalPoints} pts
+                        {totalPoints} KRM (${(totalPoints * (systemConfig.karam_usd_peg || 10)).toFixed(2)})
                       </p>
                     </div>
                     <button
@@ -980,7 +980,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
                         ? 'Cannot Pay Own Ref'
                         : submitting
                           ? 'Processing Payment...'
-                          : `Confirm & Pay ${totalPoints} pts`}
+                          : `Confirm & Pay ${totalPoints} KRM`}
                     </button>
                   </div>
                 )}

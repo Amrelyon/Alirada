@@ -537,25 +537,25 @@ export const ProjectsEmploymentView: React.FC = () => {
             <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-4">
               <p className="text-xs text-stone-500 dark:text-stone-400">Platform Invested Capital</p>
               <p className="text-xl font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
-                {platformAnalytics.totalInvested} pts
+                {platformAnalytics.totalInvested} KRM
               </p>
             </div>
             <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-4">
               <p className="text-xs text-stone-500 dark:text-stone-400">Total Accumulated Income</p>
               <p className="text-xl font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
-                {platformAnalytics.totalIncome} pts
+                {platformAnalytics.totalIncome} KRM
               </p>
             </div>
             <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-4">
               <p className="text-xs text-stone-500 dark:text-stone-400">Total Accumulated Cost</p>
               <p className="text-xl font-mono-tabular font-bold text-rose-700 dark:text-rose-400">
-                {platformAnalytics.totalCost} pts
+                {platformAnalytics.totalCost} KRM
               </p>
             </div>
             <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-4">
               <p className="text-xs text-stone-500 dark:text-stone-400">Real-Time Listing Income</p>
               <p className="text-xl font-mono-tabular font-bold text-stone-900 dark:text-stone-100">
-                {platformAnalytics.realTimeListingIncome} pts
+                {platformAnalytics.realTimeListingIncome} KRM
               </p>
             </div>
           </div>
@@ -610,7 +610,7 @@ export const ProjectsEmploymentView: React.FC = () => {
               <p className="text-xs text-stone-600 dark:text-stone-300 line-clamp-2">{prj.description}</p>
               {(prj.investment_goal_points || 0) > 0 && (
                 <p className="text-[11px] font-mono-tabular text-emerald-700 dark:text-emerald-400">
-                  Invested: {m.totalInvested} / {prj.investment_goal_points} pts · Income: {m.totalAccumulatedIncome} pts
+                  Invested: {m.totalInvested} / {prj.investment_goal_points} KRM · Income: {m.totalAccumulatedIncome} KRM
                 </p>
               )}
               <div className="flex items-center justify-between gap-2 pt-1 text-[11px] flex-wrap">
@@ -869,7 +869,7 @@ export const ProjectsEmploymentView: React.FC = () => {
                                   {stepItem && (
                                     <p className="text-xs text-stone-500 dark:text-stone-400 font-mono-tabular">
                                       {stepItem.task_code} · {stepItem.approval_status} · {stepItem.execution_status}
-                                      {stepItem.estimated_cost ? ` · Est. ${stepItem.estimated_cost} pts` : ''}
+                                      {stepItem.estimated_cost ? ` · Est. ${stepItem.estimated_cost} KRM` : ''}
                                     </p>
                                   )}
                                   <p className="text-sm font-semibold text-stone-900 dark:text-stone-100">
@@ -963,7 +963,7 @@ export const ProjectsEmploymentView: React.FC = () => {
                                           <div className="space-y-0.5">
                                             <p className="text-[11px] font-mono-tabular text-stone-500">
                                               {fixItem.task_code} · {fixItem.approval_status} · {fixItem.execution_status}
-                                              {fixItem.estimated_cost ? ` · Est. ${fixItem.estimated_cost} pts` : ''}
+                                              {fixItem.estimated_cost ? ` · Est. ${fixItem.estimated_cost} KRM` : ''}
                                             </p>
                                             <p className="text-xs font-semibold text-stone-900 dark:text-stone-100">
                                               Fix: {fixItem.fix_title}
@@ -1046,7 +1046,7 @@ export const ProjectsEmploymentView: React.FC = () => {
                     </span>{' '}
                     · Goal:{' '}
                     <span className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                      {activeProject.investment_goal_points || 0} pts
+                      {activeProject.investment_goal_points || 0} KRM
                     </span>{' '}
                     · Active Shareholders: {activeInvMetrics.shareCount}
                   </p>
@@ -1135,7 +1135,7 @@ export const ProjectsEmploymentView: React.FC = () => {
                 <div className="p-4 rounded-xl bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1.5">
                   <p className="text-xs text-stone-500 dark:text-stone-400">Invested Capital</p>
                   <p className="text-lg font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
-                    {activeInvMetrics.totalInvested} pts
+                    {activeInvMetrics.totalInvested} KRM
                   </p>
                   {(activeProject.investment_goal_points || 0) > 0 && (
                     <div className="w-full h-1.5 rounded-full bg-stone-200 dark:bg-stone-800 overflow-hidden">
@@ -1158,24 +1158,24 @@ export const ProjectsEmploymentView: React.FC = () => {
                 <div className="p-4 rounded-xl bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1">
                   <p className="text-xs text-stone-500 dark:text-stone-400">Total Accumulated Cost</p>
                   <p className="text-lg font-mono-tabular font-bold text-rose-700 dark:text-rose-400">
-                    {activeInvMetrics.reportedCost} pts
+                    {activeInvMetrics.reportedCost} KRM
                   </p>
                 </div>
                 <div className="p-4 rounded-xl bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1">
                   <p className="text-xs text-stone-500 dark:text-stone-400">Linked Listing Income</p>
                   <p className="text-lg font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
-                    {activeInvMetrics.realTimeListingIncome} pts
+                    {activeInvMetrics.realTimeListingIncome} KRM
                   </p>
                   {activeInvMetrics.pendingListingIncome > 0 && (
                     <p className="text-[11px] font-mono-tabular text-stone-500">
-                      +{activeInvMetrics.pendingListingIncome} pts pending
+                      +{activeInvMetrics.pendingListingIncome} KRM pending
                     </p>
                   )}
                 </div>
                 <div className="p-4 rounded-xl bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1">
                   <p className="text-xs text-stone-500 dark:text-stone-400">Total Accumulated Income</p>
                   <p className="text-lg font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
-                    {activeInvMetrics.totalAccumulatedIncome} pts
+                    {activeInvMetrics.totalAccumulatedIncome} KRM
                   </p>
                 </div>
                 <div className="p-4 rounded-xl bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1">
@@ -1190,7 +1190,7 @@ export const ProjectsEmploymentView: React.FC = () => {
                     {activeInvMetrics.netPosition >= 0
                       ? `+${activeInvMetrics.netPosition}`
                       : activeInvMetrics.netPosition}{' '}
-                    pts
+                    KRM
                   </p>
                 </div>
               </div>
@@ -1250,10 +1250,10 @@ export const ProjectsEmploymentView: React.FC = () => {
                                 <UserAvatar universalId={lst.owner_uid} showUid />
                               </td>
                               <td className="py-2.5 pe-3 text-end font-mono-tabular font-semibold text-emerald-700 dark:text-emerald-400">
-                                +{deliveredPts} pts
+                                +{deliveredPts} KRM
                               </td>
                               <td className="py-2.5 text-end font-mono-tabular text-stone-500">
-                                {pendingPts} pts
+                                {pendingPts} KRM
                               </td>
                             </tr>
                           );
@@ -1295,7 +1295,7 @@ export const ProjectsEmploymentView: React.FC = () => {
                                     {rcp}
                                   </span>
                                   <span className="text-stone-500">({ord.order_number})</span>
-                                  <span>{ord.total_points} pts</span>
+                                  <span>{ord.total_points} KRM</span>
                                   <span
                                     className={`px-1.5 py-0.5 rounded text-[10px] ${
                                       ord.delivery_status === 'Delivered'
@@ -1423,10 +1423,10 @@ export const ProjectsEmploymentView: React.FC = () => {
                         </p>
                         <div className="flex flex-wrap gap-4 font-mono-tabular pt-1">
                           <span className="text-rose-700 dark:text-rose-400">
-                            Period Cost: {rep.period_cost_points} pts (Cum: {rep.total_accumulated_cost} pts)
+                            Period Cost: {rep.period_cost_points} KRM (Cum: {rep.total_accumulated_cost} KRM)
                           </span>
                           <span className="text-emerald-700 dark:text-emerald-400">
-                            Period Income: {rep.period_income_points} pts (Cum: {rep.total_accumulated_income} pts)
+                            Period Income: {rep.period_income_points} KRM (Cum: {rep.total_accumulated_income} KRM)
                           </span>
                         </div>
                         {rep.links.length > 0 && (
@@ -1492,7 +1492,7 @@ export const ProjectsEmploymentView: React.FC = () => {
                                 <UserAvatar universalId={inv.investor_uid} showName showUid />
                               </td>
                               <td className="py-2.5 pe-3 text-end font-mono-tabular font-semibold">
-                                {inv.invested_points} pts
+                                {inv.invested_points} KRM
                               </td>
                               <td className="py-2.5 pe-3 text-end font-mono-tabular">
                                 {inv.share_percentage}%
@@ -1516,7 +1516,7 @@ export const ProjectsEmploymentView: React.FC = () => {
                                 )}
                               </td>
                               <td className="py-2.5 pe-3 text-end font-mono-tabular font-semibold text-emerald-700 dark:text-emerald-400">
-                                +{inv.dividends_earned} pts
+                                +{inv.dividends_earned} KRM
                               </td>
                               <td className="py-2.5 text-end">
                                 <div className="flex flex-wrap justify-end gap-1.5">
@@ -1851,7 +1851,7 @@ export const ProjectsEmploymentView: React.FC = () => {
                 <input
                   type="number"
                   min={0}
-                  placeholder="Investment Goal (pts, 0 = none)"
+                  placeholder="Investment Goal (KRM, 0 = none)"
                   value={pGoal}
                   onChange={(e) => setPGoal(Number(e.target.value))}
                   className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
@@ -1899,7 +1899,7 @@ export const ProjectsEmploymentView: React.FC = () => {
             </p>
             <form onSubmit={handleInvestSubmit} className="space-y-4">
               <div>
-                <label className="block text-xs font-medium mb-1">Investment Amount (pts)</label>
+                <label className="block text-xs font-medium mb-1">Investment Amount (KRM)</label>
                 <input
                   type="number"
                   min={10}
@@ -1913,7 +1913,7 @@ export const ProjectsEmploymentView: React.FC = () => {
                 type="submit"
                 className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950"
               >
-                Confirm {investAmount} pts Investment
+                Confirm {investAmount} KRM Investment
               </button>
             </form>
           </div>
@@ -1934,7 +1934,7 @@ export const ProjectsEmploymentView: React.FC = () => {
             </div>
             <form onSubmit={handleSaveInvConfig} className="space-y-3 text-xs">
               <div>
-                <label className="block font-medium mb-1">Investment Goal (pts)</label>
+                <label className="block font-medium mb-1">Investment Goal (KRM)</label>
                 <input
                   type="number"
                   min={0}
@@ -2013,7 +2013,7 @@ export const ProjectsEmploymentView: React.FC = () => {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block font-medium mb-1">Period Cost (pts)</label>
+                  <label className="block font-medium mb-1">Period Cost (KRM)</label>
                   <input
                     type="number"
                     min={0}
@@ -2024,7 +2024,7 @@ export const ProjectsEmploymentView: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-medium mb-1">Period Income (pts)</label>
+                  <label className="block font-medium mb-1">Period Income (KRM)</label>
                   <input
                     type="number"
                     min={0}
@@ -2241,7 +2241,7 @@ export const ProjectsEmploymentView: React.FC = () => {
                 type="submit"
                 className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950"
               >
-                Submit & Credit +{execHours * execHardship} pts
+                Submit & Credit +{execHours * execHardship} KRM
               </button>
             </form>
           </div>

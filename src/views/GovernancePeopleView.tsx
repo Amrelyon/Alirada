@@ -345,7 +345,7 @@ export const GovernancePeopleView: React.FC = () => {
                         -{m?.total_deductions ?? 0}
                       </td>
                       <td className="py-3 pr-3 text-right font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                        {m?.balance ?? 0} pts
+                        {m?.balance ?? 0} KRM
                       </td>
                       <td className="py-3 text-right">{p.user_status}</td>
                     </tr>

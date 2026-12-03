@@ -545,18 +545,23 @@ service cloud.firestore {
           'cash_amount', 'currency', 'status', 'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'exchange_code', 'receipt_number', 'buyer_uid', 'buyer_auth_uid', 'seller_uid', 'seller_auth_uid',
-          'points_requested', 'cash_amount', 'currency', 'status', 'is_deactivated',
+          'exchange_code', 'receipt_number', 'exchange_mode', 'buyer_uid', 'buyer_auth_uid',
+          'seller_uid', 'seller_auth_uid', 'points_requested', 'cash_amount', 'usd_amount',
+          'fx_rate_per_usd', 'pool_rate_usd', 'currency', 'status', 'is_deactivated',
           'payment_proof', 'notes', 'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyStr(data.exchange_code, 40) &&
         (!('receipt_number' in data) || isOptStr(data.receipt_number, 64)) &&
+        (!('exchange_mode' in data) || data.exchange_mode in ['BUY_FROM_POOL', 'SELL_TO_POOL', 'P2P_SWAP']) &&
         (!('buyer_uid' in data) || isOptStr(data.buyer_uid, 32)) &&
         (!('buyer_auth_uid' in data) || isOptStr(data.buyer_auth_uid, 128)) &&
         isNonEmptyStr(data.seller_uid, 32) &&
         isValidId(data.seller_auth_uid) &&
         data.points_requested is number && data.points_requested > 0 &&
-        data.cash_amount is number && data.cash_amount > 0 &&
+        data.cash_amount is number && data.cash_amount >= 0 &&
+        (!('usd_amount' in data) || (data.usd_amount is number && data.usd_amount >= 0)) &&
+        (!('fx_rate_per_usd' in data) || (data.fx_rate_per_usd is number && data.fx_rate_per_usd > 0)) &&
+        (!('pool_rate_usd' in data) || (data.pool_rate_usd is number && data.pool_rate_usd >= 0)) &&
         isNonEmptyStr(data.currency, 12) &&
         data.status in ['Open', 'Escrow Locked', 'Proof Submitted', 'Released', 'Deactivated', 'Cancelled'] &&
         (!('is_deactivated' in data) || data.is_deactivated is bool) &&
@@ -1202,10 +1207,17 @@ service cloud.firestore {
       allow get: if isVerifiedSignedIn() && isValidId(exchangeId);
       allow list: if isVerifiedSignedIn() && resource.data.points_requested > 0;
       allow create: if isVerifiedSignedIn() && isValidId(exchangeId) && isValidPointExchange(incoming()) &&
-        incoming().seller_auth_uid == request.auth.uid &&
-        incoming().status in ['Open', 'Escrow Locked'] &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time && (
+          (incoming().seller_auth_uid == request.auth.uid &&
+            incoming().seller_uid != 'POOL' &&
+            incoming().status in ['Open', 'Escrow Locked']) ||
+          (incoming().exchange_mode == 'BUY_FROM_POOL' &&
+            incoming().seller_uid == 'POOL' &&
+            incoming().seller_auth_uid == 'POOL' &&
+            incoming().buyer_auth_uid == request.auth.uid &&
+            incoming().status == 'Proof Submitted')
+        );
       allow update: if isVerifiedSignedIn() && isValidId(exchangeId) && isValidPointExchange(incoming()) &&
         incoming().seller_auth_uid == existing().seller_auth_uid &&
         incoming().createdAt == existing().createdAt &&
@@ -1213,12 +1225,25 @@ service cloud.firestore {
           isAdmin() ||
           (!(existing().status in ['Released', 'Deactivated', 'Cancelled']) && (
             (existing().seller_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'is_deactivated', 'obligation_status', 'updatedAt'])) ||
+            (existing().exchange_mode == 'BUY_FROM_POOL' &&
+              existing().buyer_auth_uid == request.auth.uid &&
+              incoming().status == 'Cancelled' &&
+              incoming().is_deactivated == true &&
+              incoming().obligation_status == 'None' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'is_deactivated', 'obligation_status', 'updatedAt'])) ||
             (existing().seller_auth_uid != request.auth.uid &&
+              (!('exchange_mode' in existing()) || existing().exchange_mode == 'P2P_SWAP') &&
               incoming().status == 'Proof Submitted' &&
               incoming().diff(existing()).affectedKeys().hasOnly(['buyer_uid', 'buyer_auth_uid', 'payment_proof', 'status', 'obligation_status', 'updatedAt']))
           ))
         );
-      allow delete: if isVerifiedSignedIn() && isValidId(exchangeId) && ((existing().seller_auth_uid == request.auth.uid && existing().obligation_status == 'None') || isAdmin());
+      allow delete: if isVerifiedSignedIn() && isValidId(exchangeId) && (
+        (existing().obligation_status == 'None' && (
+          existing().seller_auth_uid == request.auth.uid ||
+          (existing().exchange_mode == 'BUY_FROM_POOL' && existing().buyer_auth_uid == request.auth.uid)
+        )) ||
+        isAdmin()
+      );
     }
 
     match /transaction_refs/{refId} {

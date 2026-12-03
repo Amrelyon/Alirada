@@ -40,49 +40,49 @@ interface GuideSectionItem {
 const PLATFORM_GUIDE_SECTIONS: GuideSectionItem[] = [
   {
     id: 'overview',
-    title: '1. Identity, Universal UID & Balance Mechanics',
-    subtitle: 'Verified member onboarding, Universal ID tracking, and point balance accounting.',
+    title: '1. Identity, Universal UID & Karam (KRM) Balance Mechanics',
+    subtitle: 'Verified member onboarding, Universal ID tracking, and Karam ($10 USD anchor) accounting.',
     targetSection: 'home',
     actionLabel: 'Open Home Overview',
     icon: BookOpen,
     steps: [
       'Register or sign in with Google or verified email to receive a sequential Universal ID (e.g. UID-10).',
-      'Upload a verifiable portrait photo and complete optional security-question + successor setup in People & Gov.',
-      'Your Net Point Balance equals Carried Balance + Total Earned (Service Logs + Sales + Dividends + Incoming P2P/C2P/Batches/Swaps) minus Total Deductions (Requested Servant + Orders + Investments + Outgoing P2P/C2P/Batches/Escrow + Penalties).',
+      'Karam (KRM) is Alirada’s labor-backed currency: 1 KRM = 1 hour × Hardship 1 = $10.00 USD anchor, aligned dynamically to EUR, GBP, JOD, SAR, AED, and EGP.',
+      'Your Net Karam Balance equals Carried Balance + Total Earned (Service Logs + Sales + Dividends + Reserve Pool Buy-Ins + Incoming P2P/C2P/Batches) minus Total Deductions (Requested Servant + Orders + Investments + Cash-Outs + Penalties).',
     ],
     rules: [
-      'A negative points floor protects community credit circulation without locking new members out of basic services.',
+      'A negative Karam floor protects community credit circulation without locking new members out of basic services.',
       'Every action ties transparently to your Universal UID across both LTR English and Arabic RTL modes.',
     ],
   },
   {
     id: 'ledger',
-    title: '2. Service Ledger, 10-Level Hardship Matrix & Single Unified Ledger',
-    subtitle: 'One Unified UID Transaction Ledger for every payment, service, order, widget, and obligation.',
+    title: '2. Service Ledger, Effort Calculator & Single Unified Ledger',
+    subtitle: '1 KRM = 1 hour × Hardship = $10.00 USD effort calculator & one Unified UID Transaction Ledger.',
     targetSection: 'ledger',
     actionLabel: 'Open Service & Unified Ledger',
     icon: Compass,
     steps: [
       'Open Service Ledger → Log Service and choose from 150+ standardized services (plus any admin-added custom services).',
-      'Only the Service Receiver confirms receipt (Confirmed or Disputed) so points release accurately; switch to the Unified Ledger tab for the single platform-wide search, receipt tracker, and full filters (Scope, Category, Fulfillment/Obligation, Direction, Payment Model, Date Range).',
-      'Points credited equal Hours × Hardship Level; every transaction carries a permanent Receipt # and trace back to its listing_id or project_id.',
+      'Only the Service Receiver confirms receipt (Confirmed or Disputed) so Karam releases accurately; switch to the Unified Ledger tab for the single platform-wide search, receipt tracker, and full filters.',
+      'Karam credited equals Hours × Hardship Level (1 KRM = $10.00 USD value); every transaction carries a permanent Receipt # and trace back to its listing_id or project_id.',
     ],
     rules: [
       'Alirada maintains ONE single Unified Ledger across all tabs—every service card also shows its own issued transactions directly beneath the card with inline fulfillment controls.',
-      'Hardship levels range from Level 1 (Light Assisted) up to Level 10 (Extreme Rescue / Hazardous Service).',
+      'Hardship levels range from Level 1 ($10 USD/hr) up to Level 10 ($100 USD/hr hazardous/extreme service).',
     ],
   },
   {
     id: 'marketplace',
-    title: '3. Marketplace Listings, Per-Card Orders & Escrow Resolution',
-    subtitle: 'Sell products, services, or courses with delivery-confirmed escrow and per-card order controls.',
+    title: '3. Marketplace Listings, Obligation Boundary & Escrow Resolution',
+    subtitle: 'Sell products or services with delivery-confirmed escrow and the 4h × H4 Obligation Boundary.',
     targetSection: 'marketplace',
     actionLabel: 'Open Marketplace',
     icon: ShoppingBag,
     steps: [
-      'Create listings for Products, Services, Courses, or Subscriptions priced in Alirada Points with optional project income links.',
-      'Every Listing card displays all issued Orders & C2P Refs directly underneath with inline Buyer Confirm/Reject, Cancel & Refund, and Unified Ledger lookup.',
-      'Once all awaiting orders are confirmed or cancelled, Alirada automatically recalculates and clears the listing obligation_status lock so the listing can be safely closed or deleted.',
+      'Create listings for Products, Services, Courses, or Subscriptions priced in Karam (KRM) with live $USD equivalence and optional project income links.',
+      'Obligation Boundary: Members cannot carry active recurring obligations (Monthly Installment or Monthly Subscription) exceeding 4 hours daily × Hardship 4 (16 KRM/day · 480 KRM per 30-day cycle); any obligation above this limit must be paid One-Time.',
+      'Every Listing card displays all issued Orders & C2P Refs directly underneath with inline Buyer Confirm/Reject, Cancel & Refund, and automatic obligation_status unlocking once settled.',
     ],
     rules: [
       'Platform micro-fees are collected into the platform fee pool only on completed settlements.',
@@ -108,37 +108,37 @@ const PLATFORM_GUIDE_SECTIONS: GuideSectionItem[] = [
   },
   {
     id: 'payments',
-    title: '5. C2P API, P2P Transfers, Widgets, Batches & Point Exchange',
-    subtitle: 'Per-card issued transactions, Target UID P2P security, Batch Payouts, and Escrowed Swaps.',
+    title: '5. C2P API, P2P Transfers, Widgets, Batches & Reserve Pool Exchange',
+    subtitle: 'Fixed $10/KRM Reserve Pool buy-ins, dynamic Pool Cash-Out (min($10, Pool ÷ Active +KRM)), and 4h × H4 obligation guardrails.',
     targetSection: 'payments',
-    actionLabel: 'Open Payments & Swap',
+    actionLabel: 'Open Payments & Pool',
     icon: Repeat,
     steps: [
-      'Issue C2P checkout references or P2P transfers specifying the Target Receiver UID (or explicitly mark a P2P as an Open Claim Voucher if open claim is desired).',
-      'Every Reference, Batch Payment, Point Exchange, Platform Widget, and Business Setup card lists all issued transactions underneath with inline Confirm Receipt, Release Escrow, Deactivate/Cancel, and Unified Ledger links.',
-      'Use Batch Transfers to distribute Fixed Points or Percentages (%) to multiple UIDs, and lock points in Escrow inside Point Exchange until payment proof is verified.',
+      'Buy Karam ($10.00 USD fixed per 1 KRM): Submit your real-money deposit proof into the Alirada Reserve Liquidity Pool; once verified by Admin, +K KRM is credited to your UID and cash enters Reserve Pool liquidity.',
+      'Cash Out Karam: Redeem positive earned KRM against the Reserve Pool at Reserve Pool USD ÷ Active Positive KRM, anchored/capped at $10.00 USD per KRM.',
+      'Issue C2P checkouts, P2P transfers (bound by the 4h/day × H4 recurring Obligation Boundary), and Batch Transfers to multiple UIDs—all flowing into the single Unified Ledger.',
     ],
     rules: [
-      'All personal and Admin Fee-Pool batch templates can be saved, reused, and audited per transaction.',
-      'Every transaction across Services, Orders, P2P, C2P, Batches, Widgets, Investments, and Swaps flows into the single Unified UID Transaction Ledger.',
+      'Alirada operates as a community Reserve Liquidity Pool rather than unbacked fiat banking: buying in adds $10/KRM liquidity; cashing out distributes pro-rata backing capped at $10/KRM.',
+      'Every transaction across Services, Orders, P2P, C2P, Batches, Widgets, Investments, and Reserve Pool exchanges shares ONE Unified UID Transaction Ledger.',
     ],
   },
   {
     id: 'governance',
-    title: '6. People, Anti-Fraud Verification, Governance & Safety',
-    subtitle: 'Real-time camera portraits, unique counterparty recognition, inheritance, and Video Call verification.',
+    title: '6. People, Anti-Fraud Verification, Governance & Two-Economy Safeguards',
+    subtitle: 'Real-time camera portraits, unique counterparty recognition, Video Call KYC, and currency fusion discipline.',
     targetSection: 'governance',
     actionLabel: 'Open People & Gov',
     icon: Users,
     steps: [
       'Capture your portrait directly from your live camera during registration or profile updates; every snapshot appends to your inspectable Picture Log History.',
-      'Whenever you deal with a counterparty (Service, Order, P2P, C2P, Batch, or Exchange), submit your required first-time recognition (+1 Upward or -1 Compensate)—and change/update it anytime afterward if needed.',
-      'If a member’s photo does not look identical to the real dealer, inspect their Picture Log History and report "Picture Not Identical to Dealer" so Admins can run a live Video Call identity verification.',
+      'Whenever you deal with a counterparty, submit your required first-time recognition (+1 Upward or -1 Compensate)—and update it anytime afterward if needed.',
+      'Because labor-issued Karam shares the Reserve Liquidity Pool, fake or inflated high-hardship labor entries would dilute every honest worker’s cash-out backing—use Peer Mismatch Reports and Admin Video Call checks to keep issuance 100% genuine.',
       'Configure Legacy Beneficiaries (percentage split) and Successor Email, or manage Charity/Vulnerable Entity grants.',
     ],
     rules: [
       'Recognition UID uniqueness and cross-UID overlap are monitored automatically to prevent collusion rings.',
-      'Admins run live Video Call verification against Picture Log History and stamp verified/flagged status across the user’s UID.',
+      'Admins verify real cash deposits, live Video Call identity against Picture Log History, and Reserve Pool redemption payouts.',
     ],
   },
 ];
@@ -316,10 +316,10 @@ export const PlatformGuideView: React.FC = () => {
         <section className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
-              Active Cooperative Parameters &amp; Hardship Reference
+              Active Cooperative Parameters, Karam Peg &amp; Hardship Reference
             </h2>
             <span className="font-mono-tabular text-[11px] text-stone-500 dark:text-stone-400">
-              Cycle: {systemConfig.current_cycle_name} · Daily Cap: {systemConfig.daily_max_hours}h · Floor: {systemConfig.negative_points_floor} pts
+              Cycle: {systemConfig.current_cycle_name} · 1 KRM = ${Number(systemConfig.karam_usd_peg ?? 10).toFixed(2)} USD · Obligation Cap: {(systemConfig.obligation_daily_max_hours ?? 4) * (systemConfig.obligation_daily_max_hardship ?? 4)} KRM/day · Floor: {systemConfig.negative_points_floor} KRM
             </span>
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
@@ -332,10 +332,23 @@ export const PlatformGuideView: React.FC = () => {
                   L{h.level}: {h.title}
                 </p>
                 <p className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] font-mono-tabular">
-                  Multiplier ×{h.level}
+                  {h.level} KRM/hr (${(h.level * (systemConfig.karam_usd_peg ?? 10)).toFixed(0)} USD)
                 </p>
               </div>
             ))}
+          </div>
+
+          <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1.5 text-[11px] text-stone-600 dark:text-stone-300 leading-relaxed">
+            <p className="font-semibold text-stone-900 dark:text-stone-100">
+              Two-Economy Fusion Summary (Labor Ledger + $10.00 USD Reserve Liquidity Pool)
+            </p>
+            <p>
+              · <strong>Dynamic Partial Backing vs $10 Anchor:</strong> Entering the market with $10.00 USD per 1 KRM buy-in and{' '}
+              <span className="font-mono-tabular">min($10, Reserve Pool ÷ Active Positive KRM)</span> cash-out creates a self-stabilizing exchange pool—cashing out never drains more real cash than the Reserve Pool holds, while peer-to-peer service and marketplace pricing remain anchored at 1 KRM = 1h × Hardship.
+            </p>
+            <p>
+              · <strong>Essential Real-World Protections Beyond Listing:</strong> Enforce strict receiver confirmation &amp; Video Call anti-fraud so fabricated high-hardship hours cannot dilute honest members’ Reserve Pool payout; pair cash-out payouts with verified KYC/settlement receipts, segregated custody of Reserve Pool funds, and local regulatory/e-money compliance before public fiat settlement.
+            </p>
           </div>
         </section>
       )}

@@ -378,16 +378,22 @@ export interface Investment {
   created_at: string;
 }
 
+export type PointExchangeMode = 'BUY_FROM_POOL' | 'SELL_TO_POOL' | 'P2P_SWAP';
+
 export interface PointExchange {
   id: string;
   exchange_code: string;
   receipt_number?: string;
+  exchange_mode?: PointExchangeMode;
   buyer_uid?: string;
   buyer_auth_uid?: string;
   seller_uid: string;
   seller_auth_uid: string;
   points_requested: number;
   cash_amount: number;
+  usd_amount?: number;
+  fx_rate_per_usd?: number;
+  pool_rate_usd?: number;
   currency: string;
   status: 'Open' | 'Escrow Locked' | 'Proof Submitted' | 'Released' | 'Deactivated' | 'Cancelled';
   is_deactivated?: boolean;
@@ -592,6 +598,11 @@ export interface SystemConfigState {
   daily_max_hours: number;
   daily_micro_fee: number;
   total_micro_fees_collected: number;
+  karam_usd_peg: number;
+  currency_rates_per_usd: Record<string, number>;
+  obligation_daily_max_hours: number;
+  obligation_daily_max_hardship: number;
+  reserve_pool_seed_usd: number;
   intro_video_url: string;
   custom_categories: string[];
   custom_services: string[];
@@ -599,6 +610,34 @@ export interface SystemConfigState {
   last_cycle_archived_at?: string;
   mock_data_cleared?: boolean;
   project_standards?: ProjectTypeStandard[];
+}
+
+export interface PoolLiquidityMetrics {
+  karamUsdPeg: number;
+  buyRateUsd: number;
+  poolInflowUsd: number;
+  poolOutflowUsd: number;
+  seedReserveUsd: number;
+  reservePoolUsd: number;
+  pendingCashOutCommittedUsd: number;
+  availablePoolUsd: number;
+  totalActivePositiveKaram: number;
+  rawBackingUsdPerKaram: number;
+  cashOutRateUsd: number;
+  pegRatioPct: number;
+  currencyRates: Record<string, number>;
+}
+
+export interface ObligationBoundaryStatus {
+  dailyMaxHours: number;
+  dailyMaxHardship: number;
+  dailyCapKaram: number;
+  cycleDays: number;
+  cycleCapKaram: number;
+  activeRecurringKaram: number;
+  remainingRecurringKaram: number;
+  utilizationPct: number;
+  activeRecurringCount: number;
 }
 
 export interface LedgerMetrics {

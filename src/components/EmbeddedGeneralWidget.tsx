@@ -25,7 +25,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaContext';
 import { UNIVERSAL_SERVICES_MASTER_LIST } from '../data/masterData';
 import { db as firebaseDb, isFirebaseConfigured } from '../lib/firebase';
-import { generateReceiptNumber, resolveReceiptNumber } from '../lib/ledgerMath';
+import { convertUsdToCurrency, generateReceiptNumber, resolveReceiptNumber } from '../lib/ledgerMath';
 import { sanitizeExternalLink } from '../lib/mediaUtils';
 import {
   decodeGeneralWidgetPreviewFromSearch,
@@ -77,6 +77,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     batchPayments,
     pointExchanges,
     metricsMap,
+    poolMetrics,
     systemConfig,
     isLiveFirestore,
     currentProfile,
@@ -93,6 +94,8 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     saveBatchPayment,
     sendBatchPayment,
     createPointExchange,
+    requestBuyKaramFromPool,
+    requestSellKaramToPool,
     submitExchangeProof,
     releasePointExchange,
     recordWidgetUsage,
@@ -938,7 +941,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
           targetUid,
           points: pts,
           status: 'Recorded',
-          detail: `${srvType} · ${srvHours}h × ${srvHardship} hardship (+${pts} pts earned by ${myUid})`,
+          detail: `${srvType} · ${srvHours}h × ${srvHardship} hardship (+${pts} KRM earned by ${myUid})`,
         });
         setSrvNotes('');
       }
@@ -969,7 +972,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
           targetUid,
           points: Number(reqScore),
           status: 'Recorded',
-          detail: `Requested servant deduction of ${reqScore} pts against ${targetUid}`,
+          detail: `Requested servant deduction of ${reqScore} KRM against ${targetUid}`,
         });
         setReqNotes('');
       }
@@ -1033,7 +1036,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
           targetUid: selectedProject.owner_uid,
           points: Number(investAmount),
           status: 'Active',
-          detail: `Invested ${investAmount} pts (${sharePct}% share) in ${selectedProject.name}`,
+          detail: `Invested ${investAmount} KRM (${sharePct}% share) in ${selectedProject.name}`,
         });
       }
     } finally {
@@ -1187,7 +1190,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
           targetUid: preparedRecipients.map((r) => r.uid).join(', '),
           points: totalSent,
           status: 'Sent',
-          detail: `${saved.batch_name} (${saved.batch_code}) sent ${totalSent} pts across ${saved.recipients.length} UID(s).`,
+          detail: `${saved.batch_name} (${saved.batch_code}) sent ${totalSent} KRM across ${saved.recipients.length} UID(s).`,
         });
       }
     } finally {
@@ -1199,24 +1202,32 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     e.preventDefault();
     if (submitting) return;
     if (excSubMode === 'buy') {
-      const chosen = openPointExchanges.find((x) => x.id === selectedExcId);
-      if (!validateReadyToTransact(false) || !chosen || !excProofInput.trim()) {
-        if (!excProofInput.trim()) pushToast('error', 'Enter cash payment proof or reference.');
+      if (!validateReadyToTransact(false) || !excProofInput.trim()) {
+        if (!excProofInput.trim()) pushToast('error', 'Enter cash deposit proof or reference.');
         return;
       }
       setSubmitting(true);
       try {
-        const ok = await submitExchangeProof(chosen.id, excProofInput.trim());
+        const cleanKrm = Number(excPointsOffer) || 0;
+        const ok = await requestBuyKaramFromPool(
+          cleanKrm,
+          excCurrency,
+          excProofInput.trim(),
+          appendClientInfoNote(excNotes, `Pool Buy-In via Widget ${normalizedCode}`)
+        );
         if (ok) {
+          const usdAmt = Number((cleanKrm * poolMetrics.buyRateUsd).toFixed(2));
+          const fxAmt = convertUsdToCurrency(usdAmt, excCurrency, systemConfig);
           await emitRecordedSuccess({
             service: 'point_exchange',
-            serviceLabel: 'Exchange Proof Submitted',
-            targetUid: chosen.seller_uid,
-            points: chosen.points_requested,
+            serviceLabel: 'Pool Buy-In Submitted',
+            targetUid: 'POOL',
+            points: cleanKrm,
             status: 'Proof Submitted',
-            detail: `${chosen.exchange_code} (${chosen.points_requested} pts for ${chosen.cash_amount} ${chosen.currency}) awaiting seller release.`,
+            detail: `Submitted $${usdAmt} USD (${fxAmt} ${excCurrency}) for +${cleanKrm} KRM from Reserve Pool (awaiting Admin confirmation).`,
           });
           setExcProofInput('');
+          setExcNotes('');
         }
       } finally {
         setSubmitting(false);
@@ -1227,20 +1238,22 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     if (!validateReadyToTransact(false)) return;
     setSubmitting(true);
     try {
-      const ok = await createPointExchange(
-        Number(excPointsOffer),
-        Number(excCashOffer),
+      const cleanKrm = Number(excPointsOffer) || 0;
+      const ok = await requestSellKaramToPool(
+        cleanKrm,
         excCurrency,
-        appendClientInfoNote(excNotes, `Via Widget ${normalizedCode}`)
+        appendClientInfoNote(excNotes, `Pool Cash-Out via Widget ${normalizedCode}`)
       );
       if (ok) {
+        const usdOut = Number((cleanKrm * poolMetrics.cashOutRateUsd).toFixed(2));
+        const fxOut = convertUsdToCurrency(usdOut, excCurrency, systemConfig);
         await emitRecordedSuccess({
           service: 'point_exchange',
-          serviceLabel: 'Exchange Escrow Locked',
-          targetUid: myUid,
-          points: Number(excPointsOffer),
+          serviceLabel: 'Pool Cash-Out Locked',
+          targetUid: 'POOL',
+          points: cleanKrm,
           status: 'Escrow Locked',
-          detail: `Locked ${excPointsOffer} pts for ${excCashOffer} ${excCurrency}.`,
+          detail: `Locked ${cleanKrm} KRM @ $${poolMetrics.cashOutRateUsd}/KRM → $${usdOut} USD (${fxOut} ${excCurrency}).`,
         });
         setExcNotes('');
       }
@@ -1427,7 +1440,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
 
                 <div className="flex items-center justify-between gap-2 text-[11px] pt-1 border-t border-stone-200 dark:border-stone-800">
                   <span className="font-mono-tabular text-stone-600 dark:text-stone-300">
-                    Balance: <strong>{myBalance.toFixed(2)} pts</strong> · Floor:{' '}
+                    Balance: <strong>{myBalance.toFixed(2)} KRM</strong> · Floor:{' '}
                     {systemConfig.negative_points_floor}
                   </span>
                   {targetProfile ? (
@@ -1652,7 +1665,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                   <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
                   <div className="space-y-1 min-w-0">
                     <p className="font-semibold text-emerald-900 dark:text-emerald-100">
-                      {txReceipt.serviceLabel} · {txReceipt.points} pts ({txReceipt.status})
+                      {txReceipt.serviceLabel} · {txReceipt.points} KRM ({txReceipt.status})
                     </p>
                     {txReceipt.receiptNumber && (
                       <p className="text-[11px] font-mono-tabular font-semibold text-emerald-800 dark:text-emerald-200">
@@ -1663,7 +1676,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                       {txReceipt.detail}
                     </p>
                     <p className="text-[11px] font-mono-tabular text-emerald-700 dark:text-emerald-300">
-                      Recorded: {myUid} → {txReceipt.targetUid} · Balance: {myBalance.toFixed(2)} pts
+                      Recorded: {myUid} → {txReceipt.targetUid} · Balance: {myBalance.toFixed(2)} KRM
                     </p>
                     <p className="text-[11px] text-emerald-700 dark:text-emerald-300">
                       External Event: <span className="font-mono font-semibold">ALIRADA_WIDGET_TX_RECORDED</span>
@@ -1795,7 +1808,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                 >
                   {submitting
                     ? 'Recording...'
-                    : `Record Service Log (+${Number((srvHours * srvHardship).toFixed(2))} pts)`}
+                    : `Record Service Log (+${Number((srvHours * srvHardship).toFixed(2))} KRM)`}
                 </button>
               </form>
             )}
@@ -1806,7 +1819,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               <form onSubmit={handleReqServantSubmit} className="space-y-2.5 pt-1">
                 <div className="grid grid-cols-2 gap-2">
                   <div>
-                    <label className="block font-medium mb-1">Score to Deduct (pts)</label>
+                    <label className="block font-medium mb-1">Score to Deduct (KRM)</label>
                     <input
                       type="number"
                       min={1}
@@ -1852,7 +1865,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                 >
                   {submitting
                     ? 'Recording...'
-                    : `Record Requested Servant (-${reqScore} pts for ${targetUid || 'Target'})`}
+                    : `Record Requested Servant (-${reqScore} KRM for ${targetUid || 'Target'})`}
                 </button>
               </form>
             )}
@@ -1878,7 +1891,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                       >
                         {targetListings.map((l) => (
                           <option key={l.id} value={l.id}>
-                            {l.title} — {l.price_points} pts ({l.listing_type} · {l.payment_model})
+                            {l.title} — {l.price_points} KRM ({l.listing_type} · {l.payment_model})
                           </option>
                         ))}
                       </select>
@@ -1920,7 +1933,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                     >
                       {submitting
                         ? 'Placing Order...'
-                        : `Place Order (${Number(((selectedListing?.price_points || 0) * orderQty).toFixed(2))} pts)`}
+                        : `Place Order (${Number(((selectedListing?.price_points || 0) * orderQty).toFixed(2))} KRM)`}
                     </button>
                   </>
                 )}
@@ -1948,14 +1961,14 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                       >
                         {targetProjects.map((p) => (
                           <option key={p.id} value={p.id}>
-                            {p.name} ({p.project_code}) — Goal {p.investment_goal_points} pts
+                            {p.name} ({p.project_code}) — Goal {p.investment_goal_points} KRM
                           </option>
                         ))}
                       </select>
                     </div>
                     <div className="grid grid-cols-2 gap-2 items-end">
                       <div>
-                        <label className="block font-medium mb-1">Investment Amount (pts)</label>
+                        <label className="block font-medium mb-1">Investment Amount (KRM)</label>
                         <input
                           type="number"
                           min={1}
@@ -1984,7 +1997,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                       disabled={submitting || !selectedProject}
                       className="w-full py-2.5 px-4 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold disabled:opacity-40"
                     >
-                      {submitting ? 'Committing...' : `Commit Project Investment (${investAmount} pts)`}
+                      {submitting ? 'Committing...' : `Commit Project Investment (${investAmount} KRM)`}
                     </button>
                   </>
                 )}
@@ -2062,7 +2075,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                     >
                       {submitting
                         ? 'Issuing P2P...'
-                        : `Issue P2P Transfer (${p2pAmount} pts → ${targetUid || 'Target'})`}
+                        : `Issue P2P Transfer (${p2pAmount} KRM → ${targetUid || 'Target'})`}
                     </button>
                   </>
                 ) : (
@@ -2103,7 +2116,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                     >
                       {targetOpenC2pRefs.map((r) => (
                         <option key={r.id} value={r.ref_code}>
-                          {r.ref_code} — {r.widget_name || r.description || 'Checkout'} ({r.points_amount} pts)
+                          {r.ref_code} — {r.widget_name || r.description || 'Checkout'} ({r.points_amount} KRM)
                         </option>
                       ))}
                     </select>
@@ -2252,7 +2265,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                             className="w-24 px-2 py-1.5 font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
                           />
                           <span className="text-[11px] font-mono-tabular text-stone-500 w-8">
-                            {batchDistMode === 'percentage' ? '%' : 'pts'}
+                            {batchDistMode === 'percentage' ? '%' : 'KRM'}
                           </span>
                           {batchRows.length > 1 && (
                             <button
@@ -2317,7 +2330,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                           <div className="min-w-0">
                             <p className="font-semibold truncate">{b.batch_name}</p>
                             <p className="text-[11px] font-mono-tabular text-stone-500 truncate">
-                              {b.recipients.length} UID(s) · {tot.toFixed(2)} pts · Sent {b.send_count}×
+                              {b.recipients.length} UID(s) · {tot.toFixed(2)} KRM · Sent {b.send_count}×
                             </p>
                           </div>
                           <button
@@ -2335,7 +2348,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                                     targetUid: b.recipients.map((r) => r.uid).join(', '),
                                     points: tot,
                                     status: 'Sent',
-                                    detail: `${b.batch_name} disbursed ${tot.toFixed(2)} pts.`,
+                                    detail: `${b.batch_name} disbursed ${tot.toFixed(2)} KRM.`,
                                   });
                                 }
                               } finally {
@@ -2358,6 +2371,21 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
               visibleServicesForTarget.includes('point_exchange') &&
               activeService === 'point_exchange' && (
               <form onSubmit={handleExchangeSubmit} className="space-y-2.5 pt-1">
+                <div className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1 text-[11px] font-mono-tabular">
+                  <div className="flex items-center justify-between">
+                    <span className="text-stone-500 font-sans">Reserve Pool</span>
+                    <strong className="text-emerald-700 dark:text-emerald-400">
+                      ${poolMetrics.reservePoolUsd.toFixed(2)} USD
+                    </strong>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-stone-500 font-sans">Buy Fixed / Cash-Out Rate</span>
+                    <span>
+                      ${poolMetrics.buyRateUsd.toFixed(2)} / ${poolMetrics.cashOutRateUsd.toFixed(4)} USD
+                    </span>
+                  </div>
+                </div>
+
                 <div className="flex items-center gap-1 p-0.5 rounded-lg bg-stone-100 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
                   <button
                     type="button"
@@ -2368,7 +2396,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                         : 'text-stone-500'
                     }`}
                   >
-                    Submit Proof ({openPointExchanges.length})
+                    Buy KRM ($10/KRM)
                   </button>
                   <button
                     type="button"
@@ -2379,106 +2407,74 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                         : 'text-stone-500'
                     }`}
                   >
-                    Lock Escrow Offer
+                    Cash Out KRM
                   </button>
                 </div>
 
-                {excSubMode === 'buy' ? (
-                  openPointExchanges.length === 0 ? (
-                    <p className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-stone-500">
-                      No open escrowed Point Exchange offers available right now.
-                    </p>
-                  ) : (
-                    <>
-                      <div>
-                        <label className="block font-medium mb-1">Select Escrow Offer</label>
-                        <select
-                          value={selectedExcId}
-                          onChange={(e) => setSelectedExcId(e.target.value)}
-                          className="w-full px-2.5 py-2 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                        >
-                          {openPointExchanges.map((ex) => (
-                            <option key={ex.id} value={ex.id}>
-                              {ex.exchange_code} ({ex.seller_uid}) — {ex.points_requested} pts for{' '}
-                              {ex.cash_amount} {ex.currency}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <input
-                        type="text"
-                        required
-                        value={excProofInput}
-                        onChange={(e) => setExcProofInput(e.target.value)}
-                        placeholder="Cash transfer receipt / proof link..."
-                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                      />
-                      <button
-                        type="submit"
-                        disabled={submitting || !selectedExcId}
-                        className="w-full py-2.5 px-4 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold disabled:opacity-40"
-                      >
-                        {submitting ? 'Submitting...' : 'Submit Cash Proof for Swap'}
-                      </button>
-                    </>
-                  )
-                ) : (
-                  <>
-                    <div className="grid grid-cols-3 gap-2">
-                      <div>
-                        <label className="block font-medium mb-1">Points</label>
-                        <input
-                          type="number"
-                          min={1}
-                          required
-                          value={excPointsOffer}
-                          onChange={(e) => setExcPointsOffer(Number(e.target.value))}
-                          className="w-full px-2 py-1.5 font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-medium mb-1">Cash</label>
-                        <input
-                          type="number"
-                          min={1}
-                          step="0.5"
-                          required
-                          value={excCashOffer}
-                          onChange={(e) => setExcCashOffer(Number(e.target.value))}
-                          className="w-full px-2 py-1.5 font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                        />
-                      </div>
-                      <div>
-                        <label className="block font-medium mb-1">Currency</label>
-                        <select
-                          value={excCurrency}
-                          onChange={(e) => setExcCurrency(e.target.value)}
-                          className="w-full px-2 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                        >
-                          {['USD', 'EUR', 'GBP', 'SAR', 'AED', 'EGP'].map((c) => (
-                            <option key={c} value={c}>
-                              {c}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-medium mb-1">Karam (KRM)</label>
                     <input
-                      type="text"
-                      value={excNotes}
-                      onChange={(e) => setExcNotes(e.target.value)}
-                      placeholder="Cash payment method / bank details..."
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                      type="number"
+                      min={1}
+                      step="0.5"
+                      required
+                      value={excPointsOffer}
+                      onChange={(e) => setExcPointsOffer(Number(e.target.value))}
+                      className="w-full px-2 py-1.5 font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
                     />
-                    <button
-                      type="submit"
-                      disabled={submitting}
-                      className="w-full py-2.5 px-4 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold disabled:opacity-40"
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Currency</label>
+                    <select
+                      value={excCurrency}
+                      onChange={(e) => setExcCurrency(e.target.value)}
+                      className="w-full px-2 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
                     >
-                      {submitting ? 'Locking Escrow...' : `Lock ${excPointsOffer} pts in Escrow`}
-                    </button>
-                  </>
+                      {Object.keys(poolMetrics.currencyRates).map((c) => (
+                        <option key={c} value={c}>
+                          {c}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <p className="text-[11px] font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37]">
+                  {excSubMode === 'buy'
+                    ? `Pay $${(excPointsOffer * poolMetrics.buyRateUsd).toFixed(2)} USD (${convertUsdToCurrency(excPointsOffer * poolMetrics.buyRateUsd, excCurrency, systemConfig)} ${excCurrency}) → Reserve Pool`
+                    : `Est. Payout $${(excPointsOffer * poolMetrics.cashOutRateUsd).toFixed(2)} USD (${convertUsdToCurrency(excPointsOffer * poolMetrics.cashOutRateUsd, excCurrency, systemConfig)} ${excCurrency})`}
+                </p>
+
+                {excSubMode === 'buy' && (
+                  <input
+                    type="text"
+                    required
+                    value={excProofInput}
+                    onChange={(e) => setExcProofInput(e.target.value)}
+                    placeholder="Cash deposit wire receipt / proof URL..."
+                    className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
                 )}
+
+                <input
+                  type="text"
+                  value={excNotes}
+                  onChange={(e) => setExcNotes(e.target.value)}
+                  placeholder="Settlement method / bank notes..."
+                  className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full py-2.5 px-4 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold disabled:opacity-40"
+                >
+                  {submitting
+                    ? 'Submitting...'
+                    : excSubMode === 'buy'
+                      ? `Buy ${excPointsOffer} KRM ($${(excPointsOffer * poolMetrics.buyRateUsd).toFixed(0)} USD)`
+                      : `Lock ${excPointsOffer} KRM Cash-Out`}
+                </button>
               </form>
             )}
 
@@ -2500,7 +2496,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                             {resolveReceiptNumber(srv.receipt_number, srv.log_number)} · From {srv.provider_uid}
                           </span>
                           <span className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] font-semibold">
-                            {srv.final_score} pts
+                            {srv.final_score} KRM
                           </span>
                         </div>
                         <p className="text-[11px] text-stone-600 dark:text-stone-300 truncate">
@@ -2562,7 +2558,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                             {ord.order_number} · {ord.seller_uid}
                           </span>
                           <span className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] font-semibold">
-                            {ord.total_points} pts
+                            {ord.total_points} KRM
                           </span>
                         </div>
                         <input
@@ -2653,7 +2649,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                             {ref.ref_code} from {ref.issuer_uid}
                           </p>
                           <p className="text-[11px] text-stone-500 truncate">
-                            {ref.points_amount} pts · {ref.description || 'P2P Transfer'}
+                            {ref.points_amount} KRM · {ref.description || 'P2P Transfer'}
                           </p>
                         </div>
                         <button
@@ -2674,7 +2670,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                                   targetUid: ref.issuer_uid,
                                   points: ref.points_amount,
                                   status: 'Confirmed',
-                                  detail: `Confirmed receipt of ${ref.ref_code} (+${ref.points_amount} pts).`,
+                                  detail: `Confirmed receipt of ${ref.ref_code} (+${ref.points_amount} KRM).`,
                                 });
                               } else {
                                 pushToast('error', res.message);
@@ -2700,7 +2696,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                             {ex.exchange_code} · Buyer {ex.buyer_uid || '—'}
                           </p>
                           <p className="text-[11px] text-stone-500 truncate">
-                            {ex.points_requested} pts ({ex.cash_amount} {ex.currency}) · Proof:{' '}
+                            {ex.points_requested} KRM ({ex.cash_amount} {ex.currency}) · Proof:{' '}
                             {ex.payment_proof || 'Provided'}
                           </p>
                         </div>
@@ -2720,7 +2716,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                                   targetUid: ex.buyer_uid || myUid,
                                   points: ex.points_requested,
                                   status: 'Released',
-                                  detail: `Confirmed cash receipt & released ${ex.points_requested} pts from ${ex.exchange_code} to ${ex.buyer_uid}.`,
+                                  detail: `Confirmed cash receipt & released ${ex.points_requested} KRM from ${ex.exchange_code} to ${ex.buyer_uid}.`,
                                 });
                               }
                             } finally {

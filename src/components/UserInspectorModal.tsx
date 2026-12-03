@@ -167,7 +167,7 @@ export const UserInspectorModal: React.FC = () => {
               <div>
                 <p className="text-stone-500">Hours Served</p>
                 <p className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                  {hoursGiven}h (+{scoreEarned} pts)
+                  {hoursGiven}h (+{scoreEarned} KRM)
                 </p>
               </div>
               <div>
@@ -599,7 +599,7 @@ export const UserInspectorModal: React.FC = () => {
           <div>
             <p className="text-xs text-stone-500 dark:text-stone-400">Net Balance</p>
             <p className="text-lg font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-              {metrics?.balance ?? 0} pts
+              {metrics?.balance ?? 0} KRM
             </p>
             <p className="text-[11px] font-mono-tabular text-stone-500">
               Carried {metrics?.carried_balance ?? 0}
@@ -608,7 +608,7 @@ export const UserInspectorModal: React.FC = () => {
           <div>
             <p className="text-xs text-stone-500 dark:text-stone-400">Total Earned</p>
             <p className="text-lg font-mono-tabular font-semibold text-emerald-700 dark:text-emerald-400">
-              +{metrics?.total_earned ?? 0} pts
+              +{metrics?.total_earned ?? 0} KRM
             </p>
             <p className="text-[11px] font-mono-tabular text-stone-500">
               Srv +{metrics?.score_earned ?? 0} · Cr +{metrics?.credits_in ?? 0}
@@ -617,7 +617,7 @@ export const UserInspectorModal: React.FC = () => {
           <div>
             <p className="text-xs text-stone-500 dark:text-stone-400">Total Deductions</p>
             <p className="text-lg font-mono-tabular font-semibold text-rose-700 dark:text-rose-400">
-              -{metrics?.total_deductions ?? 0} pts
+              -{metrics?.total_deductions ?? 0} KRM
             </p>
             <p className="text-[11px] font-mono-tabular text-stone-500">
               Led -{metrics?.deductions ?? 0} · Pen -{metrics?.penalty_score ?? 0}
@@ -740,7 +740,7 @@ export const UserInspectorModal: React.FC = () => {
               {profile.successor_email || 'Not configured'}
             </p>
             <p>
-              Penalty Score: {profile.penalty_score} pts · Carried Balance: {profile.carried_balance} pts
+              Penalty Score: {profile.penalty_score} KRM · Carried Balance: {profile.carried_balance} KRM
             </p>
           </div>
         ) : (

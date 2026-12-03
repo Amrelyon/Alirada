@@ -29,6 +29,8 @@ export const HomeOverviewView: React.FC = () => {
     firebaseUser,
     currentProfile,
     metricsMap,
+    poolMetrics,
+    myObligationBoundary,
     serviceLogs,
     deductionLogs,
     listings,
@@ -211,19 +213,19 @@ export const HomeOverviewView: React.FC = () => {
       <section className="space-y-3">
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5">
-            <p className="text-xs text-stone-500 dark:text-stone-400">Net Point Balance</p>
+            <p className="text-xs text-stone-500 dark:text-stone-400">Net Karam Balance</p>
             <p className="mt-1 text-2xl font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-              {metrics?.balance ?? 0} <span className="text-sm font-normal text-stone-500">pts</span>
+              {metrics?.balance ?? 0} <span className="text-sm font-normal text-stone-500">KRM</span>
             </p>
             <p className="mt-1 text-xs text-stone-500 dark:text-stone-400 font-mono-tabular">
-              Carried: {metrics?.carried_balance ?? 0} · Floor: {systemConfig.negative_points_floor} pts
+              Peg ${((metrics?.balance ?? 0) * poolMetrics.karamUsdPeg).toFixed(0)} · Floor: {systemConfig.negative_points_floor} KRM
             </p>
           </div>
 
           <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5">
             <p className="text-xs text-stone-500 dark:text-stone-400">Total Earned (Services + Credits)</p>
             <p className="mt-1 text-2xl font-mono-tabular font-semibold text-emerald-700 dark:text-emerald-400">
-              +{metrics?.total_earned ?? 0} <span className="text-sm font-normal text-stone-500">pts</span>
+              +{metrics?.total_earned ?? 0} <span className="text-sm font-normal text-stone-500">KRM</span>
             </p>
             <p className="mt-1 text-xs text-stone-500 dark:text-stone-400 font-mono-tabular">
               Service: +{metrics?.score_earned ?? 0} · Credits: +{metrics?.credits_in ?? 0}
@@ -233,7 +235,7 @@ export const HomeOverviewView: React.FC = () => {
           <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5">
             <p className="text-xs text-stone-500 dark:text-stone-400">Total Deductions</p>
             <p className="mt-1 text-2xl font-mono-tabular font-semibold text-rose-700 dark:text-rose-400">
-              -{metrics?.total_deductions ?? 0} <span className="text-sm font-normal text-stone-500">pts</span>
+              -{metrics?.total_deductions ?? 0} <span className="text-sm font-normal text-stone-500">KRM</span>
             </p>
             <p className="mt-1 text-xs text-stone-500 dark:text-stone-400 font-mono-tabular">
               Ledger: -{metrics?.deductions ?? 0} · Penalty: -{metrics?.penalty_score ?? 0}
@@ -247,6 +249,69 @@ export const HomeOverviewView: React.FC = () => {
             </p>
             <p className="mt-1 text-xs text-[#B88B1E] dark:text-[#D4AF37] font-medium font-mono-tabular">
               {metrics?.service_tier || 'Initiate'} · +{metrics?.upward_votes ?? 0}/-{metrics?.compensate_votes ?? 0} · {metrics?.today_hours ?? 0}h/{systemConfig.daily_max_hours}h
+            </p>
+          </div>
+        </div>
+
+        {/* Karam Anchor, Reserve Pool Liquidity & Obligation Boundary Strip */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-4 space-y-1">
+            <p className="font-semibold text-stone-900 dark:text-stone-100">
+              Karam (KRM) — Labor-Backed Currency
+            </p>
+            <p className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] font-semibold">
+              1 KRM = 1h × Hardship = ${poolMetrics.karamUsdPeg.toFixed(2)} USD Anchor
+            </p>
+            <p className="font-mono-tabular text-[11px] text-stone-500 dark:text-stone-400">
+              EUR {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.EUR ?? 0.92)).toFixed(2)} · GBP {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.GBP ?? 0.79)).toFixed(2)} · JOD {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.JOD ?? 0.709)).toFixed(2)} · SAR {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.SAR ?? 3.75)).toFixed(2)}
+            </p>
+          </div>
+
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-4 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-stone-900 dark:text-stone-100">
+                Reserve Liquidity Pool
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveSection('payments')}
+                className="text-[11px] font-semibold text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+              >
+                Pool Exchange →
+              </button>
+            </div>
+            <p className="font-mono-tabular text-stone-700 dark:text-stone-200">
+              Pool: <strong className="text-emerald-700 dark:text-emerald-400">${poolMetrics.reservePoolUsd.toFixed(2)} USD</strong> ÷{' '}
+              <strong>{poolMetrics.totalActivePositiveKaram.toFixed(2)}</strong> active +KRM
+            </p>
+            <p className="font-mono-tabular text-[11px] text-stone-500 dark:text-stone-400">
+              Live Cash-Out: <strong className="text-stone-900 dark:text-stone-100">${poolMetrics.cashOutRateUsd.toFixed(4)} USD/KRM</strong> (Buy fixed @ ${poolMetrics.buyRateUsd.toFixed(2)} USD/KRM)
+            </p>
+          </div>
+
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-4 space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-stone-900 dark:text-stone-100">
+                Obligation Boundary ({myObligationBoundary.dailyMaxHours}h × H{myObligationBoundary.dailyMaxHardship})
+              </span>
+              <span className="font-mono-tabular text-[11px] text-[#B88B1E] dark:text-[#D4AF37] font-semibold">
+                {myObligationBoundary.activeRecurringKaram} / {myObligationBoundary.cycleCapKaram} KRM
+              </span>
+            </div>
+            <div className="w-full h-1.5 rounded-full bg-stone-200 dark:bg-stone-800 overflow-hidden">
+              <div
+                className={`h-full rounded-full ${
+                  myObligationBoundary.utilizationPct >= 90
+                    ? 'bg-rose-500'
+                    : myObligationBoundary.utilizationPct >= 65
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                }`}
+                style={{ width: `${myObligationBoundary.utilizationPct}%` }}
+              />
+            </div>
+            <p className="text-[11px] text-stone-500 dark:text-stone-400">
+              Max recurring obligation: {myObligationBoundary.dailyCapKaram} KRM/day ({myObligationBoundary.cycleCapKaram} KRM/cycle). Above cap must pay One-Time.
             </p>
           </div>
         </div>
@@ -310,7 +375,7 @@ export const HomeOverviewView: React.FC = () => {
                         {srv.service_type}
                       </span>{' '}
                       <span className="text-stone-500">
-                        from {srv.provider_uid} · {srv.hours}h × H{srv.hardship} (+{srv.final_score} pts)
+                        from {srv.provider_uid} · {srv.hours}h × H{srv.hardship} (+{srv.final_score} KRM)
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -467,13 +532,13 @@ export const HomeOverviewView: React.FC = () => {
           </div>
           <div className="flex flex-wrap items-center gap-4 text-xs font-mono-tabular">
             <span className="text-[#B88B1E] dark:text-[#D4AF37]">
-              Invested: {platformInvestment.totalInvested} pts
+              Invested: {platformInvestment.totalInvested} KRM
             </span>
             <span className="text-rose-700 dark:text-rose-400">
-              Cost: {platformInvestment.totalCost} pts
+              Cost: {platformInvestment.totalCost} KRM
             </span>
             <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-              Income: {platformInvestment.totalIncome} pts (Live Listings +{platformInvestment.realTimeListingIncome} pts)
+              Income: {platformInvestment.totalIncome} KRM (Live Listings +{platformInvestment.realTimeListingIncome} KRM)
             </span>
           </div>
         </div>

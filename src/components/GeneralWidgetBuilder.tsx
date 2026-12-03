@@ -72,8 +72,8 @@ const ALL_SERVICE_OPTIONS: { id: PaymentWidgetServiceType; label: string; hint: 
   { id: 'project_investment', label: 'Project Investment', hint: 'Invest points into Target UID open projects' },
   { id: 'p2p_transfer', label: 'P2P Transfer', hint: 'Send P2P points or confirm incoming P2P code' },
   { id: 'c2p_payment', label: 'C2P Checkout', hint: 'Pay open C2P checkout links issued by Target UID' },
-  { id: 'batch_payment', label: 'Batch Payment', hint: 'Send or save multi-UID batch by fixed pts or %' },
-  { id: 'point_exchange', label: 'Point Exchange', hint: 'Escrowed cash-for-points swap & proof release' },
+  { id: 'batch_payment', label: 'Batch Payment', hint: 'Send or save multi-UID batch by fixed KRM or %' },
+  { id: 'point_exchange', label: 'Karam Pool Exchange', hint: 'Buy Karam ($10/KRM) or cash out from Reserve Pool' },
 ];
 
 interface ServiceSelectorGridProps {
@@ -572,7 +572,7 @@ export const GeneralWidgetBuilder: React.FC = () => {
           kind: 'exchange',
           code: e.exchange_code,
           receipt: resolveReceiptNumber(e.receipt_number, e.exchange_code),
-          summary: `${e.points_requested} pts ↔ ${e.cash_amount} ${e.currency}`,
+          summary: `${e.points_requested} KRM ↔ ${e.cash_amount} ${e.currency}`,
           points: e.points_requested,
           status: e.status,
           canReleaseExchange: e.status === 'Proof Submitted' && e.seller_uid.toUpperCase() === me,
@@ -1211,7 +1211,7 @@ export const GeneralWidgetBuilder: React.FC = () => {
                                   <div className="font-mono-tabular">
                                     <span className="font-semibold text-stone-900 dark:text-stone-100">{tx.code}</span>{' '}
                                     <span className="text-emerald-700 dark:text-emerald-400">({tx.receipt})</span>{' '}
-                                    · {tx.summary} · {tx.points} pts · <span className="font-semibold">{tx.status}</span>
+                                    · {tx.summary} · {tx.points} KRM · <span className="font-semibold">{tx.status}</span>
                                   </div>
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     {tx.canConfirmService && (
@@ -1584,7 +1584,7 @@ export const GeneralWidgetBuilder: React.FC = () => {
                                   <div className="font-mono-tabular">
                                     <span className="font-semibold text-stone-900 dark:text-stone-100">{tx.code}</span>{' '}
                                     <span className="text-emerald-700 dark:text-emerald-400">({tx.receipt})</span>{' '}
-                                    · {tx.summary} · {tx.points} pts · <span className="font-semibold">{tx.status}</span>
+                                    · {tx.summary} · {tx.points} KRM · <span className="font-semibold">{tx.status}</span>
                                   </div>
                                   <div className="flex items-center gap-1.5 flex-wrap">
                                     {tx.canConfirmService && (

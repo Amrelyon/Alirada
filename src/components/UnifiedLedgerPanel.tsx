@@ -804,7 +804,7 @@ export const UnifiedLedgerPanel: React.FC = () => {
                 -{activeUidMetrics.total_deductions} Deducted
               </span>
               <span className="font-bold text-stone-900 dark:text-stone-100">
-                Net: {activeUidMetrics.balance} pts
+                Net: {activeUidMetrics.balance} KRM
               </span>
             </div>
           )}

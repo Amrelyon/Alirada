@@ -77,7 +77,7 @@ const ADMIN_GUIDE_SECTIONS: AdminGuideSection[] = [
     steps: [
       'Members inspecting or dealing with a user can submit a Profile Image mismatch report with one click inside User Inspector → Picture Log History or Report Dialog.',
       'In the User Reports Queue, click Open in Video Call Desk next to any Profile Image report to inspect the suspect’s full Picture Log History and start a live verification call.',
-      'Save persistent investigation notes, apply Penalty (-25 pts) or Freeze UID if fraud is confirmed, and mark the report Actioned or Dismissed.',
+      'Save persistent investigation notes, apply Penalty (-25 KRM) or Freeze UID if fraud is confirmed, and mark the report Actioned or Dismissed.',
     ],
     criticalRules: [
       'Every report preserves an audit Target Snapshot so evidence remains clear even if profile text changes later.',
@@ -92,7 +92,7 @@ const ADMIN_GUIDE_SECTIONS: AdminGuideSection[] = [
     summary:
       'Ensure every real transaction builds a unique human-verified trust graph rather than circular ring voting.',
     steps: [
-      'Every pair of dealing members (Service Log, Requested Servant, Marketplace Order, P2P, C2P, Batch, or Point Exchange) is prompted to recognize each other at least once (Upward +1 or Compensate -1) and may update/change their recognition later if needed.',
+      'Every pair of dealing members (Service Log, Requested Servant, Marketplace Order, P2P, C2P, Batch, or Reserve Pool Exchange) is prompted to recognize each other at least once (Upward +1 or Compensate -1) and may update/change their recognition later if needed.',
       'Inspect the Recognition UID Uniqueness & Collusion Monitor table: healthy real-world dealers maintain high Recognizer Uniqueness %, while sybil clusters share high identical overlap % across the same small set of UIDs.',
       'If two or more UIDs show low uniqueness (< 50%) and high identical overlap, click Log Fraud Case or open them in Video Call Desk to verify they are distinct real individuals.',
     ],
@@ -109,8 +109,8 @@ const ADMIN_GUIDE_SECTIONS: AdminGuideSection[] = [
     summary:
       'Enforce fair credit rules, distribute collected platform micro-fees, and fund verified charity cases.',
     steps: [
-      'Use Member Discipline & Compliance to apply PENALTY (point deduction), FREEZE (temporarily halt outgoing operations), LEGAL_BLOCK, or RESTORE Active status with an audit reason.',
-      'Use Platform Fee-Pool Batch Transfer to distribute collected micro-fees to single or multiple UIDs using fixed points or percentages (%), and save recurring payout templates.',
+      'Use Member Discipline & Compliance to apply PENALTY (KRM deduction), FREEZE (temporarily halt outgoing operations), LEGAL_BLOCK, or RESTORE Active status with an audit reason.',
+      'Use Platform Fee-Pool Batch Transfer to distribute collected micro-fees to single or multiple UIDs using fixed KRM or percentages (%), and save recurring payout templates.',
       'For Charity / Vulnerable Entities, inspect submitted evidence first, select One-Time or Monthly grant cadence, and disburse approved cooperative aid.',
     ],
     criticalRules: [
@@ -128,7 +128,7 @@ const ADMIN_GUIDE_SECTIONS: AdminGuideSection[] = [
     steps: [
       'Root Admin can grant scoped Admin Task Delegation (Economy Settings, Member Discipline, Charity Approvals, Reports Queue, Cycle Archiving, Mock Data Purge) to trusted verified emails/UIDs.',
       'Before opening to public live communities, run the 2-step Mock & Demo Data Purge so only real live accounts and transactions exist.',
-      'Adjust Negative Floor, Daily Warn/Max Hours, Daily Micro-Fee, Intro Video URL, Marketplace Categories, Custom Services, and Master Community Project Standards (20 categories / 110+ types) as the cooperative scales.',
+      'Adjust Negative Floor, Daily Warn/Max Hours, Karam USD Peg ($10), Aligned FX rates, Obligation Boundary (4h × H4), Daily Micro-Fee, Marketplace Categories, and Master Project Standards as the cooperative scales.',
     ],
     criticalRules: [
       'Only the Root Admin account can grant or revoke admin task delegations.',
@@ -145,12 +145,30 @@ const ADMIN_GUIDE_SECTIONS: AdminGuideSection[] = [
       'Trace and resolve pending unfulfilled payments, orphaned listing_id locks blocking closure, phantom open P2Ps, and member participation safely from one dashboard.',
     steps: [
       'Inspect Admin Obligations, Unfulfilled Payments & Orphaned Trace Queue in Operations & Economy to catch any awaiting order referencing a deleted listing or direct project listing_id.',
-      'Use Force Fulfill & Unlock or Cancel & Unlock on any stuck pending order, service, open P2P/C2P, escrowed swap, or active investment; click Unlock Listing / Unlock Project whenever a parent entity is stuck on HasObligations with zero active orders.',
-      'Manage all Marketplace Listings, Cooperative Projects, General Widgets, Business Setups, Refs, and Swaps from Full Platform Content Control, and review every user’s live status and obligations in the Safe Participation Roster.',
+      'Use Force Fulfill & Unlock or Cancel & Unlock on any stuck pending order, service, open P2P/C2P, Reserve Pool exchange, or active investment; click Unlock Listing / Unlock Project whenever a parent entity is stuck on HasObligations with zero active orders.',
+      'Manage all Marketplace Listings, Cooperative Projects, General Widgets, Business Setups, Refs, and Exchanges from Full Platform Content Control, and review every user’s live status and obligations in the Safe Participation Roster.',
     ],
     criticalRules: [
       'P2P transfers default to requiring a specific Target Receiver UID unless explicitly marked as an Open Claim Voucher, preventing daily phantom open P2P vouchers.',
       'All platform transactions consolidate into ONE single Unified UID Transaction Ledger searchable by Receipt #, Reference Code, listing_id, project_id, and UID.',
+    ],
+  },
+  {
+    id: 'karam-pool-treasury',
+    title: '8. Karam ($10 USD Peg), Reserve Liquidity Pool & Obligation Boundary SOP',
+    targetTab: 'operations',
+    actionLabel: 'Open Reserve Pool Monitor',
+    icon: Coins,
+    summary:
+      'Verify Reserve Pool cash deposits at $10/KRM, release cash-out payouts at min($10, Pool ÷ Active +KRM), and enforce the 4h × H4 recurring cap.',
+    steps: [
+      'When a member submits a POOL BUY-IN, confirm real-money receipt in the Reserve Pool custody account before clicking Verify Cash Deposit & Issue KRM—this mints +K KRM to the buyer and increases Reserve Pool liquidity.',
+      'When a member requests a POOL CASH-OUT, confirm the dynamic rate (min($10.00, Reserve Pool USD ÷ Active Positive KRM)), send fiat payout, and click Confirm Cash Payout & Redeem to deduct their locked KRM and pool balance.',
+      'Keep Karam USD Peg ($10), aligned world currency rates (EUR, GBP, JOD, SAR, AED, EGP), and the 4h/day × H4 Obligation Boundary calibrated under Platform Economy Settings.',
+    ],
+    criticalRules: [
+      'Never approve a POOL BUY-IN without verified fiat settlement receipt; unbacked KRM inflation lowers the Reserve Pool cash-out rate for every working member.',
+      'Verify high-hardship service logs and live Video Call KYC before processing large cash-out redemptions.',
     ],
   },
 ];
