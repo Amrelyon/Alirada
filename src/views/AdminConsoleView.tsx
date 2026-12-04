@@ -54,6 +54,7 @@ export const AdminConsoleView: React.FC = () => {
   const {
     isRootAdmin,
     isAdmin,
+    currentProfile,
     adminDelegates,
     myDelegatedTasks,
     mockDataCleared,
@@ -411,6 +412,27 @@ export const AdminConsoleView: React.FC = () => {
           </span>
         </div>
       </div>
+
+      {isRootAdmin && currentProfile.universal_id !== 'UID-1' && (
+        <div className="p-4 rounded-xl border border-rose-400/60 bg-rose-50/80 dark:bg-rose-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="space-y-0.5">
+            <p className="font-semibold text-rose-900 dark:text-rose-200 flex items-center gap-1.5">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              Root Admin Universal ID Recovery ({currentProfile.universal_id} → UID-1)
+            </p>
+            <p className="text-rose-800 dark:text-rose-300">
+              Your Root Admin account ({ROOT_ADMIN_EMAIL}) is currently set to {currentProfile.universal_id}. Click to restore only your Root Admin account back to UID-1 without altering any test user accounts.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => repairDuplicateProfileUid(currentProfile.uid, 'UID-1')}
+            className="px-3.5 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-semibold shrink-0"
+          >
+            Restore Admin ID to UID-1
+          </button>
+        </div>
+      )}
 
       {/* Admin Workspace Sub-Navigation */}
       <div className="flex flex-wrap items-center gap-2 border-b border-stone-200 dark:border-stone-800 pb-3">

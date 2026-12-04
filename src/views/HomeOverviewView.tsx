@@ -28,6 +28,7 @@ export const HomeOverviewView: React.FC = () => {
   const {
     firebaseUser,
     isLiveFirestore,
+    isRootAdmin,
     profiles,
     currentProfile,
     metricsMap,
@@ -51,6 +52,7 @@ export const HomeOverviewView: React.FC = () => {
     notifications,
     markNotificationRead,
     confirmServiceLogReceipt,
+    repairDuplicateProfileUid,
   } = useAlirada();
 
   const [hideIntroVideo, setHideIntroVideo] = useState(false);
@@ -121,6 +123,25 @@ export const HomeOverviewView: React.FC = () => {
 
   return (
     <div className="space-y-8">
+      {isRootAdmin && isLiveFirestore && currentProfile.universal_id !== 'UID-1' && currentProfile.universal_id !== 'PENDING' && (
+        <div className="p-4 rounded-xl border border-rose-400/60 bg-rose-50/80 dark:bg-rose-950/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="space-y-0.5">
+            <p className="font-semibold text-rose-900 dark:text-rose-200">
+              Root Admin ID Notice: Your account is currently {currentProfile.universal_id} instead of UID-1
+            </p>
+            <p className="text-rose-800 dark:text-rose-300">
+              No automatic changes are made without your consent. Click to restore only your Root Admin account back to UID-1.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => repairDuplicateProfileUid(currentProfile.uid, 'UID-1')}
+            className="px-3.5 py-2 rounded-lg bg-rose-700 hover:bg-rose-800 text-white font-semibold shrink-0"
+          >
+            Restore Admin ID to UID-1
+          </button>
+        </div>
+      )}
       {/* Hero / Personal Ledger Overview */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <div className="lg:col-span-7 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 flex flex-col justify-between gap-6">

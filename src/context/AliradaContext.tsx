@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
 import {
   collection,
@@ -1700,20 +1700,21 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       const num = parseUniversalIdNumber(uidNorm);
       const sole = list[0];
       const soleEmail = (privateProfileMap[sole.uid]?.email || sole.email || '').toLowerCase();
-      if (
-        num !== null &&
-        num >= 1 &&
-        num <= 9 &&
-        !(num === 1 && soleEmail === ROOT_ADMIN_EMAIL)
+      const isCurrentRootAdmin = Boolean(isRootAdmin && firebaseUser && sole.uid === firebaseUser.uid);
+      if (num !== null && num >= 2 && num <= 9) {
+        results.push({ universalId: uidNorm, reason: 'RESERVED_RANGE', profiles: list });
+      } else if (
+        num === 1 &&
+        !isCurrentRootAdmin &&
+        soleEmail !== '' &&
+        soleEmail !== ROOT_ADMIN_EMAIL
       ) {
         results.push({ universalId: uidNorm, reason: 'RESERVED_RANGE', profiles: list });
       }
     });
 
     return results;
-  }, [isLiveFirestore, liveProfiles, privateProfileMap]);
-
-  const repairedReservedUidsRef = useRef<Set<string>>(new Set());
+  }, [isLiveFirestore, liveProfiles, privateProfileMap, isRootAdmin, firebaseUser]);
 
   const pictureLogs = useMemo(() => {
     const merged = isLiveFirestore ? mergeById(livePictureLogs, localPictureLogs) : localPictureLogs;
@@ -6862,10 +6863,23 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const target = profiles.find((p) => p.uid === targetAuthUid || p.id === targetAuthUid);
     if (!target || SEED_IDS.profiles.has(target.id)) return null;
 
+    const targetEmail = (privateProfileMap[target.uid]?.email || target.email || '').toLowerCase();
+    const isTargetRootAdmin = Boolean(
+      targetEmail === ROOT_ADMIN_EMAIL ||
+        (isRootAdmin && firebaseUser && target.uid === firebaseUser.uid)
+    );
+    const requestedUid = (nextUniversalId || '').trim().toUpperCase();
+    const uid1InUseByOtherLive = profiles.some(
+      (p) =>
+        p.uid !== target.uid &&
+        !SEED_IDS.profiles.has(p.id) &&
+        p.universal_id.trim().toUpperCase() === 'UID-1'
+    );
+
     const usedNums = new Set<number>([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     let maxNum = 9;
     profiles.forEach((p) => {
-      if (p.uid !== target.uid) {
+      if (p.uid !== target.uid && !SEED_IDS.profiles.has(p.id)) {
         const n = parseUniversalIdNumber(p.universal_id);
         if (n !== null) {
           usedNums.add(n);
@@ -6874,8 +6888,15 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     });
 
-    let resolvedNextUid = (nextUniversalId || '').trim().toUpperCase();
-    if (!/^UID-[0-9]+$/.test(resolvedNextUid) || usedNums.has(Number(resolvedNextUid.replace('UID-', '')))) {
+    let resolvedNextUid = requestedUid;
+    const allowRestoreRootUid1 =
+      requestedUid === 'UID-1' && isTargetRootAdmin && !uid1InUseByOtherLive;
+
+    if (
+      !allowRestoreRootUid1 &&
+      (!/^UID-[0-9]+$/.test(resolvedNextUid) ||
+        usedNums.has(Number(resolvedNextUid.replace('UID-', ''))))
+    ) {
       let candidate = Math.max(10, maxNum + 1);
       while (usedNums.has(candidate)) {
         candidate += 1;
@@ -6916,18 +6937,13 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             updatedAt: serverTimestamp(),
           });
         }
-        const swapUid = (val?: string) =>
-          val && val.trim().toUpperCase() === oldUid.trim().toUpperCase() ? resolvedNextUid : val;
         if (oldUid && oldUid.toUpperCase() !== 'PENDING') {
+          const oldUpper = oldUid.trim().toUpperCase();
           for (const srv of liveServiceLogs) {
-            if (
-              (srv.provider_auth_uid === target.uid && srv.provider_uid.toUpperCase() === oldUid.toUpperCase()) ||
-              srv.recipient_uid.toUpperCase() === oldUid.toUpperCase()
-            ) {
+            if (srv.provider_auth_uid === target.uid && srv.provider_uid.toUpperCase() === oldUpper) {
               try {
                 await updateDoc(doc(db, 'service_logs', srv.id), {
-                  provider_uid: swapUid(srv.provider_uid),
-                  recipient_uid: swapUid(srv.recipient_uid),
+                  provider_uid: resolvedNextUid,
                 });
               } catch {
                 // continue best-effort migration
@@ -6935,14 +6951,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
           }
           for (const req of liveDeductionLogs) {
-            if (
-              req.requested_servant_uid.toUpperCase() === oldUid.toUpperCase() ||
-              (req.requester_auth_uid === target.uid && req.requester_uid.toUpperCase() === oldUid.toUpperCase())
-            ) {
+            if (req.requester_auth_uid === target.uid && req.requester_uid.toUpperCase() === oldUpper) {
               try {
                 await updateDoc(doc(db, 'requested_servant_logs', req.id), {
-                  requested_servant_uid: swapUid(req.requested_servant_uid),
-                  requester_uid: swapUid(req.requester_uid),
+                  requester_uid: resolvedNextUid,
                 });
               } catch {
                 // continue best-effort migration
@@ -6950,14 +6962,13 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
           }
           for (const ord of liveOrders) {
-            if (
-              (ord.buyer_auth_uid === target.uid && ord.buyer_uid.toUpperCase() === oldUid.toUpperCase()) ||
-              (ord.seller_auth_uid === target.uid && ord.seller_uid.toUpperCase() === oldUid.toUpperCase())
-            ) {
+            const matchBuyer = ord.buyer_auth_uid === target.uid && ord.buyer_uid.toUpperCase() === oldUpper;
+            const matchSeller = ord.seller_auth_uid === target.uid && ord.seller_uid.toUpperCase() === oldUpper;
+            if (matchBuyer || matchSeller) {
               try {
                 await updateDoc(doc(db, 'orders', ord.id), {
-                  buyer_uid: swapUid(ord.buyer_uid),
-                  seller_uid: swapUid(ord.seller_uid),
+                  buyer_uid: matchBuyer ? resolvedNextUid : ord.buyer_uid,
+                  seller_uid: matchSeller ? resolvedNextUid : ord.seller_uid,
                   updatedAt: serverTimestamp(),
                 });
               } catch {
@@ -6966,15 +6977,16 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
           }
           for (const refDoc of liveRefs) {
-            if (
-              (refDoc.issuer_auth_uid === target.uid && refDoc.issuer_uid.toUpperCase() === oldUid.toUpperCase()) ||
-              (refDoc.counterparty_auth_uid === target.uid &&
-                (refDoc.counterparty_uid || '').toUpperCase() === oldUid.toUpperCase())
-            ) {
+            const matchIssuer =
+              refDoc.issuer_auth_uid === target.uid && refDoc.issuer_uid.toUpperCase() === oldUpper;
+            const matchCp =
+              refDoc.counterparty_auth_uid === target.uid &&
+              (refDoc.counterparty_uid || '').toUpperCase() === oldUpper;
+            if (matchIssuer || matchCp) {
               try {
                 await updateDoc(doc(db, 'transaction_refs', refDoc.id), {
-                  issuer_uid: swapUid(refDoc.issuer_uid),
-                  counterparty_uid: swapUid(refDoc.counterparty_uid) || '',
+                  issuer_uid: matchIssuer ? resolvedNextUid : refDoc.issuer_uid,
+                  counterparty_uid: matchCp ? resolvedNextUid : refDoc.counterparty_uid || '',
                   updatedAt: serverTimestamp(),
                 });
               } catch {
@@ -6983,14 +6995,15 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
           }
           for (const exc of liveExchanges) {
-            if (
-              (exc.seller_auth_uid === target.uid && exc.seller_uid.toUpperCase() === oldUid.toUpperCase()) ||
-              (exc.buyer_auth_uid === target.uid && (exc.buyer_uid || '').toUpperCase() === oldUid.toUpperCase())
-            ) {
+            const matchSeller =
+              exc.seller_auth_uid === target.uid && exc.seller_uid.toUpperCase() === oldUpper;
+            const matchBuyer =
+              exc.buyer_auth_uid === target.uid && (exc.buyer_uid || '').toUpperCase() === oldUpper;
+            if (matchSeller || matchBuyer) {
               try {
                 await updateDoc(doc(db, 'point_exchanges', exc.id), {
-                  seller_uid: swapUid(exc.seller_uid),
-                  buyer_uid: swapUid(exc.buyer_uid) || '',
+                  seller_uid: matchSeller ? resolvedNextUid : exc.seller_uid,
+                  buyer_uid: matchBuyer ? resolvedNextUid : exc.buyer_uid || '',
                   updatedAt: serverTimestamp(),
                 });
               } catch {
@@ -6999,7 +7012,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
           }
           for (const lst of liveListings) {
-            if (lst.owner_auth_uid === target.uid && lst.owner_uid.toUpperCase() === oldUid.toUpperCase()) {
+            if (lst.owner_auth_uid === target.uid && lst.owner_uid.toUpperCase() === oldUpper) {
               try {
                 await updateDoc(doc(db, 'listings', lst.id), {
                   owner_uid: resolvedNextUid,
@@ -7011,14 +7024,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             }
           }
           for (const v of liveVotes) {
-            if (
-              (v.recognizer_auth_uid === target.uid && v.recognizer_uid.toUpperCase() === oldUid.toUpperCase()) ||
-              v.target_uid.toUpperCase() === oldUid.toUpperCase()
-            ) {
+            if (v.recognizer_auth_uid === target.uid && v.recognizer_uid.toUpperCase() === oldUpper) {
               try {
                 await updateDoc(doc(db, 'recognition_votes', v.id), {
-                  target_uid: swapUid(v.target_uid),
-                  recognizer_uid: swapUid(v.recognizer_uid),
+                  recognizer_uid: resolvedNextUid,
                   updatedAt: serverTimestamp(),
                 });
               } catch {
@@ -7032,8 +7041,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           actor_uid: currentProfile.universal_id,
           target_uid: resolvedNextUid,
           target_auth_uid: target.uid,
-          title: 'Universal ID Assigned & Verified',
-          message: `Administrator reassigned your colliding Universal ID from ${oldUid} to unique ${resolvedNextUid}.`,
+          title: 'Universal ID Updated',
+          message: `Administrator updated Universal ID from ${oldUid} to ${resolvedNextUid}.`,
           is_admin_alert: false,
           read: false,
           createdAt: serverTimestamp(),
@@ -7044,28 +7053,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     }
 
-    pushToast('success', `Reassigned ${target.full_name} from ${oldUid} to unique ${resolvedNextUid}.`);
+    pushToast('success', `Reassigned ${target.full_name} from ${oldUid} to ${resolvedNextUid}.`);
     return resolvedNextUid;
   };
-
-  useEffect(() => {
-    if (!isLiveFirestore || !isRootAdmin || uidCollisions.length === 0) return;
-    uidCollisions
-      .filter((col) => col.reason === 'RESERVED_RANGE')
-      .forEach((col) => {
-        col.profiles.forEach((prof) => {
-          if (
-            !prof.uid ||
-            SEED_IDS.profiles.has(prof.id) ||
-            repairedReservedUidsRef.current.has(prof.uid)
-          ) {
-            return;
-          }
-          repairedReservedUidsRef.current.add(prof.uid);
-          void repairDuplicateProfileUid(prof.uid);
-        });
-      });
-  }, [isLiveFirestore, isRootAdmin, uidCollisions]);
 
   const revokeAdminDelegation: AliradaContextValue['revokeAdminDelegation'] = async (delegateId) => {
     if (!requireVerifiedAuth() || !isRootAdmin || !firebaseUser) {
