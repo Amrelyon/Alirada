@@ -1947,11 +1947,21 @@ export function getDealtCounterpartyUids(
 
   for (const l of data.serviceLogs) addOther(l.provider_uid, l.recipient_uid);
   for (const d of data.deductionLogs) addOther(d.requested_servant_uid, d.requester_uid);
-  for (const o of data.orders) addOther(o.buyer_uid, o.seller_uid);
-  for (const e of data.pointExchanges) addOther(e.seller_uid, e.buyer_uid);
+  for (const o of data.orders) {
+    if (o.order_status === 'Cancelled' || o.order_status === 'Rejected') continue;
+    addOther(o.buyer_uid, o.seller_uid);
+  }
+  for (const e of data.pointExchanges) {
+    if (e.status === 'Cancelled' || e.status === 'Deactivated') continue;
+    addOther(e.seller_uid, e.buyer_uid);
+  }
 
   for (const r of data.transactionRefs) {
-    addOther(r.issuer_uid, r.counterparty_uid);
+    const hasSettlements = (r.c2p_settlements || []).length > 0;
+    if ((r.status === 'Cancelled' || r.status === 'Deactivated') && !hasSettlements) continue;
+    if (r.status === 'Confirmed' || r.ref_type === 'C2P') {
+      addOther(r.issuer_uid, r.counterparty_uid);
+    }
     for (const s of r.c2p_settlements || []) {
       addOther(r.issuer_uid, s.payer_uid);
     }
@@ -1982,7 +1992,8 @@ export function hasDealtWithUid(
 export function getPendingRecognitionUids(
   myUid: string,
   data: DealingGraphInput,
-  recognitionVotes: RecognitionVote[]
+  recognitionVotes: RecognitionVote[],
+  eligibleCounterpartyUids?: Set<string>
 ): string[] {
   const me = normUid(myUid);
   if (!me || me === 'GUEST') return [];
@@ -1991,7 +2002,11 @@ export function getPendingRecognitionUids(
       .filter((v) => normUid(v.recognizer_uid) === me)
       .map((v) => normUid(v.target_uid))
   );
-  return getDealtCounterpartyUids(me, data).filter((uid) => !recognized.has(uid));
+  return getDealtCounterpartyUids(me, data).filter((uid) => {
+    if (recognized.has(uid)) return false;
+    if (eligibleCounterpartyUids && !eligibleCounterpartyUids.has(uid)) return false;
+    return true;
+  });
 }
 
 export const DEFAULT_CURRENCY_RATES_PER_USD: Record<string, number> = {

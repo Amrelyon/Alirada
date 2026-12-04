@@ -388,10 +388,8 @@ export const GeneralWidgetBuilder: React.FC = () => {
   const [enabledServices, setEnabledServices] = useState<PaymentWidgetServiceType[]>(
     ALL_SERVICE_OPTIONS.map((s) => s.id)
   );
-  const [platformInput, setPlatformInput] = useState('https://');
-  const [allowedPlatforms, setAllowedPlatforms] = useState<string[]>([
-    'https://partner-platform.com',
-  ]);
+  const [platformInput, setPlatformInput] = useState('');
+  const [allowedPlatforms, setAllowedPlatforms] = useState<string[]>([]);
   const [perServiceMap, setPerServiceMap] = useState<
     Partial<Record<PaymentWidgetServiceType, string[]>>
   >({});
@@ -624,7 +622,7 @@ export const GeneralWidgetBuilder: React.FC = () => {
       return;
     }
     setAllowedPlatforms((prev) => (prev.includes(norm) ? prev : [...prev, norm]));
-    setPlatformInput('https://');
+    setPlatformInput('');
   };
 
   const removePlatformUrl = (url: string) => {
@@ -705,6 +703,12 @@ export const GeneralWidgetBuilder: React.FC = () => {
       required_client_fields: requiredClientFields,
     });
     if (saved) {
+      if (!editingId) {
+        setAllowedPlatforms([]);
+        setPlatformInput('');
+        setPerServiceMap({});
+        setShowPerServiceLocks(false);
+      }
       setEditingId(undefined);
       setSelectedWidgetId(saved.id);
     }
@@ -943,10 +947,10 @@ export const GeneralWidgetBuilder: React.FC = () => {
             {/* Authorized Platform Links */}
             <div className="space-y-2">
               <label className="block font-medium">
-                Authorized Used Platform Links ({allowedPlatforms.length})
+                Authorized Used Platform Links ({allowedPlatforms.length}) — Optional
               </label>
               <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                Specify every website URL where your public widget is embedded. Embedded execution is blocked on unlisted hosts.
+                Optional: Leave empty to allow this widget on any website, or add specific website URLs to restrict where your widget can execute.
               </p>
               <div className="flex gap-2">
                 <input
@@ -1414,7 +1418,7 @@ export const GeneralWidgetBuilder: React.FC = () => {
                   type="text"
                   value={bizPlatformUrl}
                   onChange={(e) => setBizPlatformUrl(e.target.value)}
-                  placeholder="https://partner-platform.com (optional)"
+                  placeholder="https://your-platform.com (optional)"
                   className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
                 />
               </div>

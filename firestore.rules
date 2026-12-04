@@ -668,8 +668,8 @@ service cloud.firestore {
         (!('description' in data) || isOptStr(data.description, 500)) &&
         data.enabled_services is list && data.enabled_services.size() >= 1 && data.enabled_services.size() <= 8 &&
         data.enabled_services[0] is string &&
-        data.allowed_platform_urls is list && data.allowed_platform_urls.size() >= 1 && data.allowed_platform_urls.size() <= 30 &&
-        data.allowed_platform_urls[0] is string &&
+        data.allowed_platform_urls is list && data.allowed_platform_urls.size() <= 30 &&
+        (data.allowed_platform_urls.size() == 0 || data.allowed_platform_urls[0] is string) &&
         (!('service_platform_map' in data) || data.service_platform_map is map) &&
         data.target_lock_mode in ['flexible', 'locked_to_owner'] &&
         (!('trigger_type' in data) || data.trigger_type in ['None', 'Redirect URL', 'Webhook/Notification', 'Access Grant', 'Order Creation', 'Manual Verification Request']) &&

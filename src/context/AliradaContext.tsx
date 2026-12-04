@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
 import {
   collection,
@@ -545,7 +545,7 @@ const GUEST_PROFILE: AliradaProfile = {
   created_at: '2026-01-01T00:00:00Z',
 };
 
-const SEED_IDS = {
+export const SEED_IDS = {
   profiles: new Set(SEED_PROFILES.map((x) => x.id)),
   serviceLogs: new Set(SEED_SERVICE_LOGS.map((x) => x.id)),
   deductions: new Set(SEED_DEDUCTION_LOGS.map((x) => x.id)),
@@ -1712,6 +1712,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     return results;
   }, [isLiveFirestore, liveProfiles, privateProfileMap]);
+
+  const repairedReservedUidsRef = useRef<Set<string>>(new Set());
 
   const pictureLogs = useMemo(() => {
     const merged = isLiveFirestore ? mergeById(livePictureLogs, localPictureLogs) : localPictureLogs;
@@ -5754,10 +5756,6 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           .filter(Boolean)
       )
     );
-    if (cleanUrls.length === 0) {
-      pushToast('error', 'Specify at least one authorized platform link (e.g. https://yoursite.com).');
-      return null;
-    }
 
     const cleanServiceMap: Partial<Record<PaymentWidgetServiceType, string[]>> = {};
     if (payload.service_platform_map) {
@@ -5890,7 +5888,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       'success',
       existing
         ? `Updated Quick-Pay Widget ${widgetCode}.`
-        : `Configured & locked Quick-Pay Widget ${widgetCode} to ${cleanUrls.length} platform link(s).`
+        : cleanUrls.length > 0
+          ? `Configured & locked Quick-Pay Widget ${widgetCode} to ${cleanUrls.length} platform link(s).`
+          : `Configured Quick-Pay Widget ${widgetCode} (multi-platform enabled).`
     );
     return record;
   };
@@ -6916,6 +6916,117 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             updatedAt: serverTimestamp(),
           });
         }
+        const swapUid = (val?: string) =>
+          val && val.trim().toUpperCase() === oldUid.trim().toUpperCase() ? resolvedNextUid : val;
+        if (oldUid && oldUid.toUpperCase() !== 'PENDING') {
+          for (const srv of liveServiceLogs) {
+            if (
+              (srv.provider_auth_uid === target.uid && srv.provider_uid.toUpperCase() === oldUid.toUpperCase()) ||
+              srv.recipient_uid.toUpperCase() === oldUid.toUpperCase()
+            ) {
+              try {
+                await updateDoc(doc(db, 'service_logs', srv.id), {
+                  provider_uid: swapUid(srv.provider_uid),
+                  recipient_uid: swapUid(srv.recipient_uid),
+                });
+              } catch {
+                // continue best-effort migration
+              }
+            }
+          }
+          for (const req of liveDeductionLogs) {
+            if (
+              req.requested_servant_uid.toUpperCase() === oldUid.toUpperCase() ||
+              (req.requester_auth_uid === target.uid && req.requester_uid.toUpperCase() === oldUid.toUpperCase())
+            ) {
+              try {
+                await updateDoc(doc(db, 'requested_servant_logs', req.id), {
+                  requested_servant_uid: swapUid(req.requested_servant_uid),
+                  requester_uid: swapUid(req.requester_uid),
+                });
+              } catch {
+                // continue best-effort migration
+              }
+            }
+          }
+          for (const ord of liveOrders) {
+            if (
+              (ord.buyer_auth_uid === target.uid && ord.buyer_uid.toUpperCase() === oldUid.toUpperCase()) ||
+              (ord.seller_auth_uid === target.uid && ord.seller_uid.toUpperCase() === oldUid.toUpperCase())
+            ) {
+              try {
+                await updateDoc(doc(db, 'orders', ord.id), {
+                  buyer_uid: swapUid(ord.buyer_uid),
+                  seller_uid: swapUid(ord.seller_uid),
+                  updatedAt: serverTimestamp(),
+                });
+              } catch {
+                // continue best-effort migration
+              }
+            }
+          }
+          for (const refDoc of liveRefs) {
+            if (
+              (refDoc.issuer_auth_uid === target.uid && refDoc.issuer_uid.toUpperCase() === oldUid.toUpperCase()) ||
+              (refDoc.counterparty_auth_uid === target.uid &&
+                (refDoc.counterparty_uid || '').toUpperCase() === oldUid.toUpperCase())
+            ) {
+              try {
+                await updateDoc(doc(db, 'transaction_refs', refDoc.id), {
+                  issuer_uid: swapUid(refDoc.issuer_uid),
+                  counterparty_uid: swapUid(refDoc.counterparty_uid) || '',
+                  updatedAt: serverTimestamp(),
+                });
+              } catch {
+                // continue best-effort migration
+              }
+            }
+          }
+          for (const exc of liveExchanges) {
+            if (
+              (exc.seller_auth_uid === target.uid && exc.seller_uid.toUpperCase() === oldUid.toUpperCase()) ||
+              (exc.buyer_auth_uid === target.uid && (exc.buyer_uid || '').toUpperCase() === oldUid.toUpperCase())
+            ) {
+              try {
+                await updateDoc(doc(db, 'point_exchanges', exc.id), {
+                  seller_uid: swapUid(exc.seller_uid),
+                  buyer_uid: swapUid(exc.buyer_uid) || '',
+                  updatedAt: serverTimestamp(),
+                });
+              } catch {
+                // continue best-effort migration
+              }
+            }
+          }
+          for (const lst of liveListings) {
+            if (lst.owner_auth_uid === target.uid && lst.owner_uid.toUpperCase() === oldUid.toUpperCase()) {
+              try {
+                await updateDoc(doc(db, 'listings', lst.id), {
+                  owner_uid: resolvedNextUid,
+                  updatedAt: serverTimestamp(),
+                });
+              } catch {
+                // continue best-effort migration
+              }
+            }
+          }
+          for (const v of liveVotes) {
+            if (
+              (v.recognizer_auth_uid === target.uid && v.recognizer_uid.toUpperCase() === oldUid.toUpperCase()) ||
+              v.target_uid.toUpperCase() === oldUid.toUpperCase()
+            ) {
+              try {
+                await updateDoc(doc(db, 'recognition_votes', v.id), {
+                  target_uid: swapUid(v.target_uid),
+                  recognizer_uid: swapUid(v.recognizer_uid),
+                  updatedAt: serverTimestamp(),
+                });
+              } catch {
+                // continue best-effort migration
+              }
+            }
+          }
+        }
         const notifId = makeId('notif');
         await setDoc(doc(db, 'notifications', notifId), {
           actor_uid: currentProfile.universal_id,
@@ -6936,6 +7047,25 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pushToast('success', `Reassigned ${target.full_name} from ${oldUid} to unique ${resolvedNextUid}.`);
     return resolvedNextUid;
   };
+
+  useEffect(() => {
+    if (!isLiveFirestore || !isRootAdmin || uidCollisions.length === 0) return;
+    uidCollisions
+      .filter((col) => col.reason === 'RESERVED_RANGE')
+      .forEach((col) => {
+        col.profiles.forEach((prof) => {
+          if (
+            !prof.uid ||
+            SEED_IDS.profiles.has(prof.id) ||
+            repairedReservedUidsRef.current.has(prof.uid)
+          ) {
+            return;
+          }
+          repairedReservedUidsRef.current.add(prof.uid);
+          void repairDuplicateProfileUid(prof.uid);
+        });
+      });
+  }, [isLiveFirestore, isRootAdmin, uidCollisions]);
 
   const revokeAdminDelegation: AliradaContextValue['revokeAdminDelegation'] = async (delegateId) => {
     if (!requireVerifiedAuth() || !isRootAdmin || !firebaseUser) {

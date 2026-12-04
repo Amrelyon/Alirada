@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Award, CheckCircle2, Lock, Mail, MessageSquare, Plus, Search, Send, Shield, User, Users, Vote } from 'lucide-react';
-import { useAlirada } from '../context/AliradaContext';
+import { SEED_IDS, useAlirada } from '../context/AliradaContext';
 import { getPendingRecognitionUids } from '../lib/ledgerMath';
 import { LegacyBeneficiary } from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
@@ -8,6 +8,7 @@ import { UserAvatar } from '../components/UserAvatar';
 export const GovernancePeopleView: React.FC = () => {
   const {
     firebaseUser,
+    isLiveFirestore,
     isAdmin,
     currentProfile,
     profiles,
@@ -95,6 +96,22 @@ export const GovernancePeopleView: React.FC = () => {
     );
   }, [profiles, search]);
 
+  const eligibleCounterpartyUids = useMemo(() => {
+    const set = new Set<string>();
+    profiles.forEach((p) => {
+      const uidNorm = (p.universal_id || '').trim().toUpperCase();
+      if (!/^UID-[0-9]+$/.test(uidNorm)) return;
+      if (p.user_status === 'Blocked') return;
+      if (isLiveFirestore) {
+        if (SEED_IDS.profiles.has(p.id)) return;
+        const num = Number(uidNorm.replace('UID-', ''));
+        if (num >= 2 && num <= 9) return;
+      }
+      set.add(uidNorm);
+    });
+    return set;
+  }, [profiles, isLiveFirestore]);
+
   const pendingRecognitions = useMemo(
     () =>
       firebaseUser
@@ -108,7 +125,8 @@ export const GovernancePeopleView: React.FC = () => {
               batchPayments,
               pointExchanges,
             },
-            recognitionVotes
+            recognitionVotes,
+            eligibleCounterpartyUids
           )
         : [],
     [
@@ -121,6 +139,7 @@ export const GovernancePeopleView: React.FC = () => {
       batchPayments,
       pointExchanges,
       recognitionVotes,
+      eligibleCounterpartyUids,
     ]
   );
 

@@ -359,6 +359,9 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     if (!effectiveConfig) return true;
     if (normalizedCode === 'PUBLIC') return true;
     if (!isExternalIframe) return true; // Direct Alirada preview or same-origin host allowed
+    if (!effectiveConfig.allowed_platform_urls || effectiveConfig.allowed_platform_urls.length === 0) {
+      return true;
+    }
     return doesOriginMatchPlatformList(
       verifiedExternalOrigin,
       effectiveConfig.allowed_platform_urls

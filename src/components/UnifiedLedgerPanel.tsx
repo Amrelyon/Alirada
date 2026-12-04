@@ -16,7 +16,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useAlirada } from '../context/AliradaContext';
+import { SEED_IDS, useAlirada } from '../context/AliradaContext';
 import {
   buildAllUnifiedTransactions,
   buildUidUnifiedTransactions,
@@ -29,6 +29,7 @@ import { UserAvatar } from './UserAvatar';
 export const UnifiedLedgerPanel: React.FC = () => {
   const {
     firebaseUser,
+    isLiveFirestore,
     isAdmin,
     currentProfile,
     profiles,
@@ -251,6 +252,22 @@ export const UnifiedLedgerPanel: React.FC = () => {
     [serviceLogs, deductionLogs, orders, transactionRefs, batchPayments, pointExchanges]
   );
 
+  const eligibleCounterpartyUids = useMemo(() => {
+    const set = new Set<string>();
+    profiles.forEach((p) => {
+      const uidNorm = (p.universal_id || '').trim().toUpperCase();
+      if (!/^UID-[0-9]+$/.test(uidNorm)) return;
+      if (p.user_status === 'Blocked') return;
+      if (isLiveFirestore) {
+        if (SEED_IDS.profiles.has(p.id)) return;
+        const num = Number(uidNorm.replace('UID-', ''));
+        if (num >= 2 && num <= 9) return;
+      }
+      set.add(uidNorm);
+    });
+    return set;
+  }, [profiles, isLiveFirestore]);
+
   const openQuickRecognize = (tx: UnifiedTransactionRecord) => {
     const me = currentProfile.universal_id.toUpperCase();
     const candidates = [tx.issuerUid, tx.receiverUid].filter(
@@ -258,6 +275,7 @@ export const UnifiedLedgerPanel: React.FC = () => {
         u &&
         u.startsWith('UID-') &&
         u.toUpperCase() !== me &&
+        eligibleCounterpartyUids.has(u.toUpperCase()) &&
         hasDealtWithUid(currentProfile.universal_id, u, dealingInput)
     );
     const chosen = candidates[0];
@@ -859,9 +877,11 @@ export const UnifiedLedgerPanel: React.FC = () => {
                 const canRecognizeRow =
                   (tx.issuerUid.startsWith('UID-') &&
                     tx.issuerUid.toUpperCase() !== me &&
+                    eligibleCounterpartyUids.has(tx.issuerUid.toUpperCase()) &&
                     hasDealtWithUid(currentProfile.universal_id, tx.issuerUid, dealingInput)) ||
                   (tx.receiverUid.startsWith('UID-') &&
                     tx.receiverUid.toUpperCase() !== me &&
+                    eligibleCounterpartyUids.has(tx.receiverUid.toUpperCase()) &&
                     hasDealtWithUid(currentProfile.universal_id, tx.receiverUid, dealingInput));
 
                 return (

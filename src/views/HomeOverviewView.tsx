@@ -14,7 +14,7 @@ import {
   ExternalLink,
   CheckCircle2,
 } from 'lucide-react';
-import { useAlirada } from '../context/AliradaContext';
+import { SEED_IDS, useAlirada } from '../context/AliradaContext';
 import { HARDSHIP_MATRIX } from '../data/masterData';
 import {
   buildPlatformInvestmentSeries,
@@ -27,6 +27,8 @@ import { InvestmentAnalyticsChart } from '../components/InvestmentAnalyticsChart
 export const HomeOverviewView: React.FC = () => {
   const {
     firebaseUser,
+    isLiveFirestore,
+    profiles,
     currentProfile,
     metricsMap,
     poolMetrics,
@@ -71,6 +73,21 @@ export const HomeOverviewView: React.FC = () => {
         : [],
     [firebaseUser, serviceLogs, currentProfile.universal_id]
   );
+  const eligibleCounterpartyUids = useMemo(() => {
+    const set = new Set<string>();
+    profiles.forEach((p) => {
+      const uidNorm = (p.universal_id || '').trim().toUpperCase();
+      if (!/^UID-[0-9]+$/.test(uidNorm)) return;
+      if (p.user_status === 'Blocked') return;
+      if (isLiveFirestore) {
+        if (SEED_IDS.profiles.has(p.id)) return;
+        const num = Number(uidNorm.replace('UID-', ''));
+        if (num >= 2 && num <= 9) return;
+      }
+      set.add(uidNorm);
+    });
+    return set;
+  }, [profiles, isLiveFirestore]);
   const pendingRecognitions = useMemo(
     () =>
       firebaseUser
@@ -84,7 +101,8 @@ export const HomeOverviewView: React.FC = () => {
               batchPayments,
               pointExchanges,
             },
-            recognitionVotes
+            recognitionVotes,
+            eligibleCounterpartyUids
           )
         : [],
     [
@@ -97,6 +115,7 @@ export const HomeOverviewView: React.FC = () => {
       batchPayments,
       pointExchanges,
       recognitionVotes,
+      eligibleCounterpartyUids,
     ]
   );
 
