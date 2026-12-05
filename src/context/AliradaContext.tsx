@@ -33,6 +33,7 @@ import {
   SEED_BATCH_PAYMENTS,
   SEED_DEDUCTION_LOGS,
   SEED_EMPLOYMENT,
+  SEED_ENTITIES,
   SEED_GOVERNANCE,
   SEED_HIERARCHY_ITEMS,
   SEED_INVESTMENTS,
@@ -52,10 +53,13 @@ import {
   BatchPayment,
   BatchRecipient,
   C2PSettlementRecord,
+  CooperativeEntity,
+  CooperativeEntityType,
   Delivery,
   DirectMessage,
   EmploymentPosting,
   EntityType,
+  EntityVerificationStatus,
   GovernanceDelegate,
   ImageVerifiedStatus,
   Investment,
@@ -94,6 +98,8 @@ import {
   generateReceiptNumber,
   getAlignedCurrencyRates,
   hasDealtWithUid,
+  isControllerOfProjectOrEntity,
+  isSameAccount,
   resolveReceiptNumber,
   sha256Hex,
 } from '../lib/ledgerMath';
@@ -156,13 +162,16 @@ interface AliradaContextValue {
     profiles: AliradaProfile[];
   }[];
   pictureLogs: ProfilePictureLog[];
+  authMetricsMap: Record<string, LedgerMetrics>;
   metricsMap: Record<string, LedgerMetrics>;
+  currentMetrics: LedgerMetrics;
   poolMetrics: PoolLiquidityMetrics;
   myObligationBoundary: ObligationBoundaryStatus;
   getUidObligationBoundary: (uid: string) => ObligationBoundaryStatus;
   serviceLogs: ServiceLog[];
   deductionLogs: RequestedServantLog[];
   recognitionVotes: RecognitionVote[];
+  entities: CooperativeEntity[];
   listings: Listing[];
   projects: Project[];
   hierarchyItems: ProjectHierarchyItem[];
@@ -316,6 +325,7 @@ interface AliradaContextValue {
   }) => Promise<boolean>;
   // Projects & Employment
   createProject: (payload: {
+    entity_id: string;
     name: string;
     category: string;
     project_type?: string;
@@ -460,7 +470,40 @@ interface AliradaContextValue {
   }) => Promise<WidgetTargetBusinessConfig | null>;
   deactivateWidgetTargetConfig: (configId: string, deactivated: boolean) => Promise<boolean>;
   deleteWidgetTargetConfig: (configId: string) => Promise<boolean>;
-  // Governance & Reports & Admin
+  // Cooperative Entities, Governance, Reports & Admin
+  createEntity: (payload: {
+    entity_type: CooperativeEntityType;
+    name: string;
+    registration_number?: string;
+    mission_summary: string;
+    country: string;
+    city: string;
+    district?: string;
+    location?: string;
+    google_map_link?: string;
+    contact_info?: string;
+    evidence_link: string;
+    absent_period_days?: number;
+    successor_uid?: string;
+    successor_email?: string;
+  }) => Promise<CooperativeEntity | null>;
+  updateEntity: (entityId: string, patch: Partial<CooperativeEntity>) => Promise<boolean>;
+  addEntityDelegate: (
+    entityId: string,
+    delegateUid: string,
+    delegateEmail: string,
+    role: string
+  ) => Promise<boolean>;
+  removeEntityDelegate: (entityId: string, delegateUid: string) => Promise<boolean>;
+  voteEntityCeo: (entityId: string, candidateUid: string) => Promise<boolean>;
+  triggerEntityAbsentSuccession: (entityId: string) => Promise<boolean>;
+  sendEntityVideoCallInvite: (entityId: string, roomUrl: string, note?: string) => Promise<boolean>;
+  recordEntityVideoVerification: (
+    entityId: string,
+    status: EntityVerificationStatus,
+    roomUrl?: string,
+    note?: string
+  ) => Promise<boolean>;
   saveGovernanceDelegate: (payload: {
     scope: 'INSTITUTIONAL' | 'PLATFORM';
     entity_name: string;
@@ -550,6 +593,7 @@ export const SEED_IDS = {
   serviceLogs: new Set(SEED_SERVICE_LOGS.map((x) => x.id)),
   deductions: new Set(SEED_DEDUCTION_LOGS.map((x) => x.id)),
   votes: new Set(SEED_RECOGNITION_VOTES.map((x) => x.id)),
+  entities: new Set(SEED_ENTITIES.map((x) => x.id)),
   listings: new Set(SEED_LISTINGS.map((x) => x.id)),
   projects: new Set(SEED_PROJECTS.map((x) => x.id)),
   hierarchy: new Set(SEED_HIERARCHY_ITEMS.map((x) => x.id)),
@@ -584,7 +628,8 @@ function mergeProfilesSafely(
   seed: AliradaProfile[],
   mockCleared: boolean
 ): AliradaProfile[] {
-  // Always preserve every live Firestore account by unique auth uid / doc id so colliding universal_ids never drop users
+  // Always preserve every live Firestore account by unique auth uid / doc id so colliding universal_ids never drop users.
+  // Force personal accounts strictly to 'Individual'.
   const byDocKey = new Map<string, AliradaProfile>();
   const liveUniversalIds = new Set<string>();
 
@@ -592,6 +637,7 @@ function mergeProfilesSafely(
     const cleanUid = (item.universal_id || '').trim().toUpperCase();
     const normalizedItem: AliradaProfile = {
       ...item,
+      entity_type: 'Individual',
       universal_id: cleanUid || 'PENDING',
     };
     const key = normalizedItem.uid || normalizedItem.id;
@@ -738,6 +784,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [liveVotes, setLiveVotes] = useState<RecognitionVote[]>([]);
   const [localVotes, setLocalVotes] = useState<RecognitionVote[]>(SEED_RECOGNITION_VOTES);
+
+  const [liveEntities, setLiveEntities] = useState<CooperativeEntity[]>([]);
+  const [localEntities, setLocalEntities] = useState<CooperativeEntity[]>(SEED_ENTITIES);
 
   const [liveListings, setLiveListings] = useState<Listing[]>([]);
   const [localListings, setLocalListings] = useState<Listing[]>(() => {
@@ -973,7 +1022,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 user.displayName ||
                 user.email?.split('@')[0] ||
                 'Cooperative Member',
-              entity_type: pendingMeta.entityType || 'Individual',
+              entity_type: 'Individual',
               country: '',
               city: '',
               profile_image_url: initialAvatar,
@@ -984,6 +1033,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
               absent_period_days: 365,
               contact_visibility: 'hidden',
               messaging_visibility: 'hidden',
+              charity_requested: false,
+              charity_evidence_link: '',
+              charity_reason: '',
+              charity_requested_at: '',
               last_active_at: new Date().toISOString(),
               createdAt: serverTimestamp(),
               updatedAt: serverTimestamp(),
@@ -1152,6 +1205,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setLocalServiceLogs((prev) => prev.filter((x) => !SEED_IDS.serviceLogs.has(x.id)));
     setLocalDeductionLogs((prev) => prev.filter((x) => !SEED_IDS.deductions.has(x.id)));
     setLocalVotes((prev) => prev.filter((x) => !SEED_IDS.votes.has(x.id)));
+    setLocalEntities((prev) => prev.filter((x) => !SEED_IDS.entities.has(x.id)));
     setLocalListings((prev) => prev.filter((x) => !SEED_IDS.listings.has(x.id)));
     setLocalProjects((prev) => prev.filter((x) => !SEED_IDS.projects.has(x.id)));
     setLocalHierarchy((prev) => prev.filter((x) => !SEED_IDS.hierarchy.has(x.id)));
@@ -1356,6 +1410,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       setLiveVotes,
       query(collection(db, 'recognition_votes'), where('direction', 'in', ['UPWARD', 'COMPENSATE']))
     );
+    bindCollection<CooperativeEntity>(
+      'entities',
+      setLiveEntities,
+      query(collection(db, 'entities'), where('entity_type', 'in', ['Family', 'Organization', 'Governmental']))
+    );
     bindCollection<Listing>(
       'listings',
       setLiveListings,
@@ -1364,12 +1423,14 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (isAdmin) {
       bindCollection<Project>('projects', setLiveProjects);
     } else {
-      bindDualCollection<Project>(
-        'projects',
-        setLiveProjects,
+      bindMultiCollection<Project>('projects', setLiveProjects, [
         query(collection(db, 'projects'), where('visibility', '==', 'Public')),
-        query(collection(db, 'projects'), where('owner_auth_uid', '==', firebaseUser.uid))
-      );
+        query(collection(db, 'projects'), where('owner_auth_uid', '==', firebaseUser.uid)),
+        query(
+          collection(db, 'projects'),
+          where('controlling_auth_uids', 'array-contains', firebaseUser.uid)
+        ),
+      ]);
     }
     bindCollection<ProjectHierarchyItem>(
       'project_hierarchy_items',
@@ -1551,12 +1612,13 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return {
         ...p,
         ...(priv || {}),
+        entity_type: 'Individual' as const,
         contact_visibility: contactVis,
         messaging_visibility: msgVis,
         contact_info: priv?.contact_info ?? pubContact?.contact_info ?? p.contact_info ?? '',
       };
     });
-  }, [isLiveFirestore, liveProfiles, localProfiles, privateProfileMap, profileContactMap]);
+  }, [isLiveFirestore, liveProfiles, localProfiles, privateProfileMap, profileContactMap, mockDataCleared]);
 
   const activeViewerAuthUid = firebaseUser?.uid || '';
   const activeViewerProfile = useMemo(
@@ -1729,6 +1791,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const cleanLocal = stripSeedsWhenCleared(localDeductionLogs, SEED_IDS.deductions, mockDataCleared);
     return isLiveFirestore ? mergeById(liveDeductionLogs, cleanLocal) : cleanLocal;
   }, [isLiveFirestore, liveDeductionLogs, localDeductionLogs, mockDataCleared]);
+  const entities = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localEntities, SEED_IDS.entities, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveEntities, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveEntities, localEntities, mockDataCleared]);
   const listings = useMemo(() => {
     const cleanLocal = stripSeedsWhenCleared(localListings, SEED_IDS.listings, mockDataCleared);
     return isLiveFirestore ? mergeById(liveListings, cleanLocal) : cleanLocal;
@@ -1800,6 +1866,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       localServiceLogs.filter((x) => SEED_IDS.serviceLogs.has(x.id)).length +
       localDeductionLogs.filter((x) => SEED_IDS.deductions.has(x.id)).length +
       localVotes.filter((x) => SEED_IDS.votes.has(x.id)).length +
+      localEntities.filter((x) => SEED_IDS.entities.has(x.id)).length +
       localListings.filter((x) => SEED_IDS.listings.has(x.id)).length +
       localProjects.filter((x) => SEED_IDS.projects.has(x.id)).length +
       localHierarchy.filter((x) => SEED_IDS.hierarchy.has(x.id)).length +
@@ -1818,6 +1885,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     localServiceLogs,
     localDeductionLogs,
     localVotes,
+    localEntities,
     localListings,
     localProjects,
     localHierarchy,
@@ -1835,7 +1903,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const currentProfile: AliradaProfile = useMemo(() => {
     if (isLiveFirestore && firebaseUser) {
       const found = profiles.find((p) => p.uid === firebaseUser.uid);
-      if (found) return found;
+      if (found) return { ...found, entity_type: 'Individual' };
       return {
         ...GUEST_PROFILE,
         id: firebaseUser.uid,
@@ -1848,20 +1916,51 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return GUEST_PROFILE;
   }, [isLiveFirestore, firebaseUser, profiles, signedEmailLower]);
 
-  const requireVerifiedAuth = (): boolean => {
+  const requireVerifiedAuth = (allowPendingUid = false): boolean => {
     if (!isLiveFirestore || !firebaseUser) {
       setAuthModalOpen(true);
       pushToast('warning', 'Please sign in with a verified email account to perform this action.');
       return false;
     }
+    if (!allowPendingUid) {
+      const myUidNorm = (currentProfile.universal_id || '').trim().toUpperCase();
+      if (!myUidNorm || myUidNorm === 'PENDING' || myUidNorm === 'GUEST') {
+        pushToast(
+          'warning',
+          'Account UID assignment is still syncing or pending. Please wait a moment or ask Administrator to assign a valid UID.'
+        );
+        return false;
+      }
+      const inCollision = uidCollisions.some((col) =>
+        col.profiles.some((p) => p.uid === firebaseUser.uid)
+      );
+      if (inCollision) {
+        pushToast(
+          'error',
+          `Account isolation guard: Universal ID ${myUidNorm} has a conflict in Firestore. An Administrator must repair the duplicate UID before transactions are permitted.`
+        );
+        return false;
+      }
+    }
     return true;
   };
 
-  const metricsMap = useMemo(() => {
+  const { authMetricsMap, metricsMap } = useMemo(() => {
     const today = todayIso();
-    const map: Record<string, LedgerMetrics> = {};
+    const byAuth: Record<string, LedgerMetrics> = {};
+    const byUniversalId: Record<string, LedgerMetrics> = {};
+    const ownerPriority = (p: AliradaProfile): number => {
+      const email = (privateProfileMap[p.uid]?.email || p.email || '').toLowerCase();
+      const uidNorm = p.universal_id.trim().toUpperCase();
+      if (uidNorm === 'UID-1' && email === ROOT_ADMIN_EMAIL) return 3;
+      if (!SEED_IDS.profiles.has(p.id) && uidNorm !== 'PENDING') return 2;
+      if (SEED_IDS.profiles.has(p.id)) return 1;
+      return 0;
+    };
+    const winningPriority: Record<string, number> = {};
+
     profiles.forEach((p) => {
-      map[p.universal_id] = computeUserLedgerMetrics(
+      const metrics = computeUserLedgerMetrics(
         p,
         serviceLogs,
         deductionLogs,
@@ -1874,10 +1973,53 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         systemConfig,
         today
       );
+      if (p.uid) byAuth[p.uid] = metrics;
+      const uidKey = p.universal_id.trim().toUpperCase();
+      if (uidKey && uidKey !== 'PENDING') {
+        const prio = ownerPriority(p);
+        if (winningPriority[uidKey] === undefined || prio > winningPriority[uidKey]) {
+          winningPriority[uidKey] = prio;
+          byUniversalId[p.universal_id] = metrics;
+        }
+      }
     });
-    return map;
+    return { authMetricsMap: byAuth, metricsMap: byUniversalId };
   }, [
     profiles,
+    privateProfileMap,
+    serviceLogs,
+    deductionLogs,
+    orders,
+    investments,
+    transactionRefs,
+    batchPayments,
+    pointExchanges,
+    recognitionVotes,
+    systemConfig,
+  ]);
+
+  const currentMetrics: LedgerMetrics = useMemo(() => {
+    return (
+      authMetricsMap[currentProfile.uid] ||
+      metricsMap[currentProfile.universal_id] ||
+      computeUserLedgerMetrics(
+        currentProfile,
+        serviceLogs,
+        deductionLogs,
+        orders,
+        investments,
+        transactionRefs,
+        batchPayments,
+        pointExchanges,
+        recognitionVotes,
+        systemConfig,
+        todayIso()
+      )
+    );
+  }, [
+    authMetricsMap,
+    metricsMap,
+    currentProfile,
     serviceLogs,
     deductionLogs,
     orders,
@@ -1890,8 +2032,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   ]);
 
   const poolMetrics = useMemo(
-    () => computePoolLiquidityMetrics(profiles, metricsMap, pointExchanges, systemConfig),
-    [profiles, metricsMap, pointExchanges, systemConfig]
+    () => computePoolLiquidityMetrics(profiles, authMetricsMap, pointExchanges, systemConfig),
+    [profiles, authMetricsMap, pointExchanges, systemConfig]
   );
 
   const getUidObligationBoundary = (uid: string): ObligationBoundaryStatus =>
@@ -1972,7 +2114,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     email: string,
     password: string,
     fullName: string,
-    entityType: EntityType,
+    _entityType: EntityType,
     avatarUrl: string,
     securityQuestion: string,
     securityAnswer: string
@@ -1992,10 +2134,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         ? avatarUrl.trim()
         : sanitizeExternalLink(avatarUrl) || '/src/assets/images/avatar_member_portrait_1795619024258.jpg';
 
-      // Store local/pending profile info for when verification completes
+      // Store local/pending profile info for when verification completes (strictly Individual UID)
       localStorage.setItem(
         `alirada_pending_${cred.user.uid}`,
-        JSON.stringify({ fullName, entityType, cleanAvatar, securityQuestion, ansHash })
+        JSON.stringify({ fullName, entityType: 'Individual', cleanAvatar, securityQuestion, ansHash })
       );
       pushToast(
         'success',
@@ -2049,7 +2191,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   };
 
   const updateOwnProfile: AliradaContextValue['updateOwnProfile'] = async (patch) => {
-    if (!requireVerifiedAuth()) return false;
+    if (!requireVerifiedAuth(true)) return false;
     const uid = currentProfile.uid;
     const prevProfiles = localProfiles;
     const updatedAt = new Date().toISOString();
@@ -2059,29 +2201,63 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       patch.messaging_visibility ?? currentProfile.messaging_visibility ?? 'hidden';
     const nextContactInfo = (patch.contact_info ?? currentProfile.contact_info ?? '').slice(0, 240);
 
+    const nextCharityRequested =
+      patch.charity_requested !== undefined
+        ? Boolean(patch.charity_requested)
+        : Boolean(currentProfile.charity_requested);
+    const rawCharityEvidence =
+      patch.charity_evidence_link !== undefined
+        ? patch.charity_evidence_link
+        : currentProfile.charity_evidence_link || '';
+    const nextCharityEvidence = rawCharityEvidence.trim()
+      ? sanitizeExternalLink(rawCharityEvidence)
+      : '';
+    if (nextCharityRequested && rawCharityEvidence.trim() && !nextCharityEvidence) {
+      pushToast('error', 'Charity evidence link must be a valid https:// URL.');
+      return false;
+    }
+    if (nextCharityRequested && !nextCharityEvidence) {
+      pushToast('error', 'Submitting a Charity / Aid request requires an https:// evidence link for Admin verification.');
+      return false;
+    }
+    const nextCharityReason = (
+      patch.charity_reason !== undefined ? patch.charity_reason : currentProfile.charity_reason || ''
+    )
+      .trim()
+      .slice(0, 1000);
+    const nextCharityRequestedAt = nextCharityRequested
+      ? currentProfile.charity_requested_at || updatedAt
+      : '';
+
+    const normalizedPatch: Partial<AliradaProfile> = {
+      ...patch,
+      entity_type: 'Individual',
+      contact_visibility: nextContactVis,
+      messaging_visibility: nextMsgVis,
+      charity_requested: nextCharityRequested,
+      charity_evidence_link: nextCharityEvidence,
+      charity_reason: nextCharityReason,
+      charity_requested_at: nextCharityRequestedAt,
+    };
+
     setLocalProfiles((prev) =>
-      prev.map((p) =>
-        p.uid === uid
-          ? {
-              ...p,
-              ...patch,
-              contact_visibility: nextContactVis,
-              messaging_visibility: nextMsgVis,
-            }
-          : p
-      )
+      prev.map((p) => (p.uid === uid ? { ...p, ...normalizedPatch } : p))
     );
     if (isLiveFirestore && firebaseUser && firebaseUser.uid === uid) {
       try {
         await updateDoc(doc(db, 'profiles', uid), {
           full_name: patch.full_name ?? currentProfile.full_name,
-          entity_type: patch.entity_type ?? currentProfile.entity_type,
+          entity_type: 'Individual',
           country: patch.country ?? currentProfile.country,
           city: patch.city ?? currentProfile.city,
           profile_image_url: patch.profile_image_url ?? currentProfile.profile_image_url,
           absent_period_days: patch.absent_period_days ?? currentProfile.absent_period_days,
           contact_visibility: nextContactVis,
           messaging_visibility: nextMsgVis,
+          charity_requested: nextCharityRequested,
+          charity_evidence_link: nextCharityEvidence,
+          charity_reason: nextCharityReason,
+          charity_requested_at: nextCharityRequestedAt,
           last_active_at: updatedAt,
           updatedAt: serverTimestamp(),
         });
@@ -2091,7 +2267,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           patch.messaging_visibility !== undefined ||
           patch.security_question !== undefined ||
           patch.security_answer_hash !== undefined ||
-          patch.registration_evidence !== undefined
+          patch.registration_evidence !== undefined ||
+          patch.charity_requested !== undefined ||
+          patch.charity_evidence_link !== undefined ||
+          patch.charity_reason !== undefined
         ) {
           await updateDoc(doc(db, 'profiles_private', uid), {
             contact_info: nextContactInfo,
@@ -2103,6 +2282,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
               patch.security_question ?? currentProfile.security_question ?? '',
             security_answer_hash:
               patch.security_answer_hash ?? currentProfile.security_answer_hash ?? '',
+            charity_requested: nextCharityRequested,
+            charity_evidence_link: nextCharityEvidence,
+            charity_reason: nextCharityReason,
+            charity_requested_at: nextCharityRequestedAt,
             updatedAt: serverTimestamp(),
           });
         }
@@ -2117,6 +2300,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
               : [],
           updatedAt: serverTimestamp(),
         });
+        if (nextCharityRequested && !currentProfile.charity_requested) {
+          await emitAdminAlert(
+            `Charity Aid Request (${currentProfile.universal_id})`,
+            `${currentProfile.full_name} (${currentProfile.universal_id}) submitted a Charity / Aid toggle request with evidence: ${nextCharityEvidence}`
+          );
+        }
       } catch (err) {
         setLocalProfiles(prevProfiles);
         console.error('updateOwnProfile error:', err);
@@ -2127,7 +2316,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return false;
       }
     }
-    pushToast('success', 'Profile & privacy preferences updated.');
+    pushToast('success', 'Individual profile & preferences updated.');
     return true;
   };
 
@@ -2289,9 +2478,15 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       return false;
     }
     const providerUid = currentProfile.universal_id;
+    const providerAuthUid = firebaseUser?.uid || currentProfile.uid;
     const recipientUid = payload.recipient_uid.trim().toUpperCase();
-    if (!recipientUid || recipientUid === providerUid) {
-      pushToast('error', 'Self-service prohibited: Provider and Recipient UID must differ.');
+    const recipientProfile = profiles.find((p) => p.universal_id.toUpperCase() === recipientUid);
+    if (
+      !recipientUid ||
+      recipientUid === providerUid ||
+      isSameAccount(providerAuthUid, providerUid, recipientProfile?.uid, recipientUid)
+    ) {
+      pushToast('error', 'Self-service prohibited: Provider and Recipient must be distinct accounts.');
       return false;
     }
     if (payload.hours <= 0 || payload.hardship < 1 || payload.hardship > 10) {
@@ -2300,7 +2495,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     const dayHoursBefore = serviceLogs
-      .filter((l) => l.provider_uid === providerUid && l.logged_date === payload.logged_date)
+      .filter(
+        (l) =>
+          isSameAccount(providerAuthUid, providerUid, l.provider_auth_uid, l.provider_uid) &&
+          l.logged_date === payload.logged_date
+      )
       .reduce((acc, l) => acc + l.hours, 0);
 
     if (dayHoursBefore + payload.hours > systemConfig.daily_max_hours) {
@@ -2404,11 +2603,30 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!requireVerifiedAuth()) return false;
     const log = serviceLogs.find((l) => l.id === logId);
     if (!log) return false;
-    if (log.provider_uid.toUpperCase() === currentProfile.universal_id.toUpperCase()) {
+    if (
+      isSameAccount(
+        log.provider_auth_uid,
+        log.provider_uid,
+        currentProfile.uid,
+        currentProfile.universal_id
+      )
+    ) {
       pushToast('error', 'Confirmation is strictly restricted to the service receiver, not the provider.');
       return false;
     }
-    if (log.recipient_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase()) {
+    const targetRecipientProf = profiles.find(
+      (p) => p.universal_id.toUpperCase() === log.recipient_uid.toUpperCase()
+    );
+    if (
+      targetRecipientProf
+        ? !isSameAccount(
+            targetRecipientProf.uid,
+            targetRecipientProf.universal_id,
+            currentProfile.uid,
+            currentProfile.universal_id
+          )
+        : log.recipient_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase()
+    ) {
       pushToast('error', 'Only the designated service receiver UID can confirm or dispute this service.');
       return false;
     }
@@ -2562,7 +2780,16 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!requireVerifiedAuth()) return false;
     const requesterUid = currentProfile.universal_id;
     const servantUid = payload.requested_servant_uid.trim().toUpperCase();
-    if (!servantUid || servantUid === requesterUid) {
+    const servantProf = profiles.find((p) => p.universal_id.toUpperCase() === servantUid);
+    if (
+      !servantUid ||
+      isSameAccount(
+        servantProf?.uid,
+        servantUid,
+        currentProfile.uid,
+        currentProfile.universal_id
+      )
+    ) {
       pushToast('error', 'Servant UID and Requester UID cannot be identical.');
       return false;
     }
@@ -2570,7 +2797,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast('error', 'Deducted score must be greater than zero.');
       return false;
     }
-    const servantMetrics = metricsMap[servantUid];
+    const servantMetrics =
+      (servantProf?.uid ? authMetricsMap[servantProf.uid] : undefined) ?? metricsMap[servantUid];
     if (
       servantMetrics &&
       servantMetrics.balance - payload.deducted_score < systemConfig.negative_points_floor
@@ -2793,8 +3021,39 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return false;
     }
-      const cleanCountry = (payload.country ?? currentProfile.country ?? '').trim().slice(0, 80);
+    const cleanCountry = (payload.country ?? currentProfile.country ?? '').trim().slice(0, 80);
     const cleanCity = (payload.city ?? currentProfile.city ?? '').trim().slice(0, 80);
+
+    const linkedProjectId = (payload.linked_project_id || '').trim();
+    const linkedProject = linkedProjectId ? projects.find((p) => p.id === linkedProjectId) : undefined;
+    const linkedParentEntity = linkedProject?.entity_id
+      ? entities.find((e) => e.id === linkedProject.entity_id)
+      : payload.linked_entity_id
+        ? entities.find((e) => e.id === payload.linked_entity_id)
+        : undefined;
+
+    if (linkedProjectId) {
+      if (!linkedProject) {
+        pushToast('error', 'Selected linked Project could not be found.');
+        return false;
+      }
+      if (!isAdmin && !isControllerOfProjectOrEntity(currentProfile, linkedProject, linkedParentEntity)) {
+        pushToast(
+          'error',
+          'Only a Project Owner, Founder, Elected CEO, or Entity Controller can publish listings under that Project.'
+        );
+        return false;
+      }
+      if (isLiveFirestore && SEED_IDS.projects.has(linkedProject.id) && !isAdmin) {
+        pushToast(
+          'error',
+          'Cannot link a live Marketplace listing to a demo seed project. Create your own Cooperative Entity & Project first.'
+        );
+        return false;
+      }
+    }
+
+    const resolvedEntityType = linkedParentEntity?.entity_type || linkedProject?.entity_type || 'Individual';
     const record: Listing = {
       ...payload,
       id,
@@ -2810,7 +3069,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       google_map_link: sanitizeExternalLink(payload.google_map_link),
       video_url: sanitizeExternalLink(payload.video_url),
       evidence_link: sanitizeExternalLink(payload.evidence_link),
-      linked_project_id: payload.linked_project_id || undefined,
+      linked_project_id: linkedProject?.id || undefined,
+      linked_entity_id: linkedParentEntity?.id || linkedProject?.entity_id || undefined,
+      entity_type: resolvedEntityType,
       availability_status: 'Active',
       is_deactivated: false,
       obligation_status: 'None',
@@ -2841,7 +3102,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           payment_model: record.payment_model,
           end_date: record.end_date || '',
           linked_project_id: record.linked_project_id || '',
-          entity_type: currentProfile.entity_type,
+          linked_entity_id: record.linked_entity_id || '',
+          entity_type: resolvedEntityType,
           availability_status: 'Active',
           is_deactivated: false,
           obligation_status: 'None',
@@ -2978,8 +3240,30 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     trigger_payload,
   }) => {
     if (!requireVerifiedAuth()) return null;
-    if (listing.owner_uid === currentProfile.universal_id) {
+    if (
+      isSameAccount(
+        listing.owner_auth_uid,
+        listing.owner_uid,
+        currentProfile.uid,
+        currentProfile.universal_id
+      )
+    ) {
       pushToast('error', 'Self-order prohibited: You cannot order your own listing.');
+      return null;
+    }
+    const linkedProject = listing.linked_project_id
+      ? projects.find((p) => p.id === listing.linked_project_id)
+      : undefined;
+    const linkedEntity = listing.linked_entity_id
+      ? entities.find((e) => e.id === listing.linked_entity_id)
+      : linkedProject?.entity_id
+        ? entities.find((e) => e.id === linkedProject.entity_id)
+        : undefined;
+    if (isControllerOfProjectOrEntity(currentProfile, linkedProject, linkedEntity)) {
+      pushToast(
+        'error',
+        'Entity payout rule: A CEO, Owner, Founder, or controlling UID cannot order their own Entity/Project listing or trigger payouts to themselves.'
+      );
       return null;
     }
     if (getEffectiveListingAvailability(listing) === 'Deactivated') {
@@ -2997,7 +3281,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast('error', boundaryViolation);
       return null;
     }
-    const myBalance = metricsMap[currentProfile.universal_id]?.balance ?? 0;
+    const myBalance = currentMetrics.balance;
     if (myBalance - totalPoints < systemConfig.negative_points_floor) {
       pushToast(
         'error',
@@ -3185,7 +3469,14 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       );
       return false;
     }
-    if (order.buyer_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase()) {
+    if (
+      !isSameAccount(
+        order.buyer_auth_uid,
+        order.buyer_uid,
+        currentProfile.uid,
+        currentProfile.universal_id
+      )
+    ) {
       pushToast('error', 'Confirmation is strictly restricted to the service/order receiver (buyer UID).');
       return false;
     }
@@ -3238,17 +3529,37 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       )
     );
 
-    // Proportional shareholder dividend settlement on Delivered (via linked_project_id or legacy listing_id)
+    // Proportional shareholder dividend settlement on Delivered (only non-controlling investors & external buyer)
     const dividendUpdates: { id: string; nextDividends: number }[] = [];
     if (status === 'Delivered') {
       const linkedListing = listings.find((l) => l.id === order.listing_id);
       const linkedProjectId = linkedListing?.linked_project_id;
-      const targetInvs = investments.filter(
-        (i) =>
-          i.status === 'Active' &&
-          ((linkedProjectId && (i.project_id === linkedProjectId || i.listing_id === linkedProjectId)) ||
-            i.listing_id === order.listing_id)
+      const linkedProject = linkedProjectId
+        ? projects.find((p) => p.id === linkedProjectId)
+        : undefined;
+      const linkedEntity = linkedListing?.linked_entity_id
+        ? entities.find((e) => e.id === linkedListing.linked_entity_id)
+        : linkedProject?.entity_id
+          ? entities.find((e) => e.id === linkedProject.entity_id)
+          : undefined;
+      const isBuyerController = isControllerOfProjectOrEntity(
+        { universal_id: order.buyer_uid, uid: order.buyer_auth_uid },
+        linkedProject,
+        linkedEntity
       );
+      const targetInvs = isBuyerController
+        ? []
+        : investments.filter(
+            (i) =>
+              i.status === 'Active' &&
+              ((linkedProjectId && (i.project_id === linkedProjectId || i.listing_id === linkedProjectId)) ||
+                i.listing_id === order.listing_id) &&
+              !isControllerOfProjectOrEntity(
+                { universal_id: i.investor_uid, uid: i.investor_auth_uid },
+                linkedProject,
+                linkedEntity
+              )
+          );
       if (targetInvs.length > 0) {
         const dividendPool = Number((order.total_points * 0.15).toFixed(2));
         const totalSharePct = targetInvs.reduce((acc, i) => acc + i.share_percentage, 0) || 100;
@@ -3727,6 +4038,16 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Project Investments & Shareholder Reports
   const investInProject: AliradaContextValue['investInProject'] = async (project, amountPoints) => {
     if (!requireVerifiedAuth()) return false;
+    const parentEntity = project.entity_id
+      ? entities.find((e) => e.id === project.entity_id)
+      : undefined;
+    if (isControllerOfProjectOrEntity(currentProfile, project, parentEntity)) {
+      pushToast(
+        'error',
+        'Self-investment prohibited: A CEO, Owner, Founder, or controlling UID cannot pay into their own Project or Entity to receive rewards/dividends.'
+      );
+      return false;
+    }
     if (!Number.isFinite(amountPoints) || amountPoints <= 0) {
       pushToast('error', 'Investment amount must be greater than zero.');
       return false;
@@ -3740,7 +4061,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast('error', 'This project does not have an open investment goal configured yet.');
       return false;
     }
-    const myBalance = metricsMap[currentProfile.universal_id]?.balance ?? 0;
+    const myBalance = currentMetrics.balance;
     if (myBalance - amountPoints < systemConfig.negative_points_floor) {
       pushToast(
         'error',
@@ -3825,12 +4146,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!requireVerifiedAuth()) return false;
     const prj = projects.find((p) => p.id === projectId);
     if (!prj) return false;
-    const isLeader =
-      prj.owner_uid === currentProfile.universal_id ||
-      prj.elected_ceo_uid === currentProfile.universal_id ||
-      isAdmin;
+    const parentEntity = prj.entity_id ? entities.find((e) => e.id === prj.entity_id) : undefined;
+    const isLeader = isControllerOfProjectOrEntity(currentProfile, prj, parentEntity) || isAdmin;
     if (!isLeader) {
-      pushToast('error', 'Only the Project Owner, Elected CEO, or Admin can update investment terms.');
+      pushToast('error', 'Only the Project Owner, Elected CEO, Entity Controller, or Admin can update investment terms.');
       return false;
     }
     const cleanPatch = {
@@ -3871,12 +4190,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     period_income_points,
   }) => {
     if (!requireVerifiedAuth()) return false;
-    const isLeader =
-      project.owner_uid === currentProfile.universal_id ||
-      project.elected_ceo_uid === currentProfile.universal_id ||
-      isAdmin;
+    const parentEntity = project.entity_id
+      ? entities.find((e) => e.id === project.entity_id)
+      : undefined;
+    const isLeader = isControllerOfProjectOrEntity(currentProfile, project, parentEntity) || isAdmin;
     if (!isLeader) {
-      pushToast('error', 'Only the Project Owner or Elected CEO can publish shareholder reports.');
+      pushToast('error', 'Only the Project Owner, Elected CEO, or Entity Controller can publish shareholder reports.');
       return false;
     }
     const cleanLinks = links
@@ -3985,19 +4304,65 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Projects & Employment
   const createProject: AliradaContextValue['createProject'] = async (payload) => {
     if (!requireVerifiedAuth()) return false;
+    const parentEntity = entities.find((e) => e.id === payload.entity_id);
+    if (!parentEntity) {
+      pushToast(
+        'error',
+        'Projects require a registered Cooperative Entity (Family, Organization, or Governmental). Create an Entity in Governance first.'
+      );
+      return false;
+    }
+    if (!isAdmin && !isControllerOfProjectOrEntity(currentProfile, undefined, parentEntity)) {
+      pushToast(
+        'error',
+        `You must be the CEO, Founder, or Delegate of ${parentEntity.name} (${parentEntity.entity_code}) to launch a Project under it.`
+      );
+      return false;
+    }
+    if (isLiveFirestore && SEED_IDS.entities.has(parentEntity.id) && !isAdmin) {
+      pushToast(
+        'error',
+        'Cannot attach a live Project to a demo seed entity. Please register your own Cooperative Entity in Governance first.'
+      );
+      return false;
+    }
     const id = makeId('prj');
     const goalPts = payload.investment_goal_points || 0;
-    const districtVal = payload.district?.trim() || '';
-    const cityVal = payload.city?.trim() || '';
-    const countryVal = payload.country?.trim() || '';
+    const districtVal = payload.district?.trim() || parentEntity.district || '';
+    const cityVal = payload.city?.trim() || parentEntity.city || '';
+    const countryVal = payload.country?.trim() || parentEntity.country || '';
     const composedLocation =
       payload.location?.trim() || [districtVal, cityVal, countryVal].filter(Boolean).join(', ');
+    const ctrlUids = Array.from(
+      new Set([
+        ...(parentEntity.controlling_uids || []),
+        parentEntity.founder_uid,
+        parentEntity.ceo_uid,
+        currentProfile.universal_id,
+      ])
+    ).filter(Boolean);
+    const ctrlAuthUids = Array.from(
+      new Set([
+        ...(parentEntity.controlling_auth_uids || []),
+        parentEntity.founder_auth_uid,
+        parentEntity.ceo_auth_uid,
+        firebaseUser?.uid || currentProfile.uid,
+      ])
+    ).filter(Boolean);
+
     const prj: Project = {
       id,
       project_code: `PRJ-${new Date().getFullYear()}-${String(projects.length + 12)}`,
+      entity_id: parentEntity.id,
+      entity_code: parentEntity.entity_code,
       owner_uid: currentProfile.universal_id,
       owner_auth_uid: firebaseUser?.uid || currentProfile.uid,
-      elected_ceo_uid: currentProfile.universal_id,
+      founder_uid: parentEntity.founder_uid,
+      founder_auth_uid: parentEntity.founder_auth_uid,
+      elected_ceo_uid: parentEntity.ceo_uid,
+      elected_ceo_auth_uid: parentEntity.ceo_auth_uid,
+      controlling_uids: ctrlUids,
+      controlling_auth_uids: ctrlAuthUids,
       name: payload.name.trim(),
       category: payload.category,
       project_type: payload.project_type?.trim() || '',
@@ -4010,13 +4375,14 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       google_map_link: sanitizeExternalLink(payload.google_map_link),
       contact_info: payload.contact_info?.trim() || '',
       image_urls: ['/src/assets/images/listing_civic_academy_1795619024414.jpg'],
-      entity_type: currentProfile.entity_type,
+      evidence_link: parentEntity.evidence_link || '',
+      entity_type: parentEntity.entity_type,
       investment_goal_points: goalPts > 0 ? goalPts : undefined,
       budget_doc_url: sanitizeExternalLink(payload.budget_doc_url),
       presentation_url: sanitizeExternalLink(payload.presentation_url),
       investment_status: goalPts > 0 ? 'Open' : undefined,
       delegates: [],
-      members: [currentProfile.universal_id],
+      members: Array.from(new Set([currentProfile.universal_id, parentEntity.ceo_uid])),
       join_requests: [],
       obligation_status: 'None',
       created_at: new Date().toISOString(),
@@ -4027,9 +4393,16 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       try {
         await setDoc(doc(db, 'projects', id), {
           project_code: prj.project_code,
+          entity_id: parentEntity.id,
+          entity_code: parentEntity.entity_code,
           owner_uid: prj.owner_uid,
           owner_auth_uid: firebaseUser.uid,
+          founder_uid: prj.founder_uid || prj.owner_uid,
+          founder_auth_uid: prj.founder_auth_uid || firebaseUser.uid,
           elected_ceo_uid: prj.elected_ceo_uid,
+          elected_ceo_auth_uid: prj.elected_ceo_auth_uid || firebaseUser.uid,
+          controlling_uids: ctrlUids,
+          controlling_auth_uids: ctrlAuthUids,
           name: prj.name,
           category: prj.category,
           project_type: prj.project_type || '',
@@ -4042,11 +4415,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           google_map_link: prj.google_map_link || '',
           contact_info: prj.contact_info || '',
           image_urls: prj.image_urls,
-          entity_type: prj.entity_type || 'Individual',
+          evidence_link: prj.evidence_link || '',
+          entity_type: parentEntity.entity_type,
           investment_goal_points: goalPts > 0 ? goalPts : 0,
           budget_doc_url: prj.budget_doc_url || '',
           presentation_url: prj.presentation_url || '',
-          investment_status: goalPts > 0 ? 'Open' : 'Open',
+          investment_status: 'Open',
           delegates: [],
           members: prj.members,
           join_requests: [],
@@ -4055,10 +4429,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           updatedAt: serverTimestamp(),
         });
       } catch (err) {
+        setLocalProjects((prev) => prev.filter((p) => p.id !== id));
         handleFirestoreError(err, OperationType.CREATE, `projects/${id}`);
+        return false;
       }
     }
-    pushToast('success', `Project "${prj.name}" created.`);
+    pushToast('success', `Project "${prj.name}" created under ${parentEntity.name} (${parentEntity.entity_type}).`);
     return true;
   };
 
@@ -4274,21 +4650,35 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       .filter(Boolean)
       .join(' > ');
 
-    const fallbackRecipient =
-      profiles.find((p) => p.universal_id !== currentProfile.universal_id)?.universal_id || '';
-    const recipientUid =
-      project.owner_uid === currentProfile.universal_id ? fallbackRecipient : project.owner_uid;
+    const parentEntity = project.entity_id
+      ? entities.find((e) => e.id === project.entity_id)
+      : undefined;
+    const isController = isControllerOfProjectOrEntity(currentProfile, project, parentEntity);
 
-    const ok = await logService({
-      recipient_uid: recipientUid,
-      service_type: item.fix_title || item.step_title || item.function_name,
-      hours: hoursSpent,
-      hardship: hardshipRating,
-      logged_date: todayIso(),
-      project_context: contextStr,
-      notes: summary,
-    });
-    if (!ok) return false;
+    // Non-controlling contributor logs verified service against project owner (never self-minted).
+    if (!isController) {
+      if (
+        isSameAccount(
+          project.owner_auth_uid,
+          project.owner_uid,
+          currentProfile.uid,
+          currentProfile.universal_id
+        )
+      ) {
+        pushToast('error', 'Self-service logging on your own project is prohibited.');
+        return false;
+      }
+      const ok = await logService({
+        recipient_uid: project.owner_uid,
+        service_type: item.fix_title || item.step_title || item.function_name,
+        hours: hoursSpent,
+        hardship: hardshipRating,
+        logged_date: todayIso(),
+        project_context: contextStr,
+        notes: summary,
+      });
+      if (!ok) return false;
+    }
 
     const reportEntry = {
       id: makeId('rep'),
@@ -4327,6 +4717,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       } catch (err) {
         handleFirestoreError(err, OperationType.UPDATE, `project_hierarchy_items/${item.id}`);
       }
+    }
+    if (isController) {
+      pushToast(
+        'success',
+        'Execution report recorded on project task. Entity controllers do not self-mint service points (earn through external Marketplace sales or serving distinct UIDs).'
+      );
     }
     return true;
   };
@@ -4532,13 +4928,18 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         pushToast('error', boundaryViolation);
         return null;
       }
-      const myBalance = metricsMap[currentProfile.universal_id]?.balance ?? 0;
+      const myBalance = currentMetrics.balance;
       const pendingP2pIssued = transactionRefs
         .filter(
           (r) =>
             r.ref_type === 'P2P' &&
             r.status === 'Pending' &&
-            r.issuer_uid.toUpperCase() === currentProfile.universal_id.toUpperCase()
+            isSameAccount(
+              r.issuer_auth_uid,
+              r.issuer_uid,
+              currentProfile.uid,
+              currentProfile.universal_id
+            )
         )
         .reduce((acc, r) => acc + r.points_amount, 0);
       if (myBalance - pendingP2pIssued - lockedAmount < systemConfig.negative_points_floor) {
@@ -4556,13 +4957,21 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       payload.ref_type === 'P2P' && payload.counterparty_uid
         ? payload.counterparty_uid.trim().toUpperCase()
         : '';
-    if (cleanTargetUid && cleanTargetUid === currentProfile.universal_id.toUpperCase()) {
-      pushToast('error', 'Self-transfer prohibited: Target UID cannot match your own UID.');
-      return null;
-    }
     const targetProfile = cleanTargetUid
       ? profiles.find((p) => p.universal_id.toUpperCase() === cleanTargetUid)
       : undefined;
+    if (
+      cleanTargetUid &&
+      isSameAccount(
+        targetProfile?.uid,
+        cleanTargetUid,
+        currentProfile.uid,
+        currentProfile.universal_id
+      )
+    ) {
+      pushToast('error', 'Self-transfer prohibited: Target UID cannot match your own UID.');
+      return null;
+    }
     const participantAuthUids = Array.from(
       new Set([issuerAuthUid, ...(targetProfile?.uid ? [targetProfile.uid] : [])])
     );
@@ -4682,7 +5091,14 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (ref.ref_type === 'C2P' && ref.status !== 'Open' && ref.status !== 'Pending') {
       return { ok: false, message: `C2P Reference ${code} is ${ref.status}.` };
     }
-    if (ref.issuer_uid === currentProfile.universal_id) {
+    if (
+      isSameAccount(
+        ref.issuer_auth_uid,
+        ref.issuer_uid,
+        currentProfile.uid,
+        currentProfile.universal_id
+      )
+    ) {
       return {
         ok: false,
         message: 'Self-confirmation prohibited: Only the receiving party can confirm/settle this reference.',
@@ -4692,7 +5108,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ref.ref_type === 'P2P' &&
       ref.counterparty_uid &&
       ref.counterparty_uid.trim().length > 0 &&
-      ref.counterparty_uid.trim().toUpperCase() !== currentProfile.universal_id.toUpperCase()
+      !isSameAccount(
+        ref.counterparty_auth_uid,
+        ref.counterparty_uid,
+        currentProfile.uid,
+        currentProfile.universal_id
+      )
     ) {
       return {
         ok: false,
@@ -4705,11 +5126,40 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ? listings.find((l) => l.listing_code.trim().toUpperCase() === normalizedLinkedCode)
       : undefined;
 
-    if (linkedOrderListing && getEffectiveListingAvailability(linkedOrderListing) === 'Deactivated') {
-      return {
-        ok: false,
-        message: `Listing ${linkedOrderListing.listing_code} is deactivated and cannot accept new orders.`,
-      };
+    if (linkedOrderListing) {
+      if (
+        isSameAccount(
+          linkedOrderListing.owner_auth_uid,
+          linkedOrderListing.owner_uid,
+          currentProfile.uid,
+          currentProfile.universal_id
+        )
+      ) {
+        return {
+          ok: false,
+          message: 'Self-order prohibited: You cannot redeem a C2P checkout linked to your own listing.',
+        };
+      }
+      const lPrj = linkedOrderListing.linked_project_id
+        ? projects.find((p) => p.id === linkedOrderListing.linked_project_id)
+        : undefined;
+      const lEnt = linkedOrderListing.linked_entity_id
+        ? entities.find((e) => e.id === linkedOrderListing.linked_entity_id)
+        : lPrj?.entity_id
+          ? entities.find((e) => e.id === lPrj.entity_id)
+          : undefined;
+      if (isControllerOfProjectOrEntity(currentProfile, lPrj, lEnt)) {
+        return {
+          ok: false,
+          message: 'Entity payout rule: A CEO, Owner, Founder, or controlling UID cannot order their own Entity/Project listing.',
+        };
+      }
+      if (getEffectiveListingAvailability(linkedOrderListing) === 'Deactivated') {
+        return {
+          ok: false,
+          message: `Listing ${linkedOrderListing.listing_code} is deactivated and cannot accept new orders.`,
+        };
+      }
     }
 
     const cleanQty = Math.max(1, Math.round(quantity || 1));
@@ -4725,7 +5175,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return { ok: false, message: c2pBoundaryMsg };
       }
     }
-    const myBalance = metricsMap[currentProfile.universal_id]?.balance ?? 0;
+    const myBalance = currentMetrics.balance;
 
     if (ref.ref_type === 'C2P' && myBalance - settledPoints < systemConfig.negative_points_floor) {
       return {
@@ -4734,7 +5184,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       };
     }
     if (ref.ref_type === 'P2P') {
-      const issuerMetrics = metricsMap[ref.issuer_uid];
+      const issuerProf = profiles.find((p) =>
+        isSameAccount(p.uid, p.universal_id, ref!.issuer_auth_uid, ref!.issuer_uid)
+      );
+      const issuerMetrics =
+        (issuerProf?.uid ? authMetricsMap[issuerProf.uid] : undefined) ?? metricsMap[ref.issuer_uid];
       if (
         issuerMetrics &&
         issuerMetrics.balance - settledPoints < systemConfig.negative_points_floor
@@ -4761,7 +5215,15 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
     // Create linked Order whenever C2P is connected to a Marketplace Listing
     let createdOrder: Order | null = null;
-    if (linkedOrderListing && linkedOrderListing.owner_uid !== currentProfile.universal_id) {
+    if (
+      linkedOrderListing &&
+      !isSameAccount(
+        linkedOrderListing.owner_auth_uid,
+        linkedOrderListing.owner_uid,
+        currentProfile.uid,
+        currentProfile.universal_id
+      )
+    ) {
       createdOrder = await placeOrder({
         listing: linkedOrderListing,
         quantity: cleanQty,
@@ -5067,6 +5529,16 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast('error', 'Add at least one recipient UID with a positive allocation.');
       return null;
     }
+    if (
+      fundingSource === 'PERSONAL' &&
+      normalizedRecipients.some((r) => {
+        const recProf = profiles.find((p) => p.universal_id.toUpperCase() === r.uid);
+        return isSameAccount(recProf?.uid, r.uid, currentProfile.uid, currentProfile.universal_id);
+      })
+    ) {
+      pushToast('error', 'Personal batch payments cannot include your own account as a recipient.');
+      return null;
+    }
 
     const id = payload.id || makeId('bat');
     const existing = batchPayments.find((b) => b.id === id);
@@ -5190,7 +5662,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return false;
       }
     } else {
-      const myBal = metricsMap[currentProfile.universal_id]?.balance ?? 0;
+      const myBal = currentMetrics.balance;
       if (myBal - totalBatchPts < systemConfig.negative_points_floor) {
         pushToast('error', 'Batch exceeds negative points floor.');
         return false;
@@ -5392,7 +5864,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast('error', 'Enter a positive Karam (KRM) amount to cash out.');
       return false;
     }
-    const myPositiveBal = Math.max(0, metricsMap[currentProfile.universal_id]?.balance ?? 0);
+    const myPositiveBal = Math.max(0, currentMetrics.balance);
     if (cleanKrm > myPositiveBal) {
       pushToast(
         'error',
@@ -5474,11 +5946,18 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast('error', 'This Cash-In request is no longer open.');
       return false;
     }
-    if (exc.buyer_uid?.toUpperCase() === currentProfile.universal_id.toUpperCase()) {
+    if (
+      isSameAccount(
+        exc.buyer_auth_uid,
+        exc.buyer_uid,
+        currentProfile.uid,
+        currentProfile.universal_id
+      )
+    ) {
       pushToast('error', 'You cannot fulfill your own Cash-In request.');
       return false;
     }
-    const myPositiveBal = Math.max(0, metricsMap[currentProfile.universal_id]?.balance ?? 0);
+    const myPositiveBal = Math.max(0, currentMetrics.balance);
     if (exc.points_requested > myPositiveBal) {
       pushToast(
         'error',
@@ -5558,14 +6037,26 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast('warning', `Exchange ${exc.exchange_code} cannot accept proof while status is ${exc.status}.`);
       return false;
     }
-    if (exc.seller_uid.toUpperCase() === currentProfile.universal_id.toUpperCase()) {
+    if (
+      isSameAccount(
+        exc.seller_auth_uid,
+        exc.seller_uid,
+        currentProfile.uid,
+        currentProfile.universal_id
+      )
+    ) {
       pushToast('error', 'You cannot settle your own KRM cash-out listing.');
       return false;
     }
     if (
       exc.exchange_mode === 'P2P_CASH_IN' &&
       exc.buyer_uid &&
-      exc.buyer_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase()
+      !isSameAccount(
+        exc.buyer_auth_uid,
+        exc.buyer_uid,
+        currentProfile.uid,
+        currentProfile.universal_id
+      )
     ) {
       pushToast('error', 'Only the Cash-In requester can submit payment proof for this claimed request.');
       return false;
@@ -5638,7 +6129,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!requireVerifiedAuth()) return false;
     const exc = pointExchanges.find((e) => e.id === exchangeId);
     if (!exc) return false;
-    const isSeller = exc.seller_uid.toUpperCase() === currentProfile.universal_id.toUpperCase();
+    const isSeller = isSameAccount(
+      exc.seller_auth_uid,
+      exc.seller_uid,
+      currentProfile.uid,
+      currentProfile.universal_id
+    );
     if (!isSeller && !isAdmin) {
       pushToast('error', 'Only the KRM seller (cash receiver) or Admin can confirm cash receipt and release escrow.');
       return false;
@@ -6226,7 +6722,711 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return true;
   };
 
-  // Governance & Reports & Admin
+  // Cooperative Entities, Governance, Reports & Admin
+  const createEntity: AliradaContextValue['createEntity'] = async (payload) => {
+    if (!requireVerifiedAuth()) return null;
+    const cleanName = payload.name.trim().slice(0, 160);
+    const cleanMission = payload.mission_summary.trim().slice(0, 2000);
+    const cleanCountry = payload.country.trim().slice(0, 80);
+    const cleanCity = payload.city.trim().slice(0, 80);
+    const cleanEvidence = sanitizeExternalLink(payload.evidence_link);
+    if (!cleanName || !cleanMission) {
+      pushToast('error', 'Entity name and mission/recognition summary are required.');
+      return null;
+    }
+    if (!cleanCountry || !cleanCity) {
+      pushToast('error', 'Entity country and city are required.');
+      return null;
+    }
+    if (!cleanEvidence) {
+      pushToast(
+        'error',
+        'A valid https:// recognition evidence link (registry charter, official portal, or family/organization record) is required.'
+      );
+      return null;
+    }
+
+    const id = makeId('ent');
+    const entityCode = `ENT-${new Date().getFullYear()}-${String(entities.length + 101).padStart(3, '0')}`;
+    const creatorAuth = firebaseUser?.uid || currentProfile.uid;
+    const creatorUid = currentProfile.universal_id;
+    const nowIso = new Date().toISOString();
+    const absentDays = Math.min(3650, Math.max(30, Math.round(Number(payload.absent_period_days) || 180)));
+
+    const cleanSuccessorUid = (payload.successor_uid || '').trim().toUpperCase();
+    const cleanSuccessorEmail = (payload.successor_email || '').trim().toLowerCase();
+    const matchedSuccessor =
+      (cleanSuccessorUid
+        ? profiles.find((p) => p.universal_id.toUpperCase() === cleanSuccessorUid)
+        : undefined) ||
+      (cleanSuccessorEmail
+        ? profiles.find((p) => (p.email || '').toLowerCase() === cleanSuccessorEmail)
+        : undefined);
+
+    const record: CooperativeEntity = {
+      id,
+      entity_code: entityCode,
+      entity_type: payload.entity_type,
+      name: cleanName,
+      registration_number: (payload.registration_number || '').trim().slice(0, 80),
+      mission_summary: cleanMission,
+      country: cleanCountry,
+      city: cleanCity,
+      district: (payload.district || '').trim().slice(0, 100),
+      location:
+        (payload.location || '').trim().slice(0, 160) ||
+        [payload.district, cleanCity, cleanCountry].filter(Boolean).join(', ').slice(0, 160),
+      google_map_link: sanitizeExternalLink(payload.google_map_link) || '',
+      contact_info: (payload.contact_info || '').trim().slice(0, 200),
+      evidence_link: cleanEvidence,
+      additional_evidence_links: [],
+      creator_uid: creatorUid,
+      creator_auth_uid: creatorAuth,
+      founder_uid: creatorUid,
+      founder_auth_uid: creatorAuth,
+      ceo_uid: creatorUid,
+      ceo_auth_uid: creatorAuth,
+      controlling_uids: [creatorUid],
+      controlling_auth_uids: [creatorAuth],
+      members: [creatorUid],
+      delegates: [],
+      ceo_votes: [],
+      absent_period_days: absentDays,
+      last_ceo_active_at: nowIso,
+      successor_uid: matchedSuccessor?.universal_id || cleanSuccessorUid,
+      successor_auth_uid: matchedSuccessor?.uid || '',
+      successor_email: cleanSuccessorEmail || matchedSuccessor?.email || '',
+      verification_status: 'Pending Verification',
+      obligation_status: 'None',
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    setLocalEntities((prev) => [record, ...prev]);
+
+    if (isLiveFirestore && firebaseUser) {
+      try {
+        await setDoc(doc(db, 'entities', id), {
+          entity_code: record.entity_code,
+          entity_type: record.entity_type,
+          name: record.name,
+          registration_number: record.registration_number || '',
+          mission_summary: record.mission_summary,
+          country: record.country,
+          city: record.city,
+          district: record.district || '',
+          location: record.location || '',
+          google_map_link: record.google_map_link || '',
+          contact_info: record.contact_info || '',
+          evidence_link: record.evidence_link,
+          additional_evidence_links: [],
+          creator_uid: record.creator_uid,
+          creator_auth_uid: firebaseUser.uid,
+          founder_uid: record.founder_uid,
+          founder_auth_uid: firebaseUser.uid,
+          ceo_uid: record.ceo_uid,
+          ceo_auth_uid: firebaseUser.uid,
+          controlling_uids: record.controlling_uids,
+          controlling_auth_uids: [firebaseUser.uid],
+          members: record.members,
+          delegates: [],
+          ceo_votes: [],
+          absent_period_days: absentDays,
+          last_ceo_active_at: nowIso,
+          successor_uid: record.successor_uid || '',
+          successor_auth_uid: record.successor_auth_uid || '',
+          successor_email: record.successor_email || '',
+          verification_status: 'Pending Verification',
+          obligation_status: 'None',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        setLocalEntities((prev) => prev.filter((e) => e.id !== id));
+        handleFirestoreError(err, OperationType.CREATE, `entities/${id}`);
+        return null;
+      }
+    }
+
+    await emitAdminAlert(
+      `New ${record.entity_type} Entity Awaiting Verification`,
+      `${creatorUid} registered ${record.name} (${record.entity_code}) with evidence ${cleanEvidence}. Schedule Video Call inspection if needed.`
+    );
+    pushToast(
+      'success',
+      `${record.entity_type} Entity "${record.name}" (${record.entity_code}) registered. Submitted for Admin review / optional Video Call verification.`
+    );
+    return record;
+  };
+
+  const updateEntity: AliradaContextValue['updateEntity'] = async (entityId, patch) => {
+    if (!requireVerifiedAuth()) return false;
+    const existing = entities.find((e) => e.id === entityId);
+    if (!existing) return false;
+    if (!isAdmin && !isControllerOfProjectOrEntity(currentProfile, undefined, existing)) {
+      pushToast('error', 'Only an Entity CEO, Founder, or Delegate can update entity recognition details.');
+      return false;
+    }
+    const nowIso = new Date().toISOString();
+    const cleanPatch: Partial<CooperativeEntity> = {
+      ...(patch.name !== undefined ? { name: patch.name.trim().slice(0, 160) } : {}),
+      ...(patch.entity_type !== undefined ? { entity_type: patch.entity_type } : {}),
+      ...(patch.registration_number !== undefined
+        ? { registration_number: patch.registration_number.trim().slice(0, 80) }
+        : {}),
+      ...(patch.mission_summary !== undefined
+        ? { mission_summary: patch.mission_summary.trim().slice(0, 2000) }
+        : {}),
+      ...(patch.country !== undefined ? { country: patch.country.trim().slice(0, 80) } : {}),
+      ...(patch.city !== undefined ? { city: patch.city.trim().slice(0, 80) } : {}),
+      ...(patch.district !== undefined ? { district: patch.district.trim().slice(0, 100) } : {}),
+      ...(patch.location !== undefined ? { location: patch.location.trim().slice(0, 160) } : {}),
+      ...(patch.google_map_link !== undefined
+        ? { google_map_link: sanitizeExternalLink(patch.google_map_link) || '' }
+        : {}),
+      ...(patch.contact_info !== undefined
+        ? { contact_info: patch.contact_info.trim().slice(0, 200) }
+        : {}),
+      ...(patch.evidence_link !== undefined && sanitizeExternalLink(patch.evidence_link)
+        ? { evidence_link: sanitizeExternalLink(patch.evidence_link)! }
+        : {}),
+      ...(patch.absent_period_days !== undefined
+        ? {
+            absent_period_days: Math.min(
+              3650,
+              Math.max(30, Math.round(Number(patch.absent_period_days) || 180))
+            ),
+          }
+        : {}),
+      ...(patch.successor_uid !== undefined
+        ? { successor_uid: patch.successor_uid.trim().toUpperCase() }
+        : {}),
+      ...(patch.successor_email !== undefined
+        ? { successor_email: patch.successor_email.trim().toLowerCase() }
+        : {}),
+      last_ceo_active_at: nowIso,
+      updated_at: nowIso,
+    };
+
+    setLocalEntities((prev) =>
+      prev.map((e) => (e.id === entityId ? { ...e, ...cleanPatch } : e))
+    );
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.entities.has(entityId)) {
+      try {
+        const firestorePatch: Record<string, unknown> = {
+          last_ceo_active_at: nowIso,
+          updatedAt: serverTimestamp(),
+        };
+        (
+          [
+            'name',
+            'entity_type',
+            'registration_number',
+            'mission_summary',
+            'country',
+            'city',
+            'district',
+            'location',
+            'google_map_link',
+            'contact_info',
+            'evidence_link',
+            'absent_period_days',
+            'successor_uid',
+            'successor_email',
+          ] as const
+        ).forEach((k) => {
+          if (cleanPatch[k] !== undefined) firestorePatch[k] = cleanPatch[k];
+        });
+        await updateDoc(doc(db, 'entities', entityId), firestorePatch);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `entities/${entityId}`);
+        return false;
+      }
+    }
+    pushToast('success', `${existing.name} updated.`);
+    return true;
+  };
+
+  const addEntityDelegate: AliradaContextValue['addEntityDelegate'] = async (
+    entityId,
+    delegateUid,
+    delegateEmail,
+    role
+  ) => {
+    if (!requireVerifiedAuth()) return false;
+    const existing = entities.find((e) => e.id === entityId);
+    if (!existing) return false;
+    if (!isAdmin && !isControllerOfProjectOrEntity(currentProfile, undefined, existing)) {
+      pushToast('error', 'Only Entity Founders, CEOs, or Admins can add delegates/controllers.');
+      return false;
+    }
+    const cleanUidInput = delegateUid.trim().toUpperCase();
+    const cleanEmailInput = delegateEmail.trim().toLowerCase();
+    const matched =
+      (cleanUidInput
+        ? profiles.find((p) => p.universal_id.toUpperCase() === cleanUidInput)
+        : undefined) ||
+      (cleanEmailInput
+        ? profiles.find((p) => (p.email || '').toLowerCase() === cleanEmailInput)
+        : undefined);
+    const resolvedUid = matched?.universal_id || cleanUidInput;
+    const resolvedAuth = matched?.uid || '';
+    const resolvedEmail = cleanEmailInput || matched?.email || '';
+    if (!resolvedUid) {
+      pushToast('error', 'Enter a valid member UID or email to assign as delegate.');
+      return false;
+    }
+
+    const newDelegate = {
+      uid: resolvedUid,
+      ...(resolvedAuth ? { auth_uid: resolvedAuth } : {}),
+      email: resolvedEmail,
+      role: role.trim().slice(0, 80) || 'Delegate',
+      added_at: new Date().toISOString(),
+    };
+    const nextDelegates = [
+      ...existing.delegates.filter((d) => d.uid.toUpperCase() !== resolvedUid.toUpperCase()),
+      newDelegate,
+    ];
+    const nextMembers = Array.from(new Set([...existing.members, resolvedUid]));
+    const nextCtrlUids = Array.from(new Set([...existing.controlling_uids, resolvedUid]));
+    const nextCtrlAuthUids = Array.from(
+      new Set([...existing.controlling_auth_uids, ...(resolvedAuth ? [resolvedAuth] : [])])
+    );
+
+    setLocalEntities((prev) =>
+      prev.map((e) =>
+        e.id === entityId
+          ? {
+              ...e,
+              delegates: nextDelegates,
+              members: nextMembers,
+              controlling_uids: nextCtrlUids,
+              controlling_auth_uids: nextCtrlAuthUids,
+            }
+          : e
+      )
+    );
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.entities.has(entityId)) {
+      try {
+        await updateDoc(doc(db, 'entities', entityId), {
+          delegates: nextDelegates,
+          members: nextMembers,
+          controlling_uids: nextCtrlUids,
+          controlling_auth_uids: nextCtrlAuthUids,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `entities/${entityId}`);
+        return false;
+      }
+    }
+    pushToast('success', `${resolvedUid} added as ${newDelegate.role} on ${existing.name}.`);
+    return true;
+  };
+
+  const removeEntityDelegate: AliradaContextValue['removeEntityDelegate'] = async (
+    entityId,
+    delegateUid
+  ) => {
+    if (!requireVerifiedAuth()) return false;
+    const existing = entities.find((e) => e.id === entityId);
+    if (!existing) return false;
+    if (!isAdmin && !isControllerOfProjectOrEntity(currentProfile, undefined, existing)) {
+      pushToast('error', 'Only Entity Founders, CEOs, or Admins can remove delegates.');
+      return false;
+    }
+    const targetUpper = delegateUid.trim().toUpperCase();
+    if (
+      targetUpper === existing.founder_uid.toUpperCase() ||
+      targetUpper === existing.ceo_uid.toUpperCase()
+    ) {
+      pushToast('error', 'Cannot remove the active CEO or Founder directly. Elect/transfer CEO first.');
+      return false;
+    }
+    const removed = existing.delegates.find((d) => d.uid.toUpperCase() === targetUpper);
+    const nextDelegates = existing.delegates.filter((d) => d.uid.toUpperCase() !== targetUpper);
+    const nextCtrlUids = existing.controlling_uids.filter((u) => u.toUpperCase() !== targetUpper);
+    const nextCtrlAuthUids = removed?.auth_uid
+      ? existing.controlling_auth_uids.filter((a) => a !== removed.auth_uid)
+      : existing.controlling_auth_uids;
+
+    setLocalEntities((prev) =>
+      prev.map((e) =>
+        e.id === entityId
+          ? {
+              ...e,
+              delegates: nextDelegates,
+              controlling_uids: nextCtrlUids,
+              controlling_auth_uids: nextCtrlAuthUids,
+            }
+          : e
+      )
+    );
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.entities.has(entityId)) {
+      try {
+        await updateDoc(doc(db, 'entities', entityId), {
+          delegates: nextDelegates,
+          controlling_uids: nextCtrlUids,
+          controlling_auth_uids: nextCtrlAuthUids,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `entities/${entityId}`);
+        return false;
+      }
+    }
+    pushToast('success', `Delegate ${targetUpper} removed from ${existing.name}.`);
+    return true;
+  };
+
+  const voteEntityCeo: AliradaContextValue['voteEntityCeo'] = async (entityId, candidateUid) => {
+    if (!requireVerifiedAuth()) return false;
+    const existing = entities.find((e) => e.id === entityId);
+    if (!existing) return false;
+    const cleanCand = candidateUid.trim().toUpperCase();
+    const candProf = profiles.find((p) => p.universal_id.toUpperCase() === cleanCand);
+    if (!candProf) {
+      pushToast('error', `Candidate UID ${cleanCand} was not found.`);
+      return false;
+    }
+
+    const myUid = currentProfile.universal_id;
+    const nextVotes = [
+      ...existing.ceo_votes.filter((v) => !v.toUpperCase().startsWith(`${myUid.toUpperCase()}:`)),
+      `${myUid}:${cleanCand}`,
+    ];
+
+    const tally: Record<string, number> = {};
+    nextVotes.forEach((v) => {
+      const [, cand] = v.split(':');
+      if (cand) {
+        const up = cand.trim().toUpperCase();
+        tally[up] = (tally[up] || 0) + 1;
+      }
+    });
+    const sorted = Object.entries(tally).sort((a, b) => b[1] - a[1]);
+    const topCand = sorted[0];
+    const secondCand = sorted[1];
+    const isStrictWinner =
+      topCand &&
+      (!secondCand || topCand[1] > secondCand[1]) &&
+      topCand[1] >= (existing.members.length <= 2 ? 1 : 2);
+
+    const canUpdateCeoFields =
+      isAdmin ||
+      isControllerOfProjectOrEntity(currentProfile, undefined, existing) ||
+      existing.members.some((m) => m.toUpperCase() === myUid.toUpperCase()) ||
+      existing.successor_auth_uid === (firebaseUser?.uid || currentProfile.uid);
+
+    const shouldPromoteCeo = Boolean(
+      isStrictWinner && canUpdateCeoFields && topCand[0] !== existing.ceo_uid.toUpperCase()
+    );
+    const nextCeoProf = shouldPromoteCeo
+      ? profiles.find((p) => p.universal_id.toUpperCase() === topCand[0])
+      : undefined;
+    const nowIso = new Date().toISOString();
+
+    const nextCeoUid = shouldPromoteCeo && nextCeoProf ? nextCeoProf.universal_id : existing.ceo_uid;
+    const nextCeoAuthUid = shouldPromoteCeo && nextCeoProf ? nextCeoProf.uid : existing.ceo_auth_uid;
+    const nextCtrlUids = shouldPromoteCeo
+      ? Array.from(new Set([...existing.controlling_uids, nextCeoUid]))
+      : existing.controlling_uids;
+    const nextCtrlAuthUids = shouldPromoteCeo
+      ? Array.from(new Set([...existing.controlling_auth_uids, ...(nextCeoAuthUid ? [nextCeoAuthUid] : [])]))
+      : existing.controlling_auth_uids;
+
+    setLocalEntities((prev) =>
+      prev.map((e) =>
+        e.id === entityId
+          ? {
+              ...e,
+              ceo_votes: nextVotes,
+              ceo_uid: nextCeoUid,
+              ceo_auth_uid: nextCeoAuthUid,
+              controlling_uids: nextCtrlUids,
+              controlling_auth_uids: nextCtrlAuthUids,
+              ...(shouldPromoteCeo ? { last_ceo_active_at: nowIso } : {}),
+              updated_at: nowIso,
+            }
+          : e
+      )
+    );
+
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.entities.has(entityId)) {
+      try {
+        if (shouldPromoteCeo) {
+          await updateDoc(doc(db, 'entities', entityId), {
+            ceo_votes: nextVotes,
+            ceo_uid: nextCeoUid,
+            ceo_auth_uid: nextCeoAuthUid,
+            controlling_uids: nextCtrlUids,
+            controlling_auth_uids: nextCtrlAuthUids,
+            last_ceo_active_at: nowIso,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(doc(db, 'entities', entityId), {
+            ceo_votes: nextVotes,
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `entities/${entityId}`);
+        return false;
+      }
+    }
+
+    pushToast(
+      'success',
+      shouldPromoteCeo
+        ? `Changeable CEO election transferred leadership of ${existing.name} to ${nextCeoUid}.`
+        : `CEO vote updated to ${cleanCand} on ${existing.name} (${nextVotes.length} active ballot(s)).`
+    );
+    return true;
+  };
+
+  const triggerEntityAbsentSuccession: AliradaContextValue['triggerEntityAbsentSuccession'] = async (
+    entityId
+  ) => {
+    if (!requireVerifiedAuth()) return false;
+    const existing = entities.find((e) => e.id === entityId);
+    if (!existing) return false;
+    const lastActiveMs = new Date(existing.last_ceo_active_at || existing.created_at).getTime();
+    const daysElapsed = Math.floor((Date.now() - lastActiveMs) / (1000 * 60 * 60 * 24));
+    if (!isAdmin && daysElapsed < existing.absent_period_days) {
+      pushToast(
+        'warning',
+        `Absent period not yet reached (${daysElapsed}/${existing.absent_period_days} days since last CEO activity). Use Changeable CEO Vote or wait ${existing.absent_period_days - daysElapsed} more day(s).`
+      );
+      return false;
+    }
+
+    const canTrigger =
+      isAdmin ||
+      isControllerOfProjectOrEntity(currentProfile, undefined, existing) ||
+      existing.successor_auth_uid === (firebaseUser?.uid || currentProfile.uid) ||
+      existing.members.some((m) => m.toUpperCase() === currentProfile.universal_id.toUpperCase());
+    if (!canTrigger) {
+      pushToast('error', 'Only Entity members, delegates, designated successor, or Admin can execute absent-period succession.');
+      return false;
+    }
+
+    const tally: Record<string, number> = {};
+    existing.ceo_votes.forEach((v) => {
+      const [, cand] = v.split(':');
+      if (cand && cand.trim().toUpperCase() !== existing.ceo_uid.toUpperCase()) {
+        const up = cand.trim().toUpperCase();
+        tally[up] = (tally[up] || 0) + 1;
+      }
+    });
+    const topVotedUid = Object.entries(tally).sort((a, b) => b[1] - a[1])[0]?.[0];
+    const candidateUid =
+      (existing.successor_uid &&
+      existing.successor_uid.toUpperCase() !== existing.ceo_uid.toUpperCase()
+        ? existing.successor_uid
+        : '') ||
+      topVotedUid ||
+      existing.delegates.find((d) => d.uid.toUpperCase() !== existing.ceo_uid.toUpperCase())?.uid ||
+      existing.members.find((m) => m.toUpperCase() !== existing.ceo_uid.toUpperCase()) ||
+      '';
+
+    const nextCeoProf = candidateUid
+      ? profiles.find((p) => p.universal_id.toUpperCase() === candidateUid.toUpperCase())
+      : undefined;
+    if (!nextCeoProf) {
+      pushToast(
+        'error',
+        'No distinct designated successor, elected candidate, or delegate UID is configured to inherit CEO leadership.'
+      );
+      return false;
+    }
+
+    const nowIso = new Date().toISOString();
+    const nextCtrlUids = Array.from(new Set([...existing.controlling_uids, nextCeoProf.universal_id]));
+    const nextCtrlAuthUids = Array.from(
+      new Set([...existing.controlling_auth_uids, ...(nextCeoProf.uid ? [nextCeoProf.uid] : [])])
+    );
+
+    setLocalEntities((prev) =>
+      prev.map((e) =>
+        e.id === entityId
+          ? {
+              ...e,
+              ceo_uid: nextCeoProf.universal_id,
+              ceo_auth_uid: nextCeoProf.uid,
+              controlling_uids: nextCtrlUids,
+              controlling_auth_uids: nextCtrlAuthUids,
+              last_ceo_active_at: nowIso,
+              updated_at: nowIso,
+            }
+          : e
+      )
+    );
+
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.entities.has(entityId)) {
+      try {
+        await updateDoc(doc(db, 'entities', entityId), {
+          ceo_uid: nextCeoProf.universal_id,
+          ceo_auth_uid: nextCeoProf.uid,
+          controlling_uids: nextCtrlUids,
+          controlling_auth_uids: nextCtrlAuthUids,
+          last_ceo_active_at: nowIso,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `entities/${entityId}`);
+        return false;
+      }
+    }
+    pushToast(
+      'success',
+      `Absent-period succession completed: ${nextCeoProf.universal_id} is now CEO of ${existing.name}.`
+    );
+    return true;
+  };
+
+  const sendEntityVideoCallInvite: AliradaContextValue['sendEntityVideoCallInvite'] = async (
+    entityId,
+    roomUrl,
+    note
+  ) => {
+    if (!requireVerifiedAuth() || !isAdmin) return false;
+    const target = entities.find((e) => e.id === entityId);
+    if (!target) return false;
+    const cleanRoom = sanitizeExternalLink(roomUrl);
+    if (!cleanRoom) {
+      pushToast('error', 'Please provide a valid https:// video call room link.');
+      return false;
+    }
+    const cleanNote = (note || '').trim().slice(0, 300);
+
+    setLocalEntities((prev) =>
+      prev.map((e) =>
+        e.id === entityId
+          ? { ...e, video_call_room_url: cleanRoom, ...(cleanNote ? { verification_note: cleanNote } : {}) }
+          : e
+      )
+    );
+
+    const notifId = makeId('notif');
+    const notifRecord: PlatformNotification = {
+      id: notifId,
+      actor_uid: currentProfile.universal_id,
+      target_uid: target.ceo_uid,
+      target_auth_uid: target.ceo_auth_uid,
+      title: `Entity Video Call Verification · ${target.entity_code}`,
+      message: `Admin (${currentProfile.universal_id}) invited CEO/Founder of ${target.name} to a video call verification: ${cleanRoom}${cleanNote ? ` · ${cleanNote}` : ''}`,
+      is_admin_alert: false,
+      read: false,
+      created_at: new Date().toISOString(),
+    };
+    setLocalNotifications((prev) => [notifRecord, ...prev]);
+
+    if (isLiveFirestore && firebaseUser && isAdmin) {
+      try {
+        if (!SEED_IDS.entities.has(entityId)) {
+          await updateDoc(doc(db, 'entities', entityId), {
+            video_call_room_url: cleanRoom,
+            ...(cleanNote ? { verification_note: cleanNote } : {}),
+            updatedAt: serverTimestamp(),
+          });
+        }
+        if (target.ceo_auth_uid) {
+          await setDoc(doc(db, 'notifications', notifId), {
+            actor_uid: notifRecord.actor_uid,
+            target_uid: notifRecord.target_uid,
+            target_auth_uid: notifRecord.target_auth_uid,
+            title: notifRecord.title,
+            message: notifRecord.message,
+            is_admin_alert: false,
+            read: false,
+            createdAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `entities/${entityId}`);
+      }
+    }
+    pushToast('success', `Entity video call verification invite sent to ${target.ceo_uid} (${target.name}).`);
+    return true;
+  };
+
+  const recordEntityVideoVerification: AliradaContextValue['recordEntityVideoVerification'] = async (
+    entityId,
+    status,
+    roomUrl,
+    note
+  ) => {
+    if (!requireVerifiedAuth() || !isAdmin) return false;
+    const target = entities.find((e) => e.id === entityId);
+    if (!target) return false;
+    const nowIso = new Date().toISOString();
+    const cleanRoom = roomUrl ? sanitizeExternalLink(roomUrl) || '' : target.video_call_room_url || '';
+    const cleanNote = (note || `Admin entity verification: ${status}`).trim().slice(0, 500);
+
+    setLocalEntities((prev) =>
+      prev.map((e) =>
+        e.id === entityId
+          ? {
+              ...e,
+              verification_status: status,
+              video_verified_at: nowIso,
+              video_verified_by_uid: currentProfile.universal_id,
+              video_call_room_url: cleanRoom,
+              verification_note: cleanNote,
+              updated_at: nowIso,
+            }
+          : e
+      )
+    );
+
+    const notifId = makeId('notif');
+    const notifRecord: PlatformNotification = {
+      id: notifId,
+      actor_uid: currentProfile.universal_id,
+      target_uid: target.ceo_uid,
+      target_auth_uid: target.ceo_auth_uid,
+      title: `Entity Verification Status: ${status}`,
+      message: `${target.name} (${target.entity_code}) marked ${status} by Admin ${currentProfile.universal_id}. ${cleanNote}`,
+      is_admin_alert: false,
+      read: false,
+      created_at: nowIso,
+    };
+    setLocalNotifications((prev) => [notifRecord, ...prev]);
+
+    if (isLiveFirestore && firebaseUser && isAdmin) {
+      try {
+        if (!SEED_IDS.entities.has(entityId)) {
+          await updateDoc(doc(db, 'entities', entityId), {
+            verification_status: status,
+            video_verified_at: nowIso,
+            video_verified_by_uid: currentProfile.universal_id,
+            video_call_room_url: cleanRoom,
+            verification_note: cleanNote,
+            updatedAt: serverTimestamp(),
+          });
+        }
+        if (target.ceo_auth_uid) {
+          await setDoc(doc(db, 'notifications', notifId), {
+            actor_uid: notifRecord.actor_uid,
+            target_uid: notifRecord.target_uid,
+            target_auth_uid: notifRecord.target_auth_uid,
+            title: notifRecord.title,
+            message: notifRecord.message,
+            is_admin_alert: false,
+            read: false,
+            createdAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `entities/${entityId}`);
+      }
+    }
+    pushToast('success', `${target.name} verification status updated to ${status}.`);
+    return true;
+  };
+
   const saveGovernanceDelegate: AliradaContextValue['saveGovernanceDelegate'] = async (payload) => {
     if (!requireVerifiedAuth()) return false;
     const id = makeId('gov');
@@ -6669,7 +7869,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       (p) =>
         p.universal_id !== 'UID-1' &&
         p.user_status === 'Active' &&
-        (metricsMap[p.universal_id]?.balance ?? 0) > 0
+        ((authMetricsMap[p.uid]?.balance ?? metricsMap[p.universal_id]?.balance ?? p.carried_balance) > 0)
     );
     const collected = Number((eligible.length * fee).toFixed(2));
     setLocalProfiles((prev) =>
@@ -6761,12 +7961,14 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const rolledProfiles = profiles.map((p) => ({
       uid: p.uid,
       id: p.id,
-      nextCarried: metricsMap[p.universal_id]?.balance ?? p.carried_balance,
+      nextCarried:
+        authMetricsMap[p.uid]?.balance ?? metricsMap[p.universal_id]?.balance ?? p.carried_balance,
     }));
     setLocalProfiles((prev) =>
       prev.map((p) => ({
         ...p,
-        carried_balance: metricsMap[p.universal_id]?.balance ?? p.carried_balance,
+        carried_balance:
+          authMetricsMap[p.uid]?.balance ?? metricsMap[p.universal_id]?.balance ?? p.carried_balance,
       }))
     );
     if (isLiveFirestore && firebaseUser && isAdmin) {
@@ -7088,6 +8290,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const deleteMockData: AliradaContextValue['deleteMockData'] = async () => {
     if (!requireVerifiedAuth() || !isAdmin) return false;
     setLocalProfiles((prev) => prev.filter((x) => !SEED_IDS.profiles.has(x.id)));
+    setLocalEntities((prev) => prev.filter((x) => !SEED_IDS.entities.has(x.id)));
     setLocalServiceLogs((prev) => prev.filter((x) => !SEED_IDS.serviceLogs.has(x.id)));
     setLocalDeductionLogs((prev) => prev.filter((x) => !SEED_IDS.deductions.has(x.id)));
     setLocalVotes((prev) => prev.filter((x) => !SEED_IDS.votes.has(x.id)));
@@ -7153,13 +8356,16 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         profiles,
         uidCollisions,
         pictureLogs,
+        authMetricsMap,
         metricsMap,
+        currentMetrics,
         poolMetrics,
         myObligationBoundary,
         getUidObligationBoundary,
         serviceLogs,
         deductionLogs,
         recognitionVotes,
+        entities,
         listings,
         projects,
         hierarchyItems,
@@ -7267,6 +8473,14 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         saveWidgetTargetConfig,
         deactivateWidgetTargetConfig,
         deleteWidgetTargetConfig,
+        createEntity,
+        updateEntity,
+        addEntityDelegate,
+        removeEntityDelegate,
+        voteEntityCeo,
+        triggerEntityAbsentSuccession,
+        sendEntityVideoCallInvite,
+        recordEntityVideoVerification,
         saveGovernanceDelegate,
         voteForCeo,
         submitUserReport,

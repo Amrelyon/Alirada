@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Briefcase,
+  Building2,
   CheckCircle2,
   Coins,
   ExternalLink,
@@ -12,6 +13,7 @@ import {
   Receipt,
   Send,
   Settings,
+  ShieldAlert,
   ThumbsDown,
   ThumbsUp,
   Trash2,
@@ -22,23 +24,29 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
-import { ProjectHierarchyItem, ProjectInvestmentReportLink } from '../types/alirada';
+import { PaymentModel, ProjectHierarchyItem, ProjectInvestmentReportLink } from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
 import { InvestmentAnalyticsChart } from '../components/InvestmentAnalyticsChart';
 import { CommunityProjectNeedsPanel } from '../components/CommunityProjectNeedsPanel';
+import { LEVEL_1_SERVICE_CATEGORIES } from '../data/masterData';
 import { DEFAULT_PROJECT_STANDARDS } from '../data/projectStandards';
 import {
   buildPlatformInvestmentSeries,
   buildProjectChartSeries,
   computeProjectInvestmentMetrics,
+  isControllerOfProjectOrEntity,
+  karamToUsd,
   resolveReceiptNumber,
 } from '../lib/ledgerMath';
+import { normalizeMediaImageUrl } from '../lib/mediaUtils';
 
 export const ProjectsEmploymentView: React.FC = () => {
   const {
     currentProfile,
+    myObligationBoundary,
     isAdmin,
     profiles,
+    entities,
     projects,
     hierarchyItems,
     employmentPostings,
@@ -48,6 +56,8 @@ export const ProjectsEmploymentView: React.FC = () => {
     projectReports,
     systemConfig,
     createProject,
+    createListing,
+    setActiveSection,
     joinOrRequestProject,
     approveProjectMember,
     addHierarchyItem,
@@ -98,7 +108,20 @@ export const ProjectsEmploymentView: React.FC = () => {
     [projectStandards]
   );
 
+  const myControlledEntities = useMemo(
+    () =>
+      entities.filter((ent) =>
+        isControllerOfProjectOrEntity(currentProfile, undefined, ent)
+      ),
+    [entities, currentProfile]
+  );
+  const selectableEntitiesForProject = useMemo(
+    () => (isAdmin && myControlledEntities.length === 0 ? entities : myControlledEntities),
+    [isAdmin, myControlledEntities, entities]
+  );
+
   // Create Project Form
+  const [pEntityId, setPEntityId] = useState(selectableEntitiesForProject[0]?.id || '');
   const [pName, setPName] = useState('');
   const [pCat, setPCat] = useState(standardCategories[0] || 'Energy');
   const [pType, setPType] = useState(
@@ -114,6 +137,17 @@ export const ProjectsEmploymentView: React.FC = () => {
   const [pGoal, setPGoal] = useState(0);
   const [pBudgetDoc, setPBudgetDoc] = useState('');
   const [pPresUrl, setPPresUrl] = useState('');
+
+  useEffect(() => {
+    if (
+      selectableEntitiesForProject.length > 0 &&
+      !selectableEntitiesForProject.some((e) => e.id === pEntityId)
+    ) {
+      setPEntityId(selectableEntitiesForProject[0].id);
+    } else if (selectableEntitiesForProject.length === 0 && pEntityId) {
+      setPEntityId('');
+    }
+  }, [selectableEntitiesForProject, pEntityId]);
 
   const availableProjectTypesForCat = useMemo(() => {
     const matched = projectStandards.filter((s) => s.category === pCat);
@@ -168,6 +202,22 @@ export const ProjectsEmploymentView: React.FC = () => {
   const [appPhone, setAppPhone] = useState('');
   const [appCv, setAppCv] = useState('');
   const [inviteUidMap, setInviteUidMap] = useState<Record<string, string>>({});
+
+  // Create Linked Marketplace Listing under Project Modal
+  const [createListingOpen, setCreateListingOpen] = useState(false);
+  const [lstType, setLstType] = useState<'Product' | 'Service' | 'Course'>('Product');
+  const [lstCategory, setLstCategory] = useState(
+    LEVEL_1_SERVICE_CATEGORIES[0] || systemConfig.custom_categories[0] || 'Crafts & Production'
+  );
+  const [lstTitle, setLstTitle] = useState('');
+  const [lstDescription, setLstDescription] = useState('');
+  const [lstHours, setLstHours] = useState(4);
+  const [lstHardship, setLstHardship] = useState(4);
+  const [lstPaymentModel, setLstPaymentModel] = useState<PaymentModel>('One-Time');
+  const [lstImageUrl, setLstImageUrl] = useState(
+    '/src/assets/images/listing_solar_kit_1795619023780.jpg'
+  );
+  const [submittingListing, setSubmittingListing] = useState(false);
 
   const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0];
   const projectItems = useMemo(
@@ -277,15 +327,25 @@ export const ProjectsEmploymentView: React.FC = () => {
     [listings]
   );
 
-  const isLeader = Boolean(
-    activeProject &&
-      (activeProject.owner_uid === currentProfile.universal_id ||
-        activeProject.elected_ceo_uid === currentProfile.universal_id)
+  const activeParentEntity = useMemo(
+    () =>
+      activeProject?.entity_id
+        ? entities.find((ent) => ent.id === activeProject.entity_id)
+        : undefined,
+    [entities, activeProject]
   );
+
+  const isController = Boolean(
+    activeProject &&
+      isControllerOfProjectOrEntity(currentProfile, activeProject, activeParentEntity)
+  );
+  const isLeader = isController;
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!pEntityId) return;
     const ok = await createProject({
+      entity_id: pEntityId,
       name: pName,
       category: pCat,
       project_type: pType,
@@ -310,6 +370,42 @@ export const ProjectsEmploymentView: React.FC = () => {
       setPGoal(0);
       setPBudgetDoc('');
       setPPresUrl('');
+    }
+  };
+
+  const handleCreateLinkedListing = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeProject || submittingListing) return;
+    setSubmittingListing(true);
+    try {
+      const ok = await createListing({
+        listing_type: lstType,
+        title: lstTitle,
+        category: lstCategory,
+        description: lstDescription,
+        country: activeProject.country || currentProfile.country || undefined,
+        city: activeProject.city || currentProfile.city || undefined,
+        location:
+          [activeProject.city, activeProject.country].filter(Boolean).join(', ') ||
+          activeProject.location ||
+          'Cooperative Project Output',
+        image_urls: [
+          normalizeMediaImageUrl(lstImageUrl.trim()) ||
+            '/src/assets/images/listing_solar_kit_1795619023780.jpg',
+        ],
+        price_points: Number((lstHours * lstHardship).toFixed(2)),
+        payment_model: lstPaymentModel,
+        linked_project_id: activeProject.id,
+        linked_entity_id: activeProject.entity_id,
+        availability_status: 'Active',
+      });
+      if (ok) {
+        setCreateListingOpen(false);
+        setLstTitle('');
+        setLstDescription('');
+      }
+    } finally {
+      setSubmittingListing(false);
     }
   };
 
@@ -592,6 +688,7 @@ export const ProjectsEmploymentView: React.FC = () => {
                 o.order_status !== 'Cancelled' &&
                 o.order_status !== 'Rejected'
             ).length + prjInvs.filter((i) => i.status === 'Active').length;
+          const parentEnt = prj.entity_id ? entities.find((e) => e.id === prj.entity_id) : undefined;
           return (
             <div
               key={prj.id}
@@ -606,6 +703,27 @@ export const ProjectsEmploymentView: React.FC = () => {
                 <span className="font-mono-tabular">{prj.project_code}</span>
                 <span>{prj.visibility} · {prj.members.length} members</span>
               </div>
+              {(parentEnt || prj.entity_type) && (
+                <div className="flex items-center justify-between gap-2 text-[11px]">
+                  <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#B88B1E]/10 text-[#B88B1E] dark:text-[#D4AF37] font-medium truncate">
+                    <Building2 className="w-3 h-3 shrink-0" />
+                    {parentEnt?.name || prj.entity_code || 'Cooperative Entity'} ({parentEnt?.entity_type || prj.entity_type})
+                  </span>
+                  {parentEnt && (
+                    <span
+                      className={`shrink-0 font-mono-tabular ${
+                        parentEnt.verification_status === 'Verified'
+                          ? 'text-emerald-700 dark:text-emerald-400'
+                          : parentEnt.verification_status === 'Flagged'
+                            ? 'text-rose-700 dark:text-rose-400'
+                            : 'text-amber-700 dark:text-amber-400'
+                      }`}
+                    >
+                      {parentEnt.verification_status}
+                    </span>
+                  )}
+                </div>
+              )}
               <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100">{prj.name}</h3>
               <p className="text-xs text-stone-600 dark:text-stone-300 line-clamp-2">{prj.description}</p>
               {(prj.investment_goal_points || 0) > 0 && (
@@ -685,9 +803,17 @@ export const ProjectsEmploymentView: React.FC = () => {
                 <span className="text-xs font-mono-tabular text-stone-500">
                   {activeProject.project_code}
                 </span>
+                {(activeParentEntity || activeProject.entity_type) && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#B88B1E]/10 text-[#B88B1E] dark:text-[#D4AF37] text-[11px] font-medium">
+                    <Building2 className="w-3 h-3" />
+                    {activeParentEntity?.name || activeProject.entity_code || 'Cooperative Entity'} ·{' '}
+                    {activeParentEntity?.entity_type || activeProject.entity_type}
+                    {activeParentEntity ? ` (${activeParentEntity.verification_status})` : ''}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-stone-500 dark:text-stone-400">
-                Owner:{' '}
+                Owner/Founder:{' '}
                 <button
                   type="button"
                   onClick={() => setInspectedUid(activeProject.owner_uid)}
@@ -698,10 +824,18 @@ export const ProjectsEmploymentView: React.FC = () => {
                 · Elected CEO:{' '}
                 <button
                   type="button"
-                  onClick={() => setInspectedUid(activeProject.elected_ceo_uid || activeProject.owner_uid)}
+                  onClick={() =>
+                    setInspectedUid(
+                      activeParentEntity?.ceo_uid ||
+                        activeProject.elected_ceo_uid ||
+                        activeProject.owner_uid
+                    )
+                  }
                   className="notranslate font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
                 >
-                  {activeProject.elected_ceo_uid || activeProject.owner_uid}
+                  {activeParentEntity?.ceo_uid ||
+                    activeProject.elected_ceo_uid ||
+                    activeProject.owner_uid}
                 </button>{' '}
                 · {activeProject.category}
                 {activeProject.project_type ? ` · ${activeProject.project_type}` : ''}
@@ -1078,16 +1212,33 @@ export const ProjectsEmploymentView: React.FC = () => {
                   {(activeProject.investment_goal_points || 0) > 0 &&
                     activeProject.investment_status !== 'Deactivated' &&
                     activeProject.investment_status !== 'Closed' && (
-                      <button
-                        type="button"
-                        onClick={() => setInvestModalOpen(true)}
-                        className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 inline-flex items-center gap-1.5"
-                      >
-                        <Coins className="w-3.5 h-3.5" /> Invest in Project
-                      </button>
+                      isController ? (
+                        <span
+                          title="An Entity cannot issue rewards, dividends, or payments to its CEO, Owner, Founder, or controlling UID."
+                          className="px-3 py-2 text-[11px] font-medium rounded-lg border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 inline-flex items-center gap-1.5"
+                        >
+                          <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                          Controller Self-Investment Blocked (Earn Only via External Market Orders)
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setInvestModalOpen(true)}
+                          className="px-3.5 py-2 text-xs font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 inline-flex items-center gap-1.5"
+                        >
+                          <Coins className="w-3.5 h-3.5" /> Invest in Project
+                        </button>
+                      )
                     )}
                   {(isLeader || isAdmin) && (
                     <>
+                      <button
+                        type="button"
+                        onClick={() => setCreateListingOpen(true)}
+                        className="px-3.5 py-2 text-xs font-semibold rounded-lg border border-[#B88B1E] dark:border-[#D4AF37] text-[#B88B1E] dark:text-[#D4AF37] hover:bg-[#B88B1E]/10 inline-flex items-center gap-1.5"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Publish Project Listing
+                      </button>
                       <button
                         type="button"
                         onClick={() => setReportDialogOpen(true)}
@@ -1204,12 +1355,23 @@ export const ProjectsEmploymentView: React.FC = () => {
 
               {/* Linked Marketplace Listings & Individual Issued Orders */}
               <div className="space-y-3">
-                <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
-                  Linked Marketplace Products &amp; Services ({linkedListings.length})
-                </h3>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                    Linked Marketplace Products &amp; Services ({linkedListings.length})
+                  </h3>
+                  {(isLeader || isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={() => setCreateListingOpen(true)}
+                      className="px-2.5 py-1 text-xs font-semibold rounded-md bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 inline-flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add Listing to Project
+                    </button>
+                  )}
+                </div>
                 {linkedListings.length === 0 ? (
                   <p className="text-xs text-stone-500">
-                    No marketplace listings linked to this project yet. Listing owners can link products/services when creating a listing to stream real-time order income here.
+                    No marketplace listings linked to this project yet. Publish a product/service under this project so external UIDs can order it and stream verified revenue here.
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
@@ -1738,7 +1900,51 @@ export const ProjectsEmploymentView: React.FC = () => {
                 <X className="w-5 h-5" />
               </button>
             </div>
+            <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-[11px] text-stone-600 dark:text-stone-300 space-y-1">
+              <p className="font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                <Building2 className="w-3.5 h-3.5 text-[#B88B1E] dark:text-[#D4AF37]" />
+                Separate Entity Required (No Individual-Owned Projects)
+              </p>
+              <p>
+                Individual UIDs cannot own projects directly. Select a Family, Organization, or Governmental Entity you control, and note that Entities cannot pay rewards, salaries, or service points to controlling UIDs except via verified third-party Marketplace orders.
+              </p>
+            </div>
+            {selectableEntitiesForProject.length === 0 ? (
+              <div className="p-4 rounded-xl border border-amber-400/50 bg-amber-50/70 dark:bg-amber-950/20 space-y-3 text-xs">
+                <p className="font-semibold text-amber-900 dark:text-amber-200">
+                  You do not control a Cooperative Entity yet.
+                </p>
+                <p className="text-amber-800 dark:text-amber-300">
+                  Register a Family, Organization, or Governmental entity with recognition &amp; verification evidence under Governance → Entities first, then launch projects under it.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreateProjectOpen(false);
+                    setActiveSection('governance');
+                  }}
+                  className="w-full py-2.5 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold"
+                >
+                  Go to People &amp; Gov → Create Entity
+                </button>
+              </div>
+            ) : (
             <form onSubmit={handleCreateProject} className="space-y-3 text-xs">
+              <div>
+                <label className="block font-medium mb-1">Parent Cooperative Entity *</label>
+                <select
+                  required
+                  value={pEntityId}
+                  onChange={(e) => setPEntityId(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                >
+                  {selectableEntitiesForProject.map((ent) => (
+                    <option key={ent.id} value={ent.id}>
+                      {ent.entity_code} — {ent.name} ({ent.entity_type} · CEO {ent.ceo_uid})
+                    </option>
+                  ))}
+                </select>
+              </div>
               <input
                 type="text"
                 required
@@ -1873,11 +2079,13 @@ export const ProjectsEmploymentView: React.FC = () => {
               </div>
               <button
                 type="submit"
-                className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950"
+                disabled={!pEntityId}
+                className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-40"
               >
                 Create Project
               </button>
             </form>
+            )}
           </div>
         </div>
       )}
@@ -1897,6 +2105,11 @@ export const ProjectsEmploymentView: React.FC = () => {
             <p className="text-xs text-stone-500 dark:text-stone-400">
               Shareholders earn proportional dividends from Delivered orders of Marketplace products/services linked to {activeProject.name} and receive every Shareholder Progress Report.
             </p>
+            {isController && (
+              <div className="p-3 rounded-lg border border-rose-400/50 bg-rose-50 dark:bg-rose-950/30 text-xs text-rose-800 dark:text-rose-200">
+                Anti-Self-Dealing Policy: An Entity cannot issue rewards, salaries, service points, or payments to its CEO, Owner, Founder, or controlling UID unless earned via verified third-party Marketplace orders.
+              </div>
+            )}
             <form onSubmit={handleInvestSubmit} className="space-y-4">
               <div>
                 <label className="block text-xs font-medium mb-1">Investment Amount (KRM)</label>
@@ -1911,7 +2124,8 @@ export const ProjectsEmploymentView: React.FC = () => {
               </div>
               <button
                 type="submit"
-                className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950"
+                disabled={isController}
+                className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-40"
               >
                 Confirm {investAmount} KRM Investment
               </button>
@@ -2189,6 +2403,142 @@ export const ProjectsEmploymentView: React.FC = () => {
         </div>
       )}
 
+      {/* Publish Linked Marketplace Listing under Project Modal */}
+      {createListingOpen && activeProject && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-stone-200 dark:border-stone-800 pb-3">
+              <div>
+                <h3 className="font-cinzel text-base font-bold">
+                  Publish Marketplace Listing for {activeProject.project_code}
+                </h3>
+                <p className="text-[11px] text-stone-500">
+                  Linked to {activeProject.name} ({activeParentEntity?.entity_type || activeProject.entity_type || 'Entity'})
+                </p>
+              </div>
+              <button onClick={() => setCreateListingOpen(false)} className="p-1 text-stone-500">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg p-2.5">
+              Controllers earn from this listing only when verified external UIDs purchase and confirm delivery on the Marketplace.
+            </p>
+            <form onSubmit={handleCreateLinkedListing} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Type</label>
+                  <select
+                    value={lstType}
+                    onChange={(e) => setLstType(e.target.value as 'Product' | 'Service' | 'Course')}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  >
+                    <option value="Product">Product</option>
+                    <option value="Service">Service</option>
+                    <option value="Course">Course</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Category (Level 1)</label>
+                  <select
+                    value={lstCategory}
+                    onChange={(e) => setLstCategory(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  >
+                    {LEVEL_1_SERVICE_CATEGORIES.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <input
+                type="text"
+                required
+                placeholder="Product / Service Title"
+                value={lstTitle}
+                onChange={(e) => setLstTitle(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+              <textarea
+                rows={3}
+                required
+                placeholder="Describe deliverable and project scope..."
+                value={lstDescription}
+                onChange={(e) => setLstDescription(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+              <div className="grid grid-cols-3 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Hours</label>
+                  <input
+                    type="number"
+                    min={0.5}
+                    step={0.5}
+                    value={lstHours}
+                    onChange={(e) => setLstHours(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Hardship (1-10)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={10}
+                    value={lstHardship}
+                    onChange={(e) => setLstHardship(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Price</label>
+                  <div className="px-2 py-2 text-xs font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
+                    {lstHours * lstHardship} KRM (${karamToUsd(lstHours * lstHardship, systemConfig).toFixed(0)})
+                  </div>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Payment Model</label>
+                  <select
+                    value={lstPaymentModel}
+                    onChange={(e) => setLstPaymentModel(e.target.value as PaymentModel)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  >
+                    <option value="One-Time">One-Time</option>
+                    <option value="Monthly Installment">Monthly Installment</option>
+                    <option value="Monthly Subscription">Monthly Subscription</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Image URL</label>
+                  <input
+                    type="text"
+                    value={lstImageUrl}
+                    onChange={(e) => setLstImageUrl(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+              </div>
+              {lstPaymentModel !== 'One-Time' &&
+                lstHours * lstHardship > myObligationBoundary.cycleCapKaram && (
+                  <p className="text-[11px] text-rose-700 dark:text-rose-400">
+                    Exceeds recurring boundary ({myObligationBoundary.cycleCapKaram} KRM/cycle). Use One-Time.
+                  </p>
+                )}
+              <button
+                type="submit"
+                disabled={submittingListing}
+                className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-40"
+              >
+                {submittingListing ? 'Publishing...' : 'Publish Listing Under Project'}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Execution Report Modal */}
       {execModalItem && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
@@ -2201,6 +2551,11 @@ export const ProjectsEmploymentView: React.FC = () => {
                 <X className="w-5 h-5" />
               </button>
             </div>
+            {isController && (
+              <div className="p-3 rounded-lg border border-amber-500/40 bg-amber-500/10 text-[11px] text-amber-800 dark:text-amber-200">
+                Anti-Self-Payout Active: As CEO, Owner, Founder, or Controlling UID, saving this execution report records technical completion without minting KRM to yourself. Controllers earn through verified Marketplace orders from other UIDs.
+              </div>
+            )}
             <form onSubmit={handleExecSubmit} className="space-y-3 text-xs">
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -2241,7 +2596,9 @@ export const ProjectsEmploymentView: React.FC = () => {
                 type="submit"
                 className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950"
               >
-                Submit & Credit +{execHours * execHardship} KRM
+                {isController
+                  ? 'Save Execution Report (0 KRM · Anti-Self-Payout)'
+                  : `Submit & Record Service (+${execHours * execHardship} KRM)`}
               </button>
             </form>
           </div>

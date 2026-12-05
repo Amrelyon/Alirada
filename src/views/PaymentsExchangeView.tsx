@@ -30,7 +30,7 @@ export const PaymentsExchangeView: React.FC = () => {
     projects,
     orders,
     deliveries,
-    metricsMap,
+    currentMetrics,
     poolMetrics,
     myObligationBoundary,
     systemConfig,
@@ -1553,7 +1553,7 @@ export const PaymentsExchangeView: React.FC = () => {
                 <p className="text-[11px] text-stone-500 font-sans">
                   {p2pExcMode === 'CASH_IN'
                     ? `Post a request for +${excPoints} KRM so another member locks KRM in escrow for you, or accept an open Cash-Out offer on the right.`
-                    : `Available positive balance: ${Math.max(0, metricsMap[currentProfile.universal_id]?.balance ?? 0).toFixed(2)} KRM · Locked in escrow until you confirm cash receipt.`}
+                    : `Available positive balance: ${Math.max(0, currentMetrics?.balance ?? 0).toFixed(2)} KRM · Locked in escrow until you confirm cash receipt.`}
                 </p>
               </div>
 

@@ -4,6 +4,7 @@ import {
   Archive,
   Award,
   BookOpen,
+  Building2,
   Camera,
   CheckCircle2,
   Coins,
@@ -68,6 +69,7 @@ export const AdminConsoleView: React.FC = () => {
     serviceLogs,
     orders,
     listings,
+    entities,
     projects,
     investments,
     transactionRefs,
@@ -80,6 +82,8 @@ export const AdminConsoleView: React.FC = () => {
     applyAdminDiscipline,
     sendVideoCallInvite,
     recordVideoVerification,
+    sendEntityVideoCallInvite,
+    recordEntityVideoVerification,
     runDailyMicroFeeCycle,
     approveCharityGrant,
     archiveCurrentCycle,
@@ -141,7 +145,9 @@ export const AdminConsoleView: React.FC = () => {
 
   // Charity Grant State
   const [charityId, setCharityId] = useState(
-    profiles.find((p) => p.entity_type === 'Charity / Vulnerable Entity')?.id || profiles[0]?.id || ''
+    profiles.find((p) => p.charity_requested || p.charity_grant_config?.enabled)?.id ||
+      profiles[0]?.id ||
+      ''
   );
   const [grantType, setGrantType] = useState<'One-Time' | 'Monthly'>('Monthly');
   const [grantAmount, setGrantAmount] = useState(150);
@@ -169,6 +175,11 @@ export const AdminConsoleView: React.FC = () => {
   const [verifyRoomUrl, setVerifyRoomUrl] = useState('');
   const [verifyNote, setVerifyNote] = useState('');
   const [showAdminCameraPreview, setShowAdminCameraPreview] = useState(false);
+
+  // Cooperative Entity CEO Video Verification State
+  const [verifyEntityId, setVerifyEntityId] = useState(entities[0]?.id || '');
+  const [entityVideoRoomUrl, setEntityVideoRoomUrl] = useState('');
+  const [entityVideoNote, setEntityVideoNote] = useState('');
 
   // Obligation & Content Control & Participation Roster state
   const [obligationFilter, setObligationFilter] = useState<
@@ -239,8 +250,9 @@ export const AdminConsoleView: React.FC = () => {
     const openReports = userReports.filter((r) => r.status === 'Open').length;
     const lowUnique = recognitionFraudAlerts.filter((a) => a.uniquenessPct < 50).length;
     const unverifiedPics = profiles.filter((p) => p.image_verified_status !== 'Verified').length;
-    return openReports + lowUnique + unverifiedPics;
-  }, [userReports, recognitionFraudAlerts, profiles]);
+    const unverifiedEntities = entities.filter((e) => e.verification_status !== 'Verified').length;
+    return openReports + lowUnique + unverifiedPics + unverifiedEntities;
+  }, [userReports, recognitionFraudAlerts, profiles, entities]);
 
   // Keep local form fields synchronized with Firestore snapshots & profile updates
   useEffect(() => {
@@ -268,7 +280,8 @@ export const AdminConsoleView: React.FC = () => {
     }
     if (!profiles.some((p) => p.id === charityId)) {
       setCharityId(
-        profiles.find((p) => p.entity_type === 'Charity / Vulnerable Entity')?.id || profiles[0].id
+        profiles.find((p) => p.charity_requested || p.charity_grant_config?.enabled)?.id ||
+          profiles[0].id
       );
     }
     if (!profiles.some((p) => p.id === verifyProfileId)) {
@@ -325,6 +338,29 @@ export const AdminConsoleView: React.FC = () => {
       setVerifyRoomUrl('');
     }
   }, [verifyTarget?.id, verifyTarget?.video_call_room_url]);
+
+  const verifyEntityTarget = useMemo(
+    () =>
+      entities.find((e) => e.id === verifyEntityId) ||
+      entities.find((e) => e.verification_status !== 'Verified') ||
+      entities[0],
+    [entities, verifyEntityId]
+  );
+
+  useEffect(() => {
+    if (entities.length > 0 && !entities.some((e) => e.id === verifyEntityId)) {
+      const next = entities.find((e) => e.verification_status !== 'Verified') || entities[0];
+      setVerifyEntityId(next.id);
+    }
+  }, [entities, verifyEntityId]);
+
+  useEffect(() => {
+    if (verifyEntityTarget?.video_call_room_url) {
+      setEntityVideoRoomUrl(verifyEntityTarget.video_call_room_url);
+    } else if (verifyEntityTarget) {
+      setEntityVideoRoomUrl('');
+    }
+  }, [verifyEntityTarget?.id, verifyEntityTarget?.video_call_room_url]);
 
   const openUidInVideoDesk = (uidOrTarget: string) => {
     const matched = profiles.find(
@@ -1051,54 +1087,129 @@ export const AdminConsoleView: React.FC = () => {
         </div>
 
         <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4 text-xs">
-          <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
-            <HeartHandshake className="w-4 h-4 text-emerald-600" />
-            Charity Evidence Approval & Grants
-          </h2>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
+              <HeartHandshake className="w-4 h-4 text-emerald-600" />
+              Charity Evidence Approval &amp; Grants
+            </h2>
+            <span className="text-[11px] font-mono-tabular text-stone-500">
+              Pending Requests: {profiles.filter((p) => p.charity_requested && !p.charity_grant_config?.enabled).length}
+            </span>
+          </div>
           {profiles.length === 0 ? (
             <p className="text-stone-500">No verified member profiles loaded yet.</p>
-          ) : (
-            <>
-              <div className="grid grid-cols-3 gap-3">
-                <select
-                  value={charityId}
-                  onChange={(e) => setCharityId(e.target.value)}
-                  className="col-span-2 px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                >
-                  {profiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.universal_id} — {p.full_name} ({p.entity_type})
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={grantType}
-                  onChange={(e) => setGrantType(e.target.value as 'One-Time' | 'Monthly')}
-                  className="px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                >
-                  <option value="One-Time">One-Time</option>
-                  <option value="Monthly">Monthly</option>
-                </select>
-              </div>
-              <div className="flex gap-3">
-                <input
-                  type="number"
-                  min={10}
-                  value={grantAmount}
-                  onChange={(e) => setGrantAmount(Number(e.target.value))}
-                  className="w-36 px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                />
-                <button
-                  type="button"
-                  disabled={!charityId}
-                  onClick={() => approveCharityGrant(charityId, grantType, Number(grantAmount))}
-                  className="px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40"
-                >
-                  Approve Evidence & Disburse Grant
-                </button>
-              </div>
-            </>
-          )}
+          ) : (() => {
+            const sortedCharityProfiles = [...profiles].sort((a, b) => {
+              const aScore = a.charity_requested ? 2 : a.charity_grant_config?.enabled ? 1 : 0;
+              const bScore = b.charity_requested ? 2 : b.charity_grant_config?.enabled ? 1 : 0;
+              return bScore - aScore;
+            });
+            const charityTarget =
+              profiles.find((p) => p.id === charityId) || sortedCharityProfiles[0];
+            const safeEvidenceHref = sanitizeExternalLink(charityTarget?.charity_evidence_link);
+
+            return (
+              <>
+                <div className="grid grid-cols-3 gap-3">
+                  <select
+                    value={charityId}
+                    onChange={(e) => setCharityId(e.target.value)}
+                    className="col-span-2 px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  >
+                    {sortedCharityProfiles.map((p) => {
+                      const tag = p.charity_grant_config?.enabled
+                        ? 'Grant Active'
+                        : p.charity_requested
+                          ? 'Charity Requested'
+                          : p.entity_type;
+                      return (
+                        <option key={p.id} value={p.id}>
+                          {p.universal_id} — {p.full_name} [{tag}]
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <select
+                    value={grantType}
+                    onChange={(e) => setGrantType(e.target.value as 'One-Time' | 'Monthly')}
+                    className="px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  >
+                    <option value="One-Time">One-Time</option>
+                    <option value="Monthly">Monthly</option>
+                  </select>
+                </div>
+
+                {charityTarget && (
+                  <div className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="font-semibold text-stone-800 dark:text-stone-200">
+                        Case File: {charityTarget.universal_id} — {charityTarget.full_name}
+                      </span>
+                      <span
+                        className={`px-2 py-0.5 rounded font-semibold text-[11px] ${
+                          charityTarget.charity_grant_config?.enabled
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                            : charityTarget.charity_requested
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                              : 'bg-stone-200/70 dark:bg-stone-800 text-stone-600 dark:text-stone-400'
+                        }`}
+                      >
+                        {charityTarget.charity_grant_config?.enabled
+                          ? `Grant Active (${charityTarget.charity_grant_config.grant_type} · ${charityTarget.charity_grant_config.amount_points} KRM)`
+                          : charityTarget.charity_requested
+                            ? 'Charity Aid Requested'
+                            : 'No Charity Request'}
+                      </span>
+                    </div>
+                    {charityTarget.charity_reason && (
+                      <p className="text-stone-700 dark:text-stone-300">
+                        <span className="font-medium">Reason:</span> {charityTarget.charity_reason}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-3 text-[11px] text-stone-500 dark:text-stone-400">
+                      {charityTarget.charity_requested_at && (
+                        <span className="font-mono-tabular">
+                          Requested: {charityTarget.charity_requested_at.slice(0, 10)}
+                        </span>
+                      )}
+                      {safeEvidenceHref ? (
+                        <a
+                          href={safeEvidenceHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-emerald-700 dark:text-emerald-400 font-semibold hover:underline inline-flex items-center gap-1"
+                        >
+                          Inspect Submitted Evidence <ExternalLink className="w-3 h-3" />
+                        </a>
+                      ) : (
+                        <span className="text-amber-700 dark:text-amber-400">
+                          No verified HTTPS charity evidence link attached yet.
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex gap-3">
+                  <input
+                    type="number"
+                    min={10}
+                    value={grantAmount}
+                    onChange={(e) => setGrantAmount(Number(e.target.value))}
+                    className="w-36 px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!charityId}
+                    onClick={() => approveCharityGrant(charityId, grantType, Number(grantAmount))}
+                    className="px-4 py-2 text-sm font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 disabled:opacity-40"
+                  >
+                    Approve Evidence &amp; Disburse Grant
+                  </button>
+                </div>
+              </>
+            );
+          })()}
         </div>
       </div>
 
@@ -2607,6 +2718,242 @@ export const AdminConsoleView: React.FC = () => {
                 </div>
               );
             })()}
+          </div>
+
+          {/* Cooperative Entity Verification & CEO Video Call Desk */}
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-5 text-xs">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-semibold flex items-center gap-2 text-stone-900 dark:text-stone-100">
+                  <Building2 className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                  Cooperative Entity Verification &amp; CEO Video Call Desk ({entities.length})
+                </h2>
+                <p className="text-stone-500 dark:text-stone-400">
+                  Examine Family, Organization, and Governmental entities, inspect their registration evidence, invite the active CEO or Founder to a live Video Call, and verify or flag entity legitimacy.
+                </p>
+              </div>
+              <span className="font-mono-tabular text-[11px] px-2.5 py-1 rounded border border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-400 font-semibold self-start">
+                Needs Verification: {entities.filter((e) => e.verification_status !== 'Verified').length}
+              </span>
+            </div>
+
+            {entities.length === 0 ? (
+              <p className="text-stone-500">No Cooperative Entities registered yet.</p>
+            ) : (
+              <>
+                <select
+                  value={verifyEntityTarget?.id || ''}
+                  onChange={(e) => setVerifyEntityId(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                >
+                  {entities.map((ent) => (
+                    <option key={ent.id} value={ent.id}>
+                      {ent.entity_code} — {ent.name} ({ent.entity_type} · CEO: {ent.ceo_uid} · {ent.verification_status})
+                    </option>
+                  ))}
+                </select>
+
+                {verifyEntityTarget && (() => {
+                  const safeEntityEvidence = sanitizeExternalLink(verifyEntityTarget.evidence_link);
+                  const safeEntityRoom = sanitizeExternalLink(entityVideoRoomUrl);
+                  return (
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 pt-3 border-t border-stone-200 dark:border-stone-800">
+                      <div className="lg:col-span-6 space-y-3">
+                        <div className="p-3.5 rounded-xl bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-2">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div>
+                              <p className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                                {verifyEntityTarget.name}{' '}
+                                <span className="font-mono-tabular text-xs text-stone-500">
+                                  ({verifyEntityTarget.entity_code})
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-stone-500">
+                                {verifyEntityTarget.entity_type} · {verifyEntityTarget.city}, {verifyEntityTarget.country}
+                              </p>
+                            </div>
+                            <span
+                              className={`px-2 py-0.5 rounded font-semibold ${
+                                verifyEntityTarget.verification_status === 'Verified'
+                                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                                  : verifyEntityTarget.verification_status === 'Flagged'
+                                    ? 'bg-rose-500/15 text-rose-700 dark:text-rose-400'
+                                    : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+                              }`}
+                            >
+                              {verifyEntityTarget.verification_status}
+                            </span>
+                          </div>
+
+                          <p className="text-stone-700 dark:text-stone-300">
+                            {verifyEntityTarget.mission_summary}
+                          </p>
+
+                          <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono-tabular text-stone-500">
+                            <button
+                              type="button"
+                              onClick={() => setInspectedUid(verifyEntityTarget.founder_uid)}
+                              className="text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+                            >
+                              Founder: {verifyEntityTarget.founder_uid}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setInspectedUid(verifyEntityTarget.ceo_uid)}
+                              className="text-[#B88B1E] dark:text-[#D4AF37] hover:underline font-semibold"
+                            >
+                              Active CEO: {verifyEntityTarget.ceo_uid}
+                            </button>
+                            {verifyEntityTarget.registration_number && (
+                              <span>Reg#: {verifyEntityTarget.registration_number}</span>
+                            )}
+                            <span>Absence Limit: {verifyEntityTarget.absent_period_days}d</span>
+                          </div>
+
+                          {safeEntityEvidence ? (
+                            <a
+                              href={safeEntityEvidence}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold hover:underline"
+                            >
+                              Inspect Entity Evidence Link <ExternalLink className="w-3 h-3" />
+                            </a>
+                          ) : (
+                            <p className="text-rose-600 dark:text-rose-400">
+                              Missing verified HTTPS entity evidence link.
+                            </p>
+                          )}
+
+                          {verifyEntityTarget.verification_note && (
+                            <p className="text-[11px] text-stone-600 dark:text-stone-300">
+                              Last Audit Note: {verifyEntityTarget.verification_note}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="lg:col-span-6 space-y-3">
+                        <div className="space-y-1.5">
+                          <label className="block font-medium text-stone-800 dark:text-stone-200">
+                            CEO / Entity Live Video Call Room Link (HTTPS)
+                          </label>
+                          <div className="flex flex-wrap gap-2">
+                            <input
+                              type="url"
+                              value={entityVideoRoomUrl}
+                              onChange={(e) => setEntityVideoRoomUrl(e.target.value)}
+                              placeholder="https://meet.jit.si/Alirada-Entity-..."
+                              className="flex-1 min-w-[200px] px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+                                setEntityVideoRoomUrl(
+                                  `https://meet.jit.si/Alirada-Entity-${verifyEntityTarget.entity_code}-${suffix}`
+                                );
+                              }}
+                              className="px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 font-medium hover:border-[#B88B1E] dark:hover:border-[#D4AF37]"
+                            >
+                              Generate Jitsi Room
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="block font-medium text-stone-800 dark:text-stone-200">
+                            Entity Verification / CEO Interview Note
+                          </label>
+                          <input
+                            type="text"
+                            value={entityVideoNote}
+                            onChange={(e) => setEntityVideoNote(e.target.value)}
+                            placeholder="e.g., Confirmed entity documents & CEO authority on live call..."
+                            className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                          />
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              sendEntityVideoCallInvite(
+                                verifyEntityTarget.id,
+                                entityVideoRoomUrl,
+                                entityVideoNote
+                              )
+                            }
+                            className="px-3.5 py-2 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold inline-flex items-center gap-1.5"
+                          >
+                            <Video className="w-3.5 h-3.5" />
+                            Send CEO Video Call Invite
+                          </button>
+                          {safeEntityRoom && (
+                            <a
+                              href={safeEntityRoom}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-3.5 py-2 rounded-lg border border-[#B88B1E] dark:border-[#D4AF37] text-[#B88B1E] dark:text-[#D4AF37] font-semibold inline-flex items-center gap-1.5"
+                            >
+                              <ExternalLink className="w-3.5 h-3.5" />
+                              Open Call Room
+                            </a>
+                          )}
+                        </div>
+
+                        <div className="pt-2 border-t border-stone-200 dark:border-stone-800 flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              recordEntityVideoVerification(
+                                verifyEntityTarget.id,
+                                'Verified',
+                                entityVideoRoomUrl,
+                                entityVideoNote
+                              )
+                            }
+                            className="px-3.5 py-2 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 font-semibold inline-flex items-center gap-1.5"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Mark Entity Verified
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              recordEntityVideoVerification(
+                                verifyEntityTarget.id,
+                                'Flagged',
+                                entityVideoRoomUrl,
+                                entityVideoNote || 'Flagged during admin verification review'
+                              )
+                            }
+                            className="px-3.5 py-2 rounded-lg bg-rose-600 text-white hover:bg-rose-700 font-semibold inline-flex items-center gap-1.5"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            Flag Entity
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              recordEntityVideoVerification(
+                                verifyEntityTarget.id,
+                                'Pending Verification',
+                                entityVideoRoomUrl,
+                                entityVideoNote
+                              )
+                            }
+                            className="px-3 py-2 rounded-lg border border-stone-300 dark:border-stone-700 font-medium"
+                          >
+                            Set Pending
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </>
+            )}
           </div>
 
           {/* Recognition Integrity & Similarity Monitor */}

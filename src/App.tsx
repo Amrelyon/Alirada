@@ -63,7 +63,7 @@ const AliradaWorkspace: React.FC = () => {
     firebaseUser,
     isAdmin,
     currentProfile,
-    metricsMap,
+    currentMetrics,
     activeSection,
     setActiveSection,
     theme,
@@ -80,7 +80,7 @@ const AliradaWorkspace: React.FC = () => {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const myBalance = metricsMap[currentProfile.universal_id]?.balance ?? 0;
+  const myBalance = currentMetrics?.balance ?? 0;
 
   if (isEmbedMode && (activeCheckoutRefCode || activeGeneralWidgetCode)) {
     return (

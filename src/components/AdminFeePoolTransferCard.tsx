@@ -18,7 +18,7 @@ export const AdminFeePoolTransferCard: React.FC = () => {
   const defaultRecipientUid = useMemo(() => {
     const charity = profiles.find(
       (p) =>
-        p.entity_type === 'Charity / Vulnerable Entity' &&
+        (p.charity_requested || p.charity_grant_config?.enabled) &&
         p.universal_id !== currentProfile.universal_id
     );
     if (charity) return charity.universal_id;
@@ -275,7 +275,7 @@ export const AdminFeePoolTransferCard: React.FC = () => {
             <datalist id="admin-fee-pool-uids">
               {profiles.map((p) => (
                 <option key={p.id} value={p.universal_id}>
-                  {p.full_name} ({p.entity_type})
+                  {p.full_name} ({p.charity_grant_config?.enabled ? 'Charity Aid Active' : p.charity_requested ? 'Charity Requested' : p.entity_type})
                 </option>
               ))}
             </datalist>

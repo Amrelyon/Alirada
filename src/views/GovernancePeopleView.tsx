@@ -1,8 +1,29 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Award, CheckCircle2, Lock, Mail, MessageSquare, Plus, Search, Send, Shield, User, Users, Vote } from 'lucide-react';
+import {
+  Award,
+  Building2,
+  CheckCircle2,
+  Clock,
+  ExternalLink,
+  HeartHandshake,
+  Lock,
+  Mail,
+  MessageSquare,
+  Plus,
+  Search,
+  Send,
+  Shield,
+  ShieldAlert,
+  User,
+  UserPlus,
+  Users,
+  Video,
+  Vote,
+} from 'lucide-react';
 import { SEED_IDS, useAlirada } from '../context/AliradaContext';
-import { getPendingRecognitionUids } from '../lib/ledgerMath';
-import { LegacyBeneficiary } from '../types/alirada';
+import { getPendingRecognitionUids, isControllerOfProjectOrEntity } from '../lib/ledgerMath';
+import { sanitizeExternalLink } from '../lib/mediaUtils';
+import { CooperativeEntityType, LegacyBeneficiary } from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
 
 export const GovernancePeopleView: React.FC = () => {
@@ -12,6 +33,9 @@ export const GovernancePeopleView: React.FC = () => {
     isAdmin,
     currentProfile,
     profiles,
+    entities,
+    projects,
+    authMetricsMap,
     metricsMap,
     serviceLogs,
     deductionLogs,
@@ -26,15 +50,42 @@ export const GovernancePeopleView: React.FC = () => {
     canMessageUser,
     sendDirectMessage,
     markDirectMessageRead,
+    createEntity,
+    addEntityDelegate,
+    removeEntityDelegate,
+    voteEntityCeo,
+    triggerEntityAbsentSuccession,
     saveGovernanceDelegate,
     voteForCeo,
     saveLegacyProtocol,
     setInspectedUid,
+    setActiveSection,
   } = useAlirada();
 
-  const [subTab, setSubTab] = useState<'people' | 'messages' | 'governance' | 'legacy'>('people');
+  const [subTab, setSubTab] = useState<'people' | 'entities' | 'messages' | 'governance' | 'legacy'>('people');
   const [search, setSearch] = useState('');
   const [lookupUid, setLookupUid] = useState('');
+
+  // Cooperative Entity Form State
+  const [entType, setEntType] = useState<CooperativeEntityType>('Organization');
+  const [entName, setEntName] = useState('');
+  const [entRegNum, setEntRegNum] = useState('');
+  const [entMission, setEntMission] = useState('');
+  const [entCountry, setEntCountry] = useState(currentProfile.country || '');
+  const [entCity, setEntCity] = useState(currentProfile.city || '');
+  const [entDistrict, setEntDistrict] = useState('');
+  const [entEvidence, setEntEvidence] = useState('');
+  const [entMapsLink, setEntMapsLink] = useState('');
+  const [entContact, setEntContact] = useState('');
+  const [entAbsentDays, setEntAbsentDays] = useState(180);
+  const [entSuccessorUid, setEntSuccessorUid] = useState('');
+  const [entSuccessorEmail, setEntSuccessorEmail] = useState('');
+  const [savingEntity, setSavingEntity] = useState(false);
+
+  // Per-Entity Delegate Add Drafts
+  const [delegateDrafts, setDelegateDrafts] = useState<
+    Record<string, { uid: string; email: string; role: string }>
+  >({});
 
   // Direct Messaging State
   const [msgRecipientUid, setMsgRecipientUid] = useState('');
@@ -221,6 +272,7 @@ export const GovernancePeopleView: React.FC = () => {
           {(
             [
               ['people', `People Ledger (${profiles.length})`],
+              ['entities', `Entities (${entities.length})`],
               ['messages', `Direct Messages${unreadInboxCount > 0 ? ` (${unreadInboxCount})` : ''}`],
               ['governance', 'Delegation & CEO Voting'],
               ['legacy', 'Legacy & Absent Protocol'],
@@ -336,7 +388,7 @@ export const GovernancePeopleView: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
                 {filteredProfiles.map((p) => {
-                  const m = metricsMap[p.universal_id];
+                  const m = (p.uid ? authMetricsMap[p.uid] : undefined) ?? metricsMap[p.universal_id];
                   const contactVisible = canViewContact(p);
                   const messageAllowed = canMessageUser(p);
                   const cVis = p.contact_visibility || 'hidden';
@@ -346,7 +398,15 @@ export const GovernancePeopleView: React.FC = () => {
                       <td className="py-3 pr-3">
                         <UserAvatar universalId={p.universal_id} showName showUid />
                       </td>
-                      <td className="py-3 pr-3 text-stone-600 dark:text-stone-300">{p.entity_type}</td>
+                      <td className="py-3 pr-3 text-stone-600 dark:text-stone-300 space-y-0.5">
+                        <span className="block">Individual</span>
+                        {(p.charity_grant_config?.enabled || p.charity_requested) && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400">
+                            <HeartHandshake className="w-3 h-3" />
+                            {p.charity_grant_config?.enabled ? 'Charity Aid Active' : 'Charity Pending'}
+                          </span>
+                        )}
+                      </td>
                       <td className="py-3 pr-3 text-[#B88B1E] dark:text-[#D4AF37] font-medium">
                         {m?.service_tier || 'Initiate'}
                       </td>
@@ -398,6 +458,445 @@ export const GovernancePeopleView: React.FC = () => {
             </table>
           </div>
         </div>
+        </div>
+      )}
+
+      {subTab === 'entities' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (savingEntity) return;
+              setSavingEntity(true);
+              try {
+                const created = await createEntity({
+                  entity_type: entType,
+                  name: entName,
+                  registration_number: entRegNum,
+                  mission_summary: entMission,
+                  country: entCountry,
+                  city: entCity,
+                  district: entDistrict,
+                  evidence_link: entEvidence,
+                  google_map_link: entMapsLink,
+                  contact_info: entContact,
+                  absent_period_days: Number(entAbsentDays),
+                  successor_uid: entSuccessorUid,
+                  successor_email: entSuccessorEmail,
+                });
+                if (created) {
+                  setEntName('');
+                  setEntRegNum('');
+                  setEntMission('');
+                  setEntEvidence('');
+                  setEntMapsLink('');
+                  setEntContact('');
+                  setEntSuccessorUid('');
+                  setEntSuccessorEmail('');
+                }
+              } finally {
+                setSavingEntity(false);
+              }
+            }}
+            className="lg:col-span-5 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-3.5 text-xs self-start"
+          >
+            <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+              Register Cooperative Entity
+            </h2>
+            <p className="text-stone-500 dark:text-stone-400 leading-relaxed">
+              Individual UIDs cannot hold standalone projects. Register a <strong className="text-stone-800 dark:text-stone-200">Family, Organization, or Governmental</strong> Entity with recognition details &amp; verifiable evidence (<code className="font-mono">https://</code>) to launch projects and marketplace listings.
+            </p>
+            <div className="p-2.5 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-[11px] text-amber-900 dark:text-amber-200 leading-relaxed">
+              <strong className="inline-flex items-center gap-1"><ShieldAlert className="w-3.5 h-3.5" /> Anti-Self-Payout Rule:</strong> An Entity cannot issue rewards, salaries, service points, or payments to its CEO, Owner, Founder, or controlling UID unless they result from a verified transaction involving another UID through one of the Entity&apos;s listings.
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-medium mb-1">Entity Type *</label>
+                <select
+                  value={entType}
+                  onChange={(e) => setEntType(e.target.value as CooperativeEntityType)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                >
+                  <option value="Family">Family</option>
+                  <option value="Organization">Organization</option>
+                  <option value="Governmental">Governmental</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Registration / Charter #</label>
+                <input
+                  type="text"
+                  value={entRegNum}
+                  onChange={(e) => setEntRegNum(e.target.value)}
+                  placeholder="Optional registry ID"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Official Entity Name *</label>
+              <input
+                type="text"
+                required
+                value={entName}
+                onChange={(e) => setEntName(e.target.value)}
+                placeholder="e.g. Helios Solar Guild or Al-Mansour Family"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Mission &amp; Recognition Summary *</label>
+              <textarea
+                rows={3}
+                required
+                value={entMission}
+                onChange={(e) => setEntMission(e.target.value)}
+                placeholder="Describe mandate, governance charter, and recognition scope..."
+                className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+            </div>
+            <div>
+              <label className="block font-medium mb-1">Recognition Evidence Link (https://) *</label>
+              <input
+                type="url"
+                required
+                value={entEvidence}
+                onChange={(e) => setEntEvidence(e.target.value)}
+                placeholder="https://registry.example.org/charter.pdf"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block font-medium mb-1">Country *</label>
+                <input
+                  type="text"
+                  required
+                  value={entCountry}
+                  onChange={(e) => setEntCountry(e.target.value)}
+                  className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">City *</label>
+                <input
+                  type="text"
+                  required
+                  value={entCity}
+                  onChange={(e) => setEntCity(e.target.value)}
+                  className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">District</label>
+                <input
+                  type="text"
+                  value={entDistrict}
+                  onChange={(e) => setEntDistrict(e.target.value)}
+                  className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-medium mb-1">Absent Succession Days (30–3650)</label>
+                <input
+                  type="number"
+                  min={30}
+                  max={3650}
+                  value={entAbsentDays}
+                  onChange={(e) => setEntAbsentDays(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-xs font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Successor UID (Optional)</label>
+                <input
+                  type="text"
+                  value={entSuccessorUid}
+                  onChange={(e) => setEntSuccessorUid(e.target.value)}
+                  placeholder="UID-..."
+                  className="w-full px-3 py-2 text-xs font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <input
+                type="email"
+                value={entSuccessorEmail}
+                onChange={(e) => setEntSuccessorEmail(e.target.value)}
+                placeholder="Successor Email (optional)"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+              <input
+                type="text"
+                value={entContact}
+                onChange={(e) => setEntContact(e.target.value)}
+                placeholder="Entity Contact (optional)"
+                className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={savingEntity}
+              className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-50"
+            >
+              {savingEntity ? 'Registering Entity...' : 'Register Entity & Submit for Verification'}
+            </button>
+          </form>
+
+          <div className="lg:col-span-7 space-y-4">
+            {entities.map((ent) => {
+              const isController = isControllerOfProjectOrEntity(currentProfile, undefined, ent);
+              const evidenceHref = sanitizeExternalLink(ent.evidence_link);
+              const roomHref = sanitizeExternalLink(ent.video_call_room_url);
+              const linkedProjectsCount = projects.filter((p) => p.entity_id === ent.id).length;
+              const lastActiveMs = new Date(ent.last_ceo_active_at || ent.created_at).getTime();
+              const daysElapsed = Math.max(0, Math.floor((Date.now() - lastActiveMs) / (1000 * 60 * 60 * 24)));
+              const draft = delegateDrafts[ent.id] || { uid: '', email: '', role: 'Delegate' };
+
+              return (
+                <div
+                  key={ent.id}
+                  className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-3.5 text-xs"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-mono-tabular text-[11px] font-semibold text-[#B88B1E] dark:text-[#D4AF37]">
+                          {ent.entity_code}
+                        </span>
+                        <span className="px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 font-medium text-stone-700 dark:text-stone-200">
+                          {ent.entity_type}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded font-semibold ${
+                            ent.verification_status === 'Verified'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+                              : ent.verification_status === 'Flagged'
+                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-400'
+                                : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                          }`}
+                        >
+                          {ent.verification_status}
+                        </span>
+                      </div>
+                      <h3 className="text-base font-bold text-stone-900 dark:text-stone-100">
+                        {ent.name}
+                      </h3>
+                      <p className="text-stone-500 dark:text-stone-400">
+                        {[ent.district, ent.city, ent.country].filter(Boolean).join(', ')}
+                        {ent.registration_number ? ` · Reg #${ent.registration_number}` : ''} · {linkedProjectsCount} Project(s)
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {evidenceHref && (
+                        <a
+                          href={evidenceHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:border-[#B88B1E] inline-flex items-center gap-1 font-medium"
+                        >
+                          Evidence Charter <ExternalLink className="w-3 h-3" />
+                        </a>
+                      )}
+                      {(isController || isAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() => setActiveSection('projects')}
+                          className="px-3 py-1.5 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold"
+                        >
+                          Launch Project →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <p className="text-stone-700 dark:text-stone-300 leading-relaxed">
+                    {ent.mission_summary}
+                  </p>
+
+                  {(isController || isAdmin) && roomHref && (
+                    <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-400/40 flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-emerald-800 dark:text-emerald-300 font-medium">
+                        <Video className="w-3.5 h-3.5" />
+                        Admin Video Call Inspection Invited
+                      </span>
+                      <a
+                        href={roomHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-2.5 py-1 rounded bg-emerald-600 text-white font-semibold inline-flex items-center gap-1"
+                      >
+                        Join Video Call <ExternalLink className="w-3 h-3" />
+                      </a>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">
+                    <div>
+                      <span className="text-stone-500 block">Founder / Creator</span>
+                      <button
+                        type="button"
+                        onClick={() => setInspectedUid(ent.founder_uid)}
+                        className="font-mono-tabular font-semibold text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+                      >
+                        {ent.founder_uid}
+                      </button>
+                    </div>
+                    <div>
+                      <span className="text-stone-500 block">Active Elected CEO</span>
+                      <button
+                        type="button"
+                        onClick={() => setInspectedUid(ent.ceo_uid)}
+                        className="font-mono-tabular font-semibold text-stone-900 dark:text-stone-100 hover:underline"
+                      >
+                        {ent.ceo_uid}
+                      </button>
+                    </div>
+                    <div>
+                      <span className="text-stone-500 block">Absent Transfer</span>
+                      <span className="font-mono-tabular text-stone-700 dark:text-stone-200">
+                        {daysElapsed} / {ent.absent_period_days}d · Successor {ent.successor_uid || ent.successor_email || '—'}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Delegates & Controlling UIDs */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <span className="font-semibold text-stone-800 dark:text-stone-200">
+                        Controlling UIDs ({ent.controlling_uids.join(', ')})
+                      </span>
+                      {ent.delegates.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {ent.delegates.map((d) => (
+                            <span
+                              key={d.uid}
+                              className="px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-800 inline-flex items-center gap-1.5"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => setInspectedUid(d.uid)}
+                                className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+                              >
+                                {d.uid}
+                              </button>
+                              <span className="text-stone-500">({d.role})</span>
+                              {(isController || isAdmin) && d.uid !== ent.ceo_uid && d.uid !== ent.founder_uid && (
+                                <button
+                                  type="button"
+                                  onClick={() => removeEntityDelegate(ent.id, d.uid)}
+                                  className="text-rose-600 hover:underline font-bold"
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {(isController || isAdmin) && (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          const ok = await addEntityDelegate(
+                            ent.id,
+                            draft.uid,
+                            draft.email,
+                            draft.role
+                          );
+                          if (ok) {
+                            setDelegateDrafts((prev) => ({
+                              ...prev,
+                              [ent.id]: { uid: '', email: '', role: 'Delegate' },
+                            }));
+                          }
+                        }}
+                        className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-1"
+                      >
+                        <input
+                          type="text"
+                          value={draft.uid}
+                          onChange={(e) =>
+                            setDelegateDrafts((prev) => ({
+                              ...prev,
+                              [ent.id]: { ...draft, uid: e.target.value },
+                            }))
+                          }
+                          placeholder="Delegate UID (e.g. UID-5)"
+                          className="sm:col-span-3 px-2.5 py-1.5 font-mono-tabular rounded border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                        />
+                        <input
+                          type="email"
+                          value={draft.email}
+                          onChange={(e) =>
+                            setDelegateDrafts((prev) => ({
+                              ...prev,
+                              [ent.id]: { ...draft, email: e.target.value },
+                            }))
+                          }
+                          placeholder="Email (optional)"
+                          className="sm:col-span-4 px-2.5 py-1.5 rounded border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                        />
+                        <input
+                          type="text"
+                          value={draft.role}
+                          onChange={(e) =>
+                            setDelegateDrafts((prev) => ({
+                              ...prev,
+                              [ent.id]: { ...draft, role: e.target.value },
+                            }))
+                          }
+                          placeholder="Role"
+                          className="sm:col-span-3 px-2.5 py-1.5 rounded border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                        />
+                        <button
+                          type="submit"
+                          className="sm:col-span-2 px-2.5 py-1.5 rounded bg-stone-800 dark:bg-stone-200 text-white dark:text-stone-900 font-semibold inline-flex items-center justify-center gap-1"
+                        >
+                          <UserPlus className="w-3 h-3" /> Add
+                        </button>
+                      </form>
+                    )}
+                  </div>
+
+                  {/* Changeable CEO Vote & Absent-Period Transfer */}
+                  <div className="pt-2 border-t border-stone-200 dark:border-stone-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="text-[11px] font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37]">
+                      CEO Ballots ({ent.ceo_votes.length}): {ent.ceo_votes.join(', ') || 'None yet'}
+                    </div>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <select
+                        defaultValue=""
+                        onChange={(e) => {
+                          if (e.target.value) voteEntityCeo(ent.id, e.target.value);
+                        }}
+                        className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                      >
+                        <option value="">Vote / Change CEO...</option>
+                        {profiles.map((p) => (
+                          <option key={p.id} value={p.universal_id}>
+                            Vote {p.universal_id} ({p.full_name})
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => triggerEntityAbsentSuccession(ent.id)}
+                        className="px-2.5 py-1 rounded border border-amber-400/60 text-amber-800 dark:text-amber-300 hover:bg-amber-500/10 inline-flex items-center gap-1"
+                      >
+                        <Clock className="w-3 h-3" /> Absent Transfer
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
 

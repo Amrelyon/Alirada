@@ -38,7 +38,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
     listings,
     projects,
     orders,
-    metricsMap,
+    currentMetrics,
     systemConfig,
     redeemTransactionRef,
     isLiveFirestore,
@@ -323,7 +323,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
       currentProfile.universal_id !== 'GUEST'
   );
 
-  const myBalance = metricsMap[currentProfile.universal_id]?.balance ?? 0;
+  const myBalance = currentMetrics?.balance ?? 0;
   const projectedBalance = Number((myBalance - totalPoints).toFixed(2));
   const exceedsFloor =
     isLiveFirestore &&

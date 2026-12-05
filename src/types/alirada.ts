@@ -1,9 +1,8 @@
-export type EntityType =
-  | 'Individual'
-  | 'Family'
-  | 'Organization'
-  | 'Governmental'
-  | 'Charity / Vulnerable Entity';
+export type CooperativeEntityType = 'Family' | 'Organization' | 'Governmental';
+
+export type EntityType = 'Individual' | CooperativeEntityType;
+
+export type EntityVerificationStatus = 'Pending Verification' | 'Verified' | 'Flagged';
 
 export type UserStatus = 'Active' | 'Warning' | 'Frozen' | 'Blocked';
 export type ImageVerifiedStatus = 'Pending' | 'Verified' | 'Flagged';
@@ -56,7 +55,59 @@ export interface AliradaProfile {
   freeze_until?: string;
   successor_email?: string;
   legacy_beneficiaries?: LegacyBeneficiary[];
+  charity_requested?: boolean;
+  charity_evidence_link?: string;
+  charity_reason?: string;
+  charity_requested_at?: string;
   charity_grant_config?: CharityGrantConfig;
+}
+
+export interface EntityDelegate {
+  uid: string;
+  auth_uid?: string;
+  email: string;
+  role: string;
+}
+
+export interface CooperativeEntity {
+  id: string;
+  entity_code: string;
+  entity_type: CooperativeEntityType;
+  name: string;
+  registration_number?: string;
+  mission_summary: string;
+  country: string;
+  city: string;
+  district?: string;
+  location?: string;
+  google_map_link?: string;
+  contact_info?: string;
+  evidence_link: string;
+  additional_evidence_links?: string[];
+  creator_uid: string;
+  creator_auth_uid: string;
+  founder_uid: string;
+  founder_auth_uid: string;
+  ceo_uid: string;
+  ceo_auth_uid: string;
+  controlling_uids: string[];
+  controlling_auth_uids: string[];
+  members: string[];
+  delegates: EntityDelegate[];
+  ceo_votes: string[]; // "VOTER_UID:CANDIDATE_UID"
+  absent_period_days: number;
+  last_ceo_active_at: string;
+  successor_uid?: string;
+  successor_auth_uid?: string;
+  successor_email?: string;
+  verification_status: EntityVerificationStatus;
+  video_call_room_url?: string;
+  video_verified_at?: string;
+  video_verified_by_uid?: string;
+  verification_note?: string;
+  obligation_status: ObligationStatus;
+  created_at: string;
+  updated_at?: string;
 }
 
 export interface ProfileContactRecord {
@@ -174,6 +225,7 @@ export interface Listing {
   payment_model: PaymentModel;
   end_date?: string;
   linked_project_id?: string;
+  linked_entity_id?: string;
   investment_goal_points?: number;
   budget_doc_url?: string;
   presentation_url?: string;
@@ -195,9 +247,16 @@ export interface ProjectTypeStandard {
 export interface Project {
   id: string;
   project_code: string;
+  entity_id?: string;
+  entity_code?: string;
   owner_uid: string;
   owner_auth_uid: string;
+  founder_uid?: string;
+  founder_auth_uid?: string;
   elected_ceo_uid?: string;
+  elected_ceo_auth_uid?: string;
+  controlling_uids?: string[];
+  controlling_auth_uids?: string[];
   name: string;
   category: string;
   project_type?: string;
@@ -212,12 +271,12 @@ export interface Project {
   image_urls: string[];
   video_url?: string;
   evidence_link?: string;
-  entity_type?: EntityType;
+  entity_type?: CooperativeEntityType | EntityType;
   investment_goal_points?: number;
   budget_doc_url?: string;
   presentation_url?: string;
   investment_status?: 'Open' | 'Deactivated' | 'Closed';
-  delegates: { uid: string; email: string; role: string }[];
+  delegates: { uid: string; auth_uid?: string; email: string; role: string }[];
   members: string[];
   join_requests: string[];
   obligation_status: ObligationStatus;

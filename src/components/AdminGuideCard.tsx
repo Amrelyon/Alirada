@@ -114,7 +114,7 @@ const buildAdminGuideSections = (karamUsdPeg: number): AdminGuideSection[] => {
     steps: [
       'Use Member Discipline & Compliance to apply PENALTY (KRM deduction), FREEZE (temporarily halt outgoing operations), LEGAL_BLOCK, or RESTORE Active status with an audit reason.',
       'Use Platform Fee-Pool Batch Transfer to distribute collected micro-fees to single or multiple UIDs using fixed KRM or percentages (%), and save recurring payout templates.',
-      'For Charity / Vulnerable Entities, inspect submitted evidence first, select One-Time or Monthly grant cadence, and disburse approved cooperative aid.',
+      'For Individual Charity Aid Requests, inspect the applicant’s Charity Evidence link and reason first, select One-Time or Monthly grant cadence, and disburse approved cooperative aid. Cooperative Entities (Family / Organization / Governmental) are verified via live CEO Video Call in Fraud & Video Desk.',
     ],
     criticalRules: [
       'Never edit historical immutable ledger rows; always issue corrective penalties, fee-pool transfers, or restoration entries with clear audit reasons.',

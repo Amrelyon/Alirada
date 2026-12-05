@@ -25,7 +25,12 @@ import { doc, getDoc } from 'firebase/firestore';
 import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaContext';
 import { UNIVERSAL_SERVICES_MASTER_LIST } from '../data/masterData';
 import { db as firebaseDb, isFirebaseConfigured } from '../lib/firebase';
-import { convertUsdToCurrency, generateReceiptNumber, resolveReceiptNumber } from '../lib/ledgerMath';
+import {
+  convertUsdToCurrency,
+  generateReceiptNumber,
+  isControllerOfProjectOrEntity,
+  resolveReceiptNumber,
+} from '../lib/ledgerMath';
 import { sanitizeExternalLink } from '../lib/mediaUtils';
 import {
   decodeGeneralWidgetPreviewFromSearch,
@@ -69,6 +74,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     paymentWidgets,
     widgetTargetConfigs,
     profiles,
+    entities,
     listings,
     projects,
     orders,
@@ -76,7 +82,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     transactionRefs,
     batchPayments,
     pointExchanges,
-    metricsMap,
+    currentMetrics,
     poolMetrics,
     systemConfig,
     isLiveFirestore,
@@ -379,7 +385,7 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
   }, [effectiveConfig, normalizedCode, isExternalIframe, platformLockVerified, verifiedExternalOrigin]);
 
   const myUid = currentProfile.universal_id;
-  const myBalance = metricsMap[myUid]?.balance ?? 0;
+  const myBalance = currentMetrics?.balance ?? 0;
   const targetUid = (
     effectiveConfig?.target_lock_mode === 'locked_to_owner'
       ? effectiveConfig.owner_uid
@@ -528,15 +534,21 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
 
   const targetProjects = useMemo(
     () =>
-      projects.filter(
-        (p) =>
-          (p.owner_uid.toUpperCase() === targetUid ||
-            p.elected_ceo_uid?.toUpperCase() === targetUid) &&
+      projects.filter((p) => {
+        const parentEnt = p.entity_id ? entities.find((e) => e.id === p.entity_id) : undefined;
+        const belongsToTarget =
+          p.owner_uid.toUpperCase() === targetUid ||
+          p.elected_ceo_uid?.toUpperCase() === targetUid ||
+          parentEnt?.ceo_uid.toUpperCase() === targetUid ||
+          parentEnt?.founder_uid.toUpperCase() === targetUid;
+        return (
+          belongsToTarget &&
           (p.investment_goal_points || 0) > 0 &&
           p.investment_status !== 'Closed' &&
           p.investment_status !== 'Deactivated'
-      ),
-    [projects, targetUid]
+        );
+      }),
+    [projects, entities, targetUid]
   );
 
   const targetOpenC2pRefs = useMemo(
@@ -1005,9 +1017,36 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
   const selectedListing = targetListings.find((l) => l.id === selectedListingId);
   const selectedProject = targetProjects.find((p) => p.id === selectedProjectId);
 
+  const isSelectedListingControllerBlocked = useMemo(() => {
+    if (!selectedListing) return false;
+    const lp = selectedListing.linked_project_id
+      ? projects.find((p) => p.id === selectedListing.linked_project_id)
+      : undefined;
+    const le =
+      (selectedListing.linked_entity_id
+        ? entities.find((e) => e.id === selectedListing.linked_entity_id)
+        : undefined) ||
+      (lp?.entity_id ? entities.find((e) => e.id === lp.entity_id) : undefined);
+    return Boolean((lp || le) && isControllerOfProjectOrEntity(currentProfile, lp, le));
+  }, [selectedListing, projects, entities, currentProfile]);
+
+  const isSelectedProjectControllerBlocked = useMemo(() => {
+    if (!selectedProject) return false;
+    const le = selectedProject.entity_id
+      ? entities.find((e) => e.id === selectedProject.entity_id)
+      : undefined;
+    return isControllerOfProjectOrEntity(currentProfile, selectedProject, le);
+  }, [selectedProject, entities, currentProfile]);
+
   const handleMarketOrderSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validateReadyToTransact(true) || !selectedListing || submitting) return;
+    if (
+      !validateReadyToTransact(true) ||
+      !selectedListing ||
+      isSelectedListingControllerBlocked ||
+      submitting
+    )
+      return;
     setSubmitting(true);
     try {
       const ord = await placeOrder({
@@ -1038,7 +1077,13 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
 
   const handleProjectInvestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!validateReadyToTransact(false) || !selectedProject || submitting) return;
+    if (
+      !validateReadyToTransact(false) ||
+      !selectedProject ||
+      isSelectedProjectControllerBlocked ||
+      submitting
+    )
+      return;
     setSubmitting(true);
     try {
       const ok = await investInProject(selectedProject, Number(investAmount));
@@ -1974,14 +2019,21 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                       placeholder="Order delivery notes..."
                       className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
                     />
+                    {isSelectedListingControllerBlocked && (
+                      <p className="p-2 rounded-lg border border-rose-400/50 bg-rose-50 dark:bg-rose-950/30 text-[11px] text-rose-800 dark:text-rose-200">
+                        Entity Controller Self-Order Blocked: CEOs, Owners, Founders, and Delegates cannot order their own Entity&apos;s listing.
+                      </p>
+                    )}
                     <button
                       type="submit"
-                      disabled={submitting || !selectedListing}
+                      disabled={submitting || !selectedListing || isSelectedListingControllerBlocked}
                       className="w-full py-2.5 px-4 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold disabled:opacity-40"
                     >
                       {submitting
                         ? 'Placing Order...'
-                        : `Place Order (${Number(((selectedListing?.price_points || 0) * orderQty).toFixed(2))} KRM)`}
+                        : isSelectedListingControllerBlocked
+                          ? 'Controller Self-Order Blocked'
+                          : `Place Order (${Number(((selectedListing?.price_points || 0) * orderQty).toFixed(2))} KRM)`}
                     </button>
                   </>
                 )}
@@ -2040,12 +2092,21 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
                         </strong>
                       </div>
                     </div>
+                    {isSelectedProjectControllerBlocked && (
+                      <p className="p-2 rounded-lg border border-rose-400/50 bg-rose-50 dark:bg-rose-950/30 text-[11px] text-rose-800 dark:text-rose-200">
+                        Controller Self-Investment Blocked: An Entity cannot issue rewards or dividends to its CEO, Owner, Founder, or controlling UID.
+                      </p>
+                    )}
                     <button
                       type="submit"
-                      disabled={submitting || !selectedProject}
+                      disabled={submitting || !selectedProject || isSelectedProjectControllerBlocked}
                       className="w-full py-2.5 px-4 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold disabled:opacity-40"
                     >
-                      {submitting ? 'Committing...' : `Commit Project Investment (${investAmount} KRM)`}
+                      {submitting
+                        ? 'Committing...'
+                        : isSelectedProjectControllerBlocked
+                          ? 'Controller Self-Investment Blocked'
+                          : `Commit Project Investment (${investAmount} KRM)`}
                     </button>
                   </>
                 )}

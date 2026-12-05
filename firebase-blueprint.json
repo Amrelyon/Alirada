@@ -8,7 +8,7 @@
         "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "universal_id": { "type": "string", "minLength": 5, "maxLength": 32, "pattern": "^UID-[0-9]+$" },
         "full_name": { "type": "string", "minLength": 1, "maxLength": 120 },
-        "entity_type": { "type": "string", "enum": ["Individual", "Family", "Organization", "Governmental", "Charity / Vulnerable Entity"] },
+        "entity_type": { "type": "string", "enum": ["Individual"] },
         "country": { "type": "string", "maxLength": 80 },
         "city": { "type": "string", "maxLength": 80 },
         "profile_image_url": { "type": "string", "maxLength": 45000 },
@@ -23,9 +23,57 @@
         "video_call_room_url": { "type": "string", "maxLength": 512 },
         "contact_visibility": { "type": "string", "enum": ["hidden", "public", "recognizers"] },
         "messaging_visibility": { "type": "string", "enum": ["hidden", "public", "recognizers"] },
+        "charity_requested": { "type": "boolean" },
+        "charity_evidence_link": { "type": "string", "maxLength": 512 },
+        "charity_reason": { "type": "string", "maxLength": 1000 },
+        "charity_requested_at": { "type": "string", "maxLength": 64 },
         "created_at": { "type": "string", "maxLength": 64 }
       },
       "required": ["uid", "universal_id", "full_name", "entity_type", "profile_image_url", "image_verified_status", "user_status", "penalty_score", "carried_balance", "absent_period_days", "created_at"]
+    },
+    "CooperativeEntity": {
+      "title": "CooperativeEntity",
+      "description": "Separate verified Family, Organization, or Governmental cooperative entity required to host projects, with mandatory evidence, admin video verification, CEO succession by absence or changeable vote, and strict anti-self-payment rules.",
+      "type": "object",
+      "properties": {
+        "entity_code": { "type": "string", "maxLength": 40 },
+        "entity_type": { "type": "string", "enum": ["Family", "Organization", "Governmental"] },
+        "name": { "type": "string", "maxLength": 160 },
+        "registration_number": { "type": "string", "maxLength": 80 },
+        "mission_summary": { "type": "string", "maxLength": 2000 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 100 },
+        "location": { "type": "string", "maxLength": 160 },
+        "google_map_link": { "type": "string", "maxLength": 512 },
+        "contact_info": { "type": "string", "maxLength": 200 },
+        "evidence_link": { "type": "string", "maxLength": 512 },
+        "additional_evidence_links": { "type": "array" },
+        "creator_uid": { "type": "string", "maxLength": 32 },
+        "creator_auth_uid": { "type": "string", "maxLength": 128 },
+        "founder_uid": { "type": "string", "maxLength": 32 },
+        "founder_auth_uid": { "type": "string", "maxLength": 128 },
+        "ceo_uid": { "type": "string", "maxLength": 32 },
+        "ceo_auth_uid": { "type": "string", "maxLength": 128 },
+        "controlling_uids": { "type": "array" },
+        "controlling_auth_uids": { "type": "array" },
+        "members": { "type": "array" },
+        "delegates": { "type": "array" },
+        "ceo_votes": { "type": "array" },
+        "absent_period_days": { "type": "integer" },
+        "last_ceo_active_at": { "type": "string", "maxLength": 64 },
+        "successor_uid": { "type": "string", "maxLength": 32 },
+        "successor_auth_uid": { "type": "string", "maxLength": 128 },
+        "successor_email": { "type": "string", "maxLength": 180 },
+        "verification_status": { "type": "string", "enum": ["Pending Verification", "Verified", "Flagged"] },
+        "video_call_room_url": { "type": "string", "maxLength": 512 },
+        "video_verified_at": { "type": "string", "maxLength": 64 },
+        "video_verified_by_uid": { "type": "string", "maxLength": 32 },
+        "verification_note": { "type": "string", "maxLength": 500 },
+        "obligation_status": { "type": "string", "enum": ["None", "HasObligations"] },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["entity_code", "entity_type", "name", "mission_summary", "country", "city", "evidence_link", "creator_uid", "creator_auth_uid", "founder_uid", "founder_auth_uid", "ceo_uid", "ceo_auth_uid", "controlling_uids", "controlling_auth_uids", "absent_period_days", "last_ceo_active_at", "verification_status", "obligation_status", "created_at"]
     },
     "ProfileContact": {
       "title": "ProfileContact",
@@ -93,6 +141,10 @@
         "freeze_until": { "type": "string", "maxLength": 64 },
         "successor_email": { "type": "string", "maxLength": 180 },
         "legacy_beneficiaries": { "type": "array" },
+        "charity_requested": { "type": "boolean" },
+        "charity_evidence_link": { "type": "string", "maxLength": 512 },
+        "charity_reason": { "type": "string", "maxLength": 1000 },
+        "charity_requested_at": { "type": "string", "maxLength": 64 },
         "charity_grant_config": { "type": "object" },
         "updated_at": { "type": "string", "maxLength": 64 }
       },
@@ -193,6 +245,7 @@
         "budget_doc_url": { "type": "string", "maxLength": 512 },
         "presentation_url": { "type": "string", "maxLength": 512 },
         "linked_project_id": { "type": "string", "maxLength": 128 },
+        "linked_entity_id": { "type": "string", "maxLength": 128 },
         "entity_type": { "type": "string", "maxLength": 64 },
         "availability_status": { "type": "string", "enum": ["Funding", "Active", "Deactivated"] },
         "is_deactivated": { "type": "boolean" },
@@ -203,13 +256,20 @@
     },
     "Project": {
       "title": "Project",
-      "description": "Cooperative project workspace with members, delegates, elected CEO, and investment funding.",
+      "description": "Cooperative project workspace hosted strictly by a Family, Organization, or Governmental Entity.",
       "type": "object",
       "properties": {
         "project_code": { "type": "string", "maxLength": 40 },
+        "entity_id": { "type": "string", "maxLength": 128 },
+        "entity_code": { "type": "string", "maxLength": 40 },
         "owner_uid": { "type": "string", "maxLength": 32 },
         "owner_auth_uid": { "type": "string", "maxLength": 128 },
+        "founder_uid": { "type": "string", "maxLength": 32 },
+        "founder_auth_uid": { "type": "string", "maxLength": 128 },
         "elected_ceo_uid": { "type": "string", "maxLength": 32 },
+        "elected_ceo_auth_uid": { "type": "string", "maxLength": 128 },
+        "controlling_uids": { "type": "array" },
+        "controlling_auth_uids": { "type": "array" },
         "name": { "type": "string", "maxLength": 160 },
         "category": { "type": "string", "maxLength": 100 },
         "project_type": { "type": "string", "maxLength": 120 },
@@ -224,7 +284,7 @@
         "image_urls": { "type": "array" },
         "video_url": { "type": "string", "maxLength": 512 },
         "evidence_link": { "type": "string", "maxLength": 512 },
-        "entity_type": { "type": "string", "maxLength": 64 },
+        "entity_type": { "type": "string", "enum": ["Family", "Organization", "Governmental"] },
         "investment_goal_points": { "type": "number" },
         "budget_doc_url": { "type": "string", "maxLength": 512 },
         "presentation_url": { "type": "string", "maxLength": 512 },
@@ -235,7 +295,7 @@
         "obligation_status": { "type": "string", "enum": ["None", "HasObligations"] },
         "created_at": { "type": "string", "maxLength": 64 }
       },
-      "required": ["project_code", "owner_uid", "owner_auth_uid", "name", "visibility", "obligation_status", "created_at"]
+      "required": ["project_code", "entity_id", "owner_uid", "owner_auth_uid", "name", "visibility", "entity_type", "obligation_status", "created_at"]
     },
     "ProjectInvestmentReport": {
       "title": "ProjectInvestmentReport",
@@ -640,6 +700,10 @@
     "/listings/{listingId}": {
       "schema": { "$ref": "#/entities/Listing" },
       "description": "Marketplace products, services, and courses."
+    },
+    "/entities/{entityId}": {
+      "schema": { "$ref": "#/entities/CooperativeEntity" },
+      "description": "Verified Family, Organization, and Governmental entities authorized to host cooperative projects."
     },
     "/projects/{projectId}": {
       "schema": { "$ref": "#/entities/Project" },

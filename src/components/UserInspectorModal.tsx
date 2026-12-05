@@ -18,13 +18,14 @@ import {
   Send,
   ShieldCheck,
 } from 'lucide-react';
+import { HeartHandshake } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
 import { normalizeMediaImageUrl, sanitizeExternalLink } from '../lib/mediaUtils';
 import {
   computeRecognitionIntegrity,
   hasDealtWithUid,
 } from '../lib/ledgerMath';
-import { EntityType, VisibilityScope } from '../types/alirada';
+import { VisibilityScope } from '../types/alirada';
 import { UserAvatar } from './UserAvatar';
 import { LiveCameraCapture } from './LiveCameraCapture';
 
@@ -35,6 +36,7 @@ export const UserInspectorModal: React.FC = () => {
     setInspectedUid,
     profiles,
     pictureLogs,
+    authMetricsMap,
     metricsMap,
     serviceLogs,
     deductionLogs,
@@ -69,14 +71,19 @@ export const UserInspectorModal: React.FC = () => {
   const [savingProfile, setSavingProfile] = useState(false);
 
   const normalizedUid = inspectedUid?.trim().toUpperCase() || '';
-  const profile = profiles.find((p) => p.universal_id.toUpperCase() === normalizedUid);
+  const profile =
+    (normalizedUid === currentProfile.universal_id.toUpperCase() && firebaseUser
+      ? currentProfile
+      : undefined) || profiles.find((p) => p.universal_id.toUpperCase() === normalizedUid);
   const [editName, setEditName] = useState('');
-  const [editEntity, setEditEntity] = useState<EntityType>('Individual');
   const [editCountry, setEditCountry] = useState('');
   const [editCity, setEditCity] = useState('');
   const [editContact, setEditContact] = useState('');
   const [editContactVisibility, setEditContactVisibility] = useState<VisibilityScope>('hidden');
   const [editMessagingVisibility, setEditMessagingVisibility] = useState<VisibilityScope>('hidden');
+  const [editCharityRequested, setEditCharityRequested] = useState(false);
+  const [editCharityEvidence, setEditCharityEvidence] = useState('');
+  const [editCharityReason, setEditCharityReason] = useState('');
   const [dmSubject, setDmSubject] = useState('');
   const [dmBody, setDmBody] = useState('');
   const [sendingDm, setSendingDm] = useState(false);
@@ -95,12 +102,14 @@ export const UserInspectorModal: React.FC = () => {
     setDmBody('');
     if (profile) {
       setEditName(profile.full_name || '');
-      setEditEntity(profile.entity_type || 'Individual');
       setEditCountry(profile.country || '');
       setEditCity(profile.city || '');
       setEditContact(profile.contact_info || '');
       setEditContactVisibility(profile.contact_visibility || 'hidden');
       setEditMessagingVisibility(profile.messaging_visibility || 'hidden');
+      setEditCharityRequested(Boolean(profile.charity_requested));
+      setEditCharityEvidence(profile.charity_evidence_link || '');
+      setEditCharityReason(profile.charity_reason || '');
     }
     if (myExistingVote) {
       setDirection(myExistingVote.direction);
@@ -114,6 +123,7 @@ export const UserInspectorModal: React.FC = () => {
     profile?.uid,
     profile?.contact_visibility,
     profile?.messaging_visibility,
+    profile?.charity_requested,
     myExistingVote?.id,
     myExistingVote?.direction,
     myExistingVote?.comment,
@@ -183,13 +193,18 @@ export const UserInspectorModal: React.FC = () => {
     );
   }
 
-  const metrics = metricsMap[profile.universal_id];
+  const metrics =
+    (profile.uid ? authMetricsMap[profile.uid] : undefined) ?? metricsMap[profile.universal_id];
   const votesForUser = recognitionVotes.filter((v) => v.target_uid === profile.universal_id);
   const recognitionIntegrity = computeRecognitionIntegrity(profile.universal_id, recognitionVotes);
   const totalLogsForUser = serviceLogs.filter(
     (l) => l.provider_uid === profile.universal_id || l.recipient_uid === profile.universal_id
   ).length;
-  const isSelf = Boolean(firebaseUser && currentProfile.universal_id === profile.universal_id);
+  const isSelf = Boolean(
+    firebaseUser &&
+      ((profile.uid && currentProfile.uid === profile.uid) ||
+        (!profile.uid && currentProfile.universal_id === profile.universal_id))
+  );
   const canRecognizeTarget =
     !isSelf &&
     hasDealtWithUid(currentProfile.universal_id, profile.universal_id, {
@@ -239,12 +254,15 @@ export const UserInspectorModal: React.FC = () => {
     try {
       const ok = await updateOwnProfile({
         full_name: editName.trim() || profile.full_name,
-        entity_type: editEntity,
+        entity_type: 'Individual',
         country: editCountry.trim(),
         city: editCity.trim(),
         contact_info: editContact.trim(),
         contact_visibility: editContactVisibility,
         messaging_visibility: editMessagingVisibility,
+        charity_requested: editCharityRequested,
+        charity_evidence_link: editCharityRequested ? editCharityEvidence.trim() : '',
+        charity_reason: editCharityRequested ? editCharityReason.trim() : '',
       });
       if (ok) setEditingSelf(false);
     } finally {
@@ -313,9 +331,23 @@ export const UserInspectorModal: React.FC = () => {
                 <span className="notranslate text-xs font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37]">
                   {profile.universal_id}
                 </span>
+                {(profile.charity_grant_config?.enabled || profile.charity_requested) && (
+                  <span
+                    className={`px-2 py-0.5 text-[10px] font-semibold rounded border inline-flex items-center gap-1 ${
+                      profile.charity_grant_config?.enabled
+                        ? 'border-emerald-400/60 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400'
+                        : 'border-amber-400/60 bg-amber-500/10 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    <HeartHandshake className="w-3 h-3" />
+                    {profile.charity_grant_config?.enabled
+                      ? `Charity Aid (${profile.charity_grant_config.grant_type})`
+                      : 'Charity Review Pending'}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-stone-500 dark:text-stone-400">
-                {profile.entity_type} · {metrics?.service_tier || 'Initiate'} · Status: {profile.user_status} · Avatar: {profile.image_verified_status}
+                Individual Account · {metrics?.service_tier || 'Initiate'} · Status: {profile.user_status} · Avatar: {profile.image_verified_status}
               </p>
               {(profile.city || profile.country) && (
                 <p className="text-xs text-stone-500 dark:text-stone-400 inline-flex items-center gap-1">
@@ -439,18 +471,10 @@ export const UserInspectorModal: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block font-medium mb-1">Entity Type</label>
-                <select
-                  value={editEntity}
-                  onChange={(e) => setEditEntity(e.target.value as EntityType)}
-                  className="w-full px-3 py-1.5 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
-                >
-                  <option value="Individual">Individual</option>
-                  <option value="Family">Family</option>
-                  <option value="Organization">Organization</option>
-                  <option value="Governmental">Governmental</option>
-                  <option value="Charity / Vulnerable Entity">Charity / Vulnerable Entity</option>
-                </select>
+                <label className="block font-medium mb-1">Account Class</label>
+                <div className="w-full px-3 py-2 text-xs rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-100 dark:bg-[#12151B] text-stone-700 dark:text-stone-300">
+                  <span className="font-semibold">Individual UID</span> · Separate Family / Org / Govt Entities are registered in Governance
+                </div>
               </div>
               <div>
                 <label className="block font-medium mb-1">Country</label>
@@ -503,6 +527,51 @@ export const UserInspectorModal: React.FC = () => {
                   <option value="recognizers">Recognizers & Recognized (+ Admin)</option>
                   <option value="public">Public (Any Signed-In Member + Admin)</option>
                 </select>
+              </div>
+              <div className="sm:col-span-2 p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#12151B] space-y-2.5">
+                <label className="flex items-start gap-2 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editCharityRequested}
+                    onChange={(e) => setEditCharityRequested(e.target.checked)}
+                    className="mt-0.5 rounded border-stone-400"
+                  />
+                  <div>
+                    <span className="font-semibold text-stone-900 dark:text-stone-100 flex items-center gap-1.5">
+                      <HeartHandshake className="w-3.5 h-3.5 text-[#B88B1E] dark:text-[#D4AF37]" />
+                      Request Charity / Vulnerable Aid Support (Requires Admin Evidence Review)
+                    </span>
+                    <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                      Charity is a profile support toggle—not an entity type. Submit verifiable evidence below so Admin can examine your case and grant a One-Time or Monthly aid disbursement if qualified.
+                    </p>
+                  </div>
+                </label>
+                {editCharityRequested && (
+                  <div className="grid grid-cols-1 gap-2 pt-1">
+                    <div>
+                      <label className="block font-medium mb-1">Supporting Evidence Link (https:// required)</label>
+                      <input
+                        type="url"
+                        required={editCharityRequested}
+                        value={editCharityEvidence}
+                        onChange={(e) => setEditCharityEvidence(e.target.value)}
+                        placeholder="https://..."
+                        className="w-full px-3 py-1.5 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                      />
+                    </div>
+                    <div>
+                      <label className="block font-medium mb-1">Case Explanation for Admin Review</label>
+                      <textarea
+                        rows={2}
+                        required={editCharityRequested}
+                        value={editCharityReason}
+                        onChange={(e) => setEditCharityReason(e.target.value)}
+                        placeholder="Explain humanitarian/medical/emergency need for Admin examination..."
+                        className="w-full px-3 py-1.5 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                      />
+                    </div>
+                  </div>
+                )}
               </div>
               <div className="sm:col-span-2">
                 <p className="text-[11px] text-stone-500 dark:text-stone-400">

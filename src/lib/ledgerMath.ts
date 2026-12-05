@@ -1,6 +1,7 @@
 import {
   AliradaProfile,
   BatchPayment,
+  CooperativeEntity,
   Delivery,
   Investment,
   LedgerMetrics,
@@ -9,6 +10,7 @@ import {
   Order,
   PointExchange,
   PoolLiquidityMetrics,
+  Project,
   ProjectInvestmentReport,
   RecognitionVote,
   RequestedServantLog,
@@ -49,6 +51,127 @@ function normUid(uid?: string): string {
   return (uid || '').trim().toUpperCase();
 }
 
+const NON_PERSONAL_IDS = new Set([
+  '',
+  'GUEST',
+  'PENDING',
+  'OPEN',
+  'POOL',
+  'ANY PAYER',
+  'PLATFORM-FEES',
+  'ADMIN',
+]);
+
+function isRealLiveAuthUid(authUid?: string): boolean {
+  const clean = (authUid || '').trim();
+  if (!clean) return false;
+  const upper = clean.toUpperCase();
+  if (NON_PERSONAL_IDS.has(upper)) return false;
+  if (clean.startsWith('seed_')) return false;
+  return true;
+}
+
+export function isSameAccount(
+  authUidA?: string,
+  uidA?: string,
+  authUidB?: string,
+  uidB?: string
+): boolean {
+  const cleanAuthA = (authUidA || '').trim();
+  const cleanAuthB = (authUidB || '').trim();
+  if (isRealLiveAuthUid(cleanAuthA) && isRealLiveAuthUid(cleanAuthB)) {
+    return cleanAuthA === cleanAuthB;
+  }
+  if (
+    cleanAuthA &&
+    cleanAuthB &&
+    cleanAuthA === cleanAuthB &&
+    !NON_PERSONAL_IDS.has(cleanAuthA.toUpperCase())
+  ) {
+    return true;
+  }
+  const na = normUid(uidA);
+  const nb = normUid(uidB);
+  if (NON_PERSONAL_IDS.has(na) || NON_PERSONAL_IDS.has(nb)) {
+    return false;
+  }
+  return na === nb;
+}
+
+export function matchesProfileAccount(
+  profile: Pick<AliradaProfile, 'uid' | 'universal_id'>,
+  recordAuthUid?: string,
+  recordUid?: string
+): boolean {
+  return isSameAccount(profile.uid, profile.universal_id, recordAuthUid, recordUid);
+}
+
+export function isControllerOfProjectOrEntity(
+  actor: Pick<AliradaProfile, 'uid' | 'universal_id'> | null | undefined,
+  project?: Partial<Project> | null,
+  entity?: Partial<CooperativeEntity> | null
+): boolean {
+  if (!actor) return false;
+  const actorAuth = (actor.uid || '').trim();
+  const actorUidNorm = normUid(actor.universal_id);
+  const hasActorRealAuth = isRealLiveAuthUid(actorAuth);
+  const hasActorRealUid = !NON_PERSONAL_IDS.has(actorUidNorm);
+  if (!hasActorRealAuth && !hasActorRealUid) return false;
+
+  const checkPair = (targetAuth?: string, targetUid?: string) =>
+    isSameAccount(actorAuth, actorUidNorm, targetAuth, targetUid);
+
+  if (project) {
+    if (
+      checkPair(project.owner_auth_uid, project.owner_uid) ||
+      checkPair(project.founder_auth_uid, project.founder_uid) ||
+      checkPair(project.elected_ceo_auth_uid, project.elected_ceo_uid)
+    ) {
+      return true;
+    }
+    const ctrlAuths = (project.controlling_auth_uids || []).map((x) => x.trim()).filter(Boolean);
+    if (hasActorRealAuth && ctrlAuths.some(isRealLiveAuthUid)) {
+      if (ctrlAuths.includes(actorAuth)) return true;
+    } else if (
+      hasActorRealUid &&
+      (project.controlling_uids || []).some((u) => normUid(u) === actorUidNorm)
+    ) {
+      return true;
+    }
+    if (
+      (project.delegates || []).some((d) => checkPair(d.auth_uid, d.uid))
+    ) {
+      return true;
+    }
+  }
+
+  if (entity) {
+    if (
+      checkPair(entity.creator_auth_uid, entity.creator_uid) ||
+      checkPair(entity.founder_auth_uid, entity.founder_uid) ||
+      checkPair(entity.ceo_auth_uid, entity.ceo_uid)
+    ) {
+      return true;
+    }
+    const entCtrlAuths = (entity.controlling_auth_uids || []).map((x) => x.trim()).filter(Boolean);
+    if (hasActorRealAuth && entCtrlAuths.some(isRealLiveAuthUid)) {
+      if (entCtrlAuths.includes(actorAuth)) return true;
+    } else if (
+      hasActorRealUid &&
+      (entity.controlling_uids || []).some((u) => normUid(u) === actorUidNorm)
+    ) {
+      return true;
+    }
+    if (
+      (entity.delegates || []).some((d) => checkPair(d.auth_uid, d.uid))
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function round2(value: number): number {
   return Number((Number.isFinite(value) ? value : 0).toFixed(2));
 }
@@ -80,13 +203,14 @@ export function computeUserLedgerMetrics(
   todayIsoDate: string
 ): LedgerMetrics {
   const uid = profile.universal_id;
-  const uidNorm = normUid(uid);
+  const isMe = (recAuthUid?: string, recUid?: string) =>
+    matchesProfileAccount(profile, recAuthUid, recUid);
 
-  const givenLogs = serviceLogs.filter((l) => normUid(l.provider_uid) === uidNorm);
+  const givenLogs = serviceLogs.filter((l) => isMe(l.provider_auth_uid, l.provider_uid));
   const confirmedGivenLogs = givenLogs.filter(
     (l) => l.confirmation_status !== 'Pending Confirmation' && l.confirmation_status !== 'Disputed'
   );
-  const receivedLogs = serviceLogs.filter((l) => normUid(l.recipient_uid) === uidNorm);
+  const receivedLogs = serviceLogs.filter((l) => isMe(undefined, l.recipient_uid));
   const services_given = confirmedGivenLogs.length;
   const hours_served = confirmedGivenLogs.reduce((acc, l) => acc + (Number(l.hours) || 0), 0);
   const score_earned = round2(
@@ -106,7 +230,7 @@ export function computeUserLedgerMetrics(
   // Exclude Disputed servant deduction entries
   const requestedDeductions = round2(
     deductionLogs
-      .filter((d) => normUid(d.requested_servant_uid) === uidNorm && d.status !== 'Disputed')
+      .filter((d) => isMe(undefined, d.requested_servant_uid) && d.status !== 'Disputed')
       .reduce((acc, d) => acc + (Number(d.deducted_score) || 0), 0)
   );
 
@@ -115,7 +239,7 @@ export function computeUserLedgerMetrics(
     orders
       .filter(
         (o) =>
-          normUid(o.buyer_uid) === uidNorm &&
+          isMe(o.buyer_auth_uid, o.buyer_uid) &&
           o.order_status !== 'Rejected' &&
           o.order_status !== 'Cancelled' &&
           o.delivery_status !== 'Rejected' &&
@@ -128,7 +252,7 @@ export function computeUserLedgerMetrics(
     orders
       .filter(
         (o) =>
-          normUid(o.seller_uid) === uidNorm &&
+          isMe(o.seller_auth_uid, o.seller_uid) &&
           o.order_status !== 'Rejected' &&
           o.order_status !== 'Cancelled' &&
           o.delivery_status === 'Delivered'
@@ -138,13 +262,13 @@ export function computeUserLedgerMetrics(
 
   const investmentsOut = round2(
     investments
-      .filter((i) => normUid(i.investor_uid) === uidNorm && i.status === 'Active')
+      .filter((i) => isMe(i.investor_auth_uid, i.investor_uid) && i.status === 'Active')
       .reduce((acc, i) => acc + (Number(i.invested_points) || 0), 0)
   );
 
   const dividendsIn = round2(
     investments
-      .filter((i) => normUid(i.investor_uid) === uidNorm)
+      .filter((i) => isMe(i.investor_auth_uid, i.investor_uid))
       .reduce((acc, i) => acc + (Number(i.dividends_earned) || 0), 0)
   );
 
@@ -159,8 +283,8 @@ export function computeUserLedgerMetrics(
     if (r.ref_type === 'P2P') {
       if (r.status === 'Confirmed') {
         const amt = Number(r.points_amount) || 0;
-        if (normUid(r.issuer_uid) === uidNorm) refsOut += amt;
-        if (normUid(r.counterparty_uid) === uidNorm) refsIn += amt;
+        if (isMe(r.issuer_auth_uid, r.issuer_uid)) refsOut += amt;
+        if (isMe(undefined, r.counterparty_uid)) refsIn += amt;
       }
       continue;
     }
@@ -181,8 +305,8 @@ export function computeUserLedgerMetrics(
               ))
         );
         if (settledViaOrder) continue;
-        if (normUid(s.payer_uid) === uidNorm) refsOut += amt;
-        if (normUid(r.issuer_uid) === uidNorm) refsIn += amt;
+        if (isMe(s.payer_auth_uid, s.payer_uid)) refsOut += amt;
+        if (isMe(r.issuer_auth_uid, r.issuer_uid)) refsIn += amt;
       }
     } else if (r.status === 'Confirmed') {
       const hasMatchingOrder = Boolean(
@@ -191,8 +315,8 @@ export function computeUserLedgerMetrics(
       );
       if (hasMatchingOrder) continue;
       const amt = Number(r.points_amount) || 0;
-      if (normUid(r.counterparty_uid) === uidNorm) refsOut += amt;
-      if (normUid(r.issuer_uid) === uidNorm) refsIn += amt;
+      if (isMe(undefined, r.counterparty_uid)) refsOut += amt;
+      if (isMe(r.issuer_auth_uid, r.issuer_uid)) refsIn += amt;
     }
   }
   refsOut = round2(refsOut);
@@ -203,7 +327,7 @@ export function computeUserLedgerMetrics(
       .filter(
         (b) =>
           b.funding_source !== 'PLATFORM_FEES' &&
-          normUid(b.creator_uid) === uidNorm &&
+          isMe(b.creator_auth_uid, b.creator_uid) &&
           (Number(b.send_count) || 0) > 0
       )
       .reduce(
@@ -221,7 +345,7 @@ export function computeUserLedgerMetrics(
       .filter((b) => (Number(b.send_count) || 0) > 0)
       .reduce((acc, b) => {
         const matchedTotal = b.recipients
-          .filter((r) => normUid(r.uid) === uidNorm)
+          .filter((r) => isMe(undefined, r.uid))
           .reduce((s, r) => s + (Number(r.points) || 0), 0);
         return acc + matchedTotal * (Number(b.send_count) || 0);
       }, 0)
@@ -232,7 +356,7 @@ export function computeUserLedgerMetrics(
     pointExchanges
       .filter(
         (e) =>
-          normUid(e.seller_uid) === uidNorm &&
+          isMe(e.seller_auth_uid, e.seller_uid) &&
           (e.status === 'Escrow Locked' ||
             e.status === 'Proof Submitted' ||
             e.status === 'Released')
@@ -242,7 +366,7 @@ export function computeUserLedgerMetrics(
 
   const exchangeIn = round2(
     pointExchanges
-      .filter((e) => normUid(e.buyer_uid) === uidNorm && e.status === 'Released')
+      .filter((e) => isMe(e.buyer_auth_uid, e.buyer_uid) && e.status === 'Released')
       .reduce((acc, e) => acc + (Number(e.points_requested) || 0), 0)
   );
 
@@ -261,10 +385,10 @@ export function computeUserLedgerMetrics(
   const balance = round2(Math.max(config.negative_points_floor, raw_balance));
 
   const upward_votes = recognitionVotes.filter(
-    (v) => normUid(v.target_uid) === uidNorm && v.direction === 'UPWARD'
+    (v) => isMe(undefined, v.target_uid) && v.direction === 'UPWARD'
   ).length;
   const compensate_votes = recognitionVotes.filter(
-    (v) => normUid(v.target_uid) === uidNorm && v.direction === 'COMPENSATE'
+    (v) => isMe(undefined, v.target_uid) && v.direction === 'COMPENSATE'
   ).length;
 
   return {
@@ -2095,7 +2219,15 @@ export function computePoolLiquidityMetrics(
   const totalActivePositiveKaram = round2(
     profiles
       .filter((p) => p.user_status !== 'Blocked' && p.user_status !== 'Frozen')
-      .reduce((acc, p) => acc + Math.max(0, Number(metricsMap[p.universal_id]?.balance) || 0), 0)
+      .reduce(
+        (acc, p) =>
+          acc +
+          Math.max(
+            0,
+            Number(metricsMap[p.uid]?.balance ?? metricsMap[p.universal_id]?.balance) || 0
+          ),
+        0
+      )
   );
 
   return {

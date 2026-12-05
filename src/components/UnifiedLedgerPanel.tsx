@@ -34,6 +34,8 @@ export const UnifiedLedgerPanel: React.FC = () => {
     currentProfile,
     profiles,
     metricsMap,
+    authMetricsMap,
+    currentMetrics,
     listings,
     projects,
     serviceLogs,
@@ -235,10 +237,17 @@ export const UnifiedLedgerPanel: React.FC = () => {
     [baseTransactions]
   );
 
-  const activeUidMetrics =
-    scope === 'uid'
-      ? metricsMap[selectedUid || currentProfile.universal_id]
-      : metricsMap[currentProfile.universal_id];
+  const activeUidMetrics = useMemo(() => {
+    if (scope !== 'uid') return currentMetrics;
+    const targetUid = (selectedUid || currentProfile.universal_id || '').trim().toUpperCase();
+    if (targetUid === (currentProfile.universal_id || '').trim().toUpperCase()) {
+      return currentMetrics;
+    }
+    const matchedProfile = profiles.find(
+      (p) => (p.universal_id || '').trim().toUpperCase() === targetUid
+    );
+    return (matchedProfile?.uid ? authMetricsMap[matchedProfile.uid] : undefined) ?? metricsMap[targetUid];
+  }, [scope, selectedUid, currentProfile.universal_id, currentMetrics, profiles, authMetricsMap, metricsMap]);
 
   const dealingInput = useMemo(
     () => ({

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  Building2,
   Check,
   ChevronLeft,
   ChevronRight,
@@ -20,7 +21,13 @@ import {
 } from 'lucide-react';
 import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaContext';
 import { LEVEL_1_SERVICE_CATEGORIES } from '../data/masterData';
-import { computeListingDemandCount, karamToUsd, resolveReceiptNumber } from '../lib/ledgerMath';
+import {
+  computeListingDemandCount,
+  isControllerOfProjectOrEntity,
+  karamToUsd,
+  matchesProfileAccount,
+  resolveReceiptNumber,
+} from '../lib/ledgerMath';
 import { getEmbeddableVideoUrl, normalizeMediaImageUrl } from '../lib/mediaUtils';
 import { AliradaProfile, Listing, Order, PaymentModel } from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
@@ -59,6 +66,7 @@ export const MarketplaceView: React.FC = () => {
     myObligationBoundary,
     isAdmin,
     profiles,
+    entities,
     listings,
     projects,
     orders,
@@ -138,13 +146,14 @@ export const MarketplaceView: React.FC = () => {
   }, [createOpen, currentProfile.country, currentProfile.city, newCountry, newCity]);
 
   const sortedLinkableProjects = useMemo(() => {
-    const uid = currentProfile.universal_id;
-    return [...projects].sort((a, b) => {
-      const aMine = a.owner_uid === uid || a.members.includes(uid) ? 0 : 1;
-      const bMine = b.owner_uid === uid || b.members.includes(uid) ? 0 : 1;
-      return aMine - bMine || a.name.localeCompare(b.name);
-    });
-  }, [projects, currentProfile.universal_id]);
+    return projects
+      .filter((p) => {
+        if (isAdmin) return true;
+        const ent = p.entity_id ? entities.find((e) => e.id === p.entity_id) : undefined;
+        return isControllerOfProjectOrEntity(currentProfile, p, ent);
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [projects, entities, currentProfile, isAdmin]);
 
   const profileByUid = useMemo(() => {
     const map = new Map<string, AliradaProfile>();
@@ -338,6 +347,10 @@ export const MarketplaceView: React.FC = () => {
         payment_model: newPaymentModel,
         end_date: newEndDate || undefined,
         linked_project_id: newLinkedProjectId || undefined,
+        linked_entity_id:
+          (newLinkedProjectId
+            ? projects.find((p) => p.id === newLinkedProjectId)?.entity_id
+            : undefined) || undefined,
         availability_status: 'Active',
       });
       if (ok) {
@@ -687,11 +700,22 @@ export const MarketplaceView: React.FC = () => {
               const demand = computeListingDemandCount(item.id, orders);
               const effectiveAvailability = getEffectiveListingAvailability(item);
               const isDeactivated = effectiveAvailability === 'Deactivated';
-              const isOwn = item.owner_uid === currentProfile.universal_id;
+              const isOwn = matchesProfileAccount(currentProfile, item.owner_auth_uid, item.owner_uid);
               const videoEmbed = getEmbeddableVideoUrl(item.video_url);
               const linkedProject = item.linked_project_id
                 ? projects.find((p) => p.id === item.linked_project_id)
                 : undefined;
+              const linkedEntity =
+                (item.linked_entity_id
+                  ? entities.find((e) => e.id === item.linked_entity_id)
+                  : undefined) ||
+                (linkedProject?.entity_id
+                  ? entities.find((e) => e.id === linkedProject.entity_id)
+                  : undefined);
+              const isControllerBlocked = Boolean(
+                (linkedProject || linkedEntity) &&
+                  isControllerOfProjectOrEntity(currentProfile, linkedProject, linkedEntity)
+              );
 
               return (
                 <article
@@ -772,11 +796,21 @@ export const MarketplaceView: React.FC = () => {
                           </span>
                         </p>
                       )}
-                      {linkedProject && (
-                        <p className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] inline-flex items-center gap-1">
-                          <Link2 className="w-3 h-3" />
-                          Investment Project: {linkedProject.name} ({linkedProject.project_code})
-                        </p>
+                      {(linkedProject || linkedEntity) && (
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {linkedProject && (
+                            <span className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] inline-flex items-center gap-1">
+                              <Link2 className="w-3 h-3" />
+                              Project: {linkedProject.name} ({linkedProject.project_code})
+                            </span>
+                          )}
+                          {linkedEntity && (
+                            <span className="px-1.5 py-0.5 rounded bg-stone-100 dark:bg-stone-800 text-[10px] text-stone-700 dark:text-stone-300 inline-flex items-center gap-1">
+                              <Building2 className="w-2.5 h-2.5 text-[#B88B1E] dark:text-[#D4AF37]" />
+                              {linkedEntity.name} ({linkedEntity.entity_type} · {linkedEntity.verification_status})
+                            </span>
+                          )}
+                        </div>
                       )}
                       <p className="text-xs text-stone-600 dark:text-stone-300 line-clamp-3 leading-relaxed">
                         {item.description}
@@ -1021,7 +1055,7 @@ export const MarketplaceView: React.FC = () => {
                       )}
                       <button
                         type="button"
-                        disabled={isOwn || isDeactivated}
+                        disabled={isOwn || isControllerBlocked || isDeactivated}
                         onClick={() => {
                           if (!isLiveFirestore) {
                             setAuthModalOpen(true);
@@ -1034,9 +1068,11 @@ export const MarketplaceView: React.FC = () => {
                           setOrderModalListing(item);
                         }}
                         title={
-                          isDeactivated
-                            ? 'Listing is deactivated for new buyers'
-                            : undefined
+                          isControllerBlocked && !isOwn
+                            ? 'Entity/Project controllers cannot self-order their Entity listings'
+                            : isDeactivated
+                              ? 'Listing is deactivated for new buyers'
+                              : undefined
                         }
                         className={`px-3.5 py-1.5 text-xs font-semibold rounded-lg disabled:opacity-40 whitespace-nowrap ${
                           isDeactivated
@@ -1044,7 +1080,13 @@ export const MarketplaceView: React.FC = () => {
                             : 'bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 hover:opacity-90'
                         }`}
                       >
-                        {isOwn ? 'Your Listing' : isDeactivated ? 'Deactivated' : 'Order'}
+                        {isOwn
+                          ? 'Your Listing'
+                          : isControllerBlocked
+                            ? 'Controller Blocked'
+                            : isDeactivated
+                              ? 'Deactivated'
+                              : 'Order'}
                       </button>
                     </div>
                   </div>
@@ -1499,78 +1541,108 @@ export const MarketplaceView: React.FC = () => {
               </p>
               {orderModalListing.end_date && <p>End Date: {orderModalListing.end_date}</p>}
             </div>
-            <form onSubmit={handleOrderSubmit} className="space-y-3 text-xs">
-              <div>
-                <label className="block font-medium mb-1">Quantity</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={orderQty}
-                  onChange={(e) => setOrderQty(Number(e.target.value))}
-                  className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                />
-              </div>
-              <div>
-                <label className="block font-medium mb-1">Delivery Google Map Link (Optional)</label>
-                <input
-                  type="url"
-                  value={orderMap}
-                  onChange={(e) => setOrderMap(e.target.value)}
-                  placeholder="https://maps.google.com/?q=..."
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                />
-              </div>
-              <div>
-                <label className="block font-medium mb-1">Order Notes</label>
-                <textarea
-                  rows={2}
-                  value={orderNotes}
-                  onChange={(e) => setOrderNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
-                />
-              </div>
-              {orderModalListing.payment_model !== 'One-Time' && (
-                <div className="p-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] space-y-1 text-[11px]">
-                  <p className="font-semibold text-stone-800 dark:text-stone-200">
-                    Obligation Boundary ({myObligationBoundary.dailyMaxHours}h/day × H
-                    {myObligationBoundary.dailyMaxHardship} = {myObligationBoundary.cycleCapKaram} KRM/cycle)
-                  </p>
-                  <p className="font-mono-tabular text-stone-500">
-                    Active Recurring: {myObligationBoundary.activeRecurringKaram} KRM · Remaining:{' '}
-                    {myObligationBoundary.remainingRecurringKaram} KRM
-                  </p>
-                  {orderModalListing.price_points * orderQty >
-                    myObligationBoundary.remainingRecurringKaram && (
-                    <p className="text-rose-700 dark:text-rose-400 font-medium">
-                      Exceeds your remaining recurring obligation boundary. Only One-Time payment listings are allowed above {myObligationBoundary.cycleCapKaram} KRM.
-                    </p>
+            {(() => {
+              const linkedPrj = orderModalListing.linked_project_id
+                ? projects.find((p) => p.id === orderModalListing.linked_project_id)
+                : undefined;
+              const linkedEnt = orderModalListing.linked_entity_id
+                ? entities.find((e) => e.id === orderModalListing.linked_entity_id)
+                : linkedPrj?.entity_id
+                  ? entities.find((e) => e.id === linkedPrj.entity_id)
+                  : undefined;
+              const isControllerBlocked =
+                matchesProfileAccount(
+                  currentProfile,
+                  orderModalListing.owner_auth_uid,
+                  orderModalListing.owner_uid
+                ) ||
+                isControllerOfProjectOrEntity(currentProfile, linkedPrj, linkedEnt);
+
+              return (
+                <form onSubmit={handleOrderSubmit} className="space-y-3 text-xs">
+                  {isControllerBlocked && (
+                    <div className="p-2.5 rounded-lg border border-rose-400/50 bg-rose-50/70 dark:bg-rose-950/20 text-rose-700 dark:text-rose-300 text-[11px] font-medium">
+                      Anti-Self-Dealing Rule: An Entity cannot issue rewards, salaries, service points, or payments to its CEO, Owner, Founder, or controlling UID unless they result from a verified transaction involving another UID through one of the Entity&apos;s listings.
+                    </div>
                   )}
-                </div>
-              )}
-              <div className="flex items-center justify-between pt-2 border-t border-stone-200 dark:border-stone-800">
-                <div>
-                  <span className="text-sm font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37] block">
-                    Total: {(orderModalListing.price_points * orderQty).toFixed(2)} KRM
-                  </span>
-                  <span className="text-[11px] font-mono-tabular text-stone-500">
-                    ${karamToUsd(orderModalListing.price_points * orderQty, systemConfig).toFixed(2)} USD Anchor
-                  </span>
-                </div>
-                <button
-                  type="submit"
-                  disabled={
-                    submittingOrder ||
-                    (orderModalListing.payment_model !== 'One-Time' &&
-                      orderModalListing.price_points * orderQty >
-                        myObligationBoundary.remainingRecurringKaram)
-                  }
-                  className="px-4 py-2 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-50"
-                >
-                  {submittingOrder ? 'Processing...' : 'Confirm & Pay Karam'}
-                </button>
-              </div>
-            </form>
+                  <div>
+                    <label className="block font-medium mb-1">Quantity</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      value={orderQty}
+                      onChange={(e) => setOrderQty(Number(e.target.value))}
+                      className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Delivery Google Map Link (Optional)</label>
+                    <input
+                      type="url"
+                      value={orderMap}
+                      onChange={(e) => setOrderMap(e.target.value)}
+                      placeholder="https://maps.google.com/?q=..."
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Order Notes</label>
+                    <textarea
+                      rows={2}
+                      value={orderNotes}
+                      onChange={(e) => setOrderNotes(e.target.value)}
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                    />
+                  </div>
+                  {orderModalListing.payment_model !== 'One-Time' && (
+                    <div className="p-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] space-y-1 text-[11px]">
+                      <p className="font-semibold text-stone-800 dark:text-stone-200">
+                        Obligation Boundary ({myObligationBoundary.dailyMaxHours}h/day × H
+                        {myObligationBoundary.dailyMaxHardship} = {myObligationBoundary.cycleCapKaram} KRM/cycle)
+                      </p>
+                      <p className="font-mono-tabular text-stone-500">
+                        Active Recurring: {myObligationBoundary.activeRecurringKaram} KRM · Remaining:{' '}
+                        {myObligationBoundary.remainingRecurringKaram} KRM
+                      </p>
+                      {orderModalListing.price_points * orderQty >
+                        myObligationBoundary.remainingRecurringKaram && (
+                        <p className="text-rose-700 dark:text-rose-400 font-medium">
+                          Exceeds your remaining recurring obligation boundary. Only One-Time payment listings are allowed above {myObligationBoundary.cycleCapKaram} KRM.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between pt-2 border-t border-stone-200 dark:border-stone-800">
+                    <div>
+                      <span className="text-sm font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37] block">
+                        Total: {(orderModalListing.price_points * orderQty).toFixed(2)} KRM
+                      </span>
+                      <span className="text-[11px] font-mono-tabular text-stone-500">
+                        ${karamToUsd(orderModalListing.price_points * orderQty, systemConfig).toFixed(2)} USD Anchor
+                      </span>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={
+                        isControllerBlocked ||
+                        submittingOrder ||
+                        (orderModalListing.payment_model !== 'One-Time' &&
+                          orderModalListing.price_points * orderQty >
+                            myObligationBoundary.remainingRecurringKaram)
+                      }
+                      className="px-4 py-2 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-50"
+                    >
+                      {isControllerBlocked
+                        ? 'Controller Blocked'
+                        : submittingOrder
+                          ? 'Processing...'
+                          : 'Confirm & Pay Karam'}
+                    </button>
+                  </div>
+                </form>
+              );
+            })()}
           </div>
         </div>
       )}

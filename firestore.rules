@@ -64,12 +64,13 @@ service cloud.firestore {
           'penalty_score', 'carried_balance', 'absent_period_days', 'last_active_at',
           'video_verified_at', 'video_verified_by_uid', 'video_call_room_url',
           'contact_visibility', 'messaging_visibility',
+          'charity_requested', 'charity_evidence_link', 'charity_reason', 'charity_requested_at',
           'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         isNonEmptyStr(data.universal_id, 32) && data.universal_id.matches('^UID-[0-9]+$') &&
         isNonEmptyStr(data.full_name, 120) &&
-        data.entity_type in ['Individual', 'Family', 'Organization', 'Governmental', 'Charity / Vulnerable Entity'] &&
+        data.entity_type == 'Individual' &&
         isOptStr(data.country, 80) &&
         isOptStr(data.city, 80) &&
         isNonEmptyStr(data.profile_image_url, 45000) &&
@@ -84,8 +85,101 @@ service cloud.firestore {
         (!('video_call_room_url' in data) || isOptStr(data.video_call_room_url, 512)) &&
         (!('contact_visibility' in data) || data.contact_visibility in ['hidden', 'public', 'recognizers']) &&
         (!('messaging_visibility' in data) || data.messaging_visibility in ['hidden', 'public', 'recognizers']) &&
+        (!('charity_requested' in data) || data.charity_requested is bool) &&
+        (!('charity_evidence_link' in data) || isOptStr(data.charity_evidence_link, 512)) &&
+        (!('charity_reason' in data) || isOptStr(data.charity_reason, 1000)) &&
+        (!('charity_requested_at' in data) || isOptStr(data.charity_requested_at, 64)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidCooperativeEntity(data) {
+      return data.keys().hasAll([
+          'entity_code', 'entity_type', 'name', 'mission_summary', 'country', 'city',
+          'evidence_link', 'creator_uid', 'creator_auth_uid', 'founder_uid', 'founder_auth_uid',
+          'ceo_uid', 'ceo_auth_uid', 'controlling_uids', 'controlling_auth_uids',
+          'members', 'delegates', 'ceo_votes', 'absent_period_days', 'last_ceo_active_at',
+          'verification_status', 'obligation_status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'entity_code', 'entity_type', 'name', 'registration_number', 'mission_summary',
+          'country', 'city', 'district', 'location', 'google_map_link', 'contact_info',
+          'evidence_link', 'additional_evidence_links',
+          'creator_uid', 'creator_auth_uid', 'founder_uid', 'founder_auth_uid',
+          'ceo_uid', 'ceo_auth_uid', 'controlling_uids', 'controlling_auth_uids',
+          'members', 'delegates', 'ceo_votes', 'absent_period_days', 'last_ceo_active_at',
+          'successor_uid', 'successor_auth_uid', 'successor_email',
+          'verification_status', 'video_call_room_url', 'video_verified_at',
+          'video_verified_by_uid', 'verification_note', 'obligation_status',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyStr(data.entity_code, 40) &&
+        data.entity_type in ['Family', 'Organization', 'Governmental'] &&
+        isNonEmptyStr(data.name, 160) &&
+        (!('registration_number' in data) || isOptStr(data.registration_number, 80)) &&
+        isNonEmptyStr(data.mission_summary, 2000) &&
+        isOptStr(data.country, 80) &&
+        isOptStr(data.city, 80) &&
+        (!('district' in data) || isOptStr(data.district, 100)) &&
+        (!('location' in data) || isOptStr(data.location, 160)) &&
+        (!('google_map_link' in data) || isOptStr(data.google_map_link, 512)) &&
+        (!('contact_info' in data) || isOptStr(data.contact_info, 200)) &&
+        isNonEmptyStr(data.evidence_link, 512) && data.evidence_link.matches('^https?://.*') &&
+        (!('additional_evidence_links' in data) || (data.additional_evidence_links is list && data.additional_evidence_links.size() <= 10)) &&
+        isNonEmptyStr(data.creator_uid, 32) &&
+        isValidId(data.creator_auth_uid) &&
+        isNonEmptyStr(data.founder_uid, 32) &&
+        isValidId(data.founder_auth_uid) &&
+        isNonEmptyStr(data.ceo_uid, 32) &&
+        isValidId(data.ceo_auth_uid) &&
+        data.controlling_uids is list && data.controlling_uids.size() >= 1 && data.controlling_uids.size() <= 25 &&
+        data.controlling_auth_uids is list && data.controlling_auth_uids.size() >= 1 && data.controlling_auth_uids.size() <= 25 &&
+        data.members is list && data.members.size() <= 50 &&
+        data.delegates is list && data.delegates.size() <= 25 &&
+        data.ceo_votes is list && data.ceo_votes.size() <= 100 &&
+        data.absent_period_days is int && data.absent_period_days >= 30 && data.absent_period_days <= 3650 &&
+        isNonEmptyStr(data.last_ceo_active_at, 64) &&
+        (!('successor_uid' in data) || isOptStr(data.successor_uid, 32)) &&
+        (!('successor_auth_uid' in data) || isOptStr(data.successor_auth_uid, 128)) &&
+        (!('successor_email' in data) || isOptStr(data.successor_email, 180)) &&
+        data.verification_status in ['Pending Verification', 'Verified', 'Flagged'] &&
+        (!('video_call_room_url' in data) || isOptStr(data.video_call_room_url, 512)) &&
+        (!('video_verified_at' in data) || isOptStr(data.video_verified_at, 64)) &&
+        (!('video_verified_by_uid' in data) || isOptStr(data.video_verified_by_uid, 32)) &&
+        (!('verification_note' in data) || isOptStr(data.verification_note, 500)) &&
+        data.obligation_status in ['None', 'HasObligations'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isControllerOfEntity(entityId) {
+      return isValidId(entityId) &&
+        exists(/databases/$(database)/documents/entities/$(entityId)) && (
+          get(/databases/$(database)/documents/entities/$(entityId)).data.ceo_auth_uid == request.auth.uid ||
+          get(/databases/$(database)/documents/entities/$(entityId)).data.founder_auth_uid == request.auth.uid ||
+          get(/databases/$(database)/documents/entities/$(entityId)).data.creator_auth_uid == request.auth.uid ||
+          request.auth.uid in get(/databases/$(database)/documents/entities/$(entityId)).data.controlling_auth_uids
+        );
+    }
+
+    function isControllerOfProject(projId) {
+      return isValidId(projId) &&
+        exists(/databases/$(database)/documents/projects/$(projId)) && (
+          get(/databases/$(database)/documents/projects/$(projId)).data.owner_auth_uid == request.auth.uid ||
+          get(/databases/$(database)/documents/projects/$(projId)).data.get('founder_auth_uid', '') == request.auth.uid ||
+          get(/databases/$(database)/documents/projects/$(projId)).data.get('elected_ceo_auth_uid', '') == request.auth.uid ||
+          request.auth.uid in get(/databases/$(database)/documents/projects/$(projId)).data.get('controlling_auth_uids', []) ||
+          isControllerOfEntity(get(/databases/$(database)/documents/projects/$(projId)).data.get('entity_id', ''))
+        );
+    }
+
+    function isSelfDealingListingOrder(listingId) {
+      return isValidId(listingId) &&
+        exists(/databases/$(database)/documents/listings/$(listingId)) && (
+          get(/databases/$(database)/documents/listings/$(listingId)).data.owner_auth_uid == request.auth.uid ||
+          isControllerOfEntity(get(/databases/$(database)/documents/listings/$(listingId)).data.get('linked_entity_id', '')) ||
+          isControllerOfProject(get(/databases/$(database)/documents/listings/$(listingId)).data.get('linked_project_id', ''))
+        );
     }
 
     function isValidProfilePicture(data) {
@@ -115,7 +209,9 @@ service cloud.firestore {
           'uid', 'email', 'contact_info', 'contact_visibility', 'messaging_visibility',
           'registration_evidence', 'evidence_approved',
           'security_question', 'security_answer_hash', 'block_reason', 'freeze_until',
-          'successor_email', 'legacy_beneficiaries', 'charity_grant_config', 'createdAt', 'updatedAt'
+          'successor_email', 'legacy_beneficiaries',
+          'charity_requested', 'charity_evidence_link', 'charity_reason', 'charity_requested_at',
+          'charity_grant_config', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(data.uid) &&
         isNonEmptyStr(data.email, 180) &&
@@ -130,6 +226,10 @@ service cloud.firestore {
         (!('freeze_until' in data) || isOptStr(data.freeze_until, 64)) &&
         (!('successor_email' in data) || isOptStr(data.successor_email, 180)) &&
         (!('legacy_beneficiaries' in data) || (data.legacy_beneficiaries is list && data.legacy_beneficiaries.size() <= 20)) &&
+        (!('charity_requested' in data) || data.charity_requested is bool) &&
+        (!('charity_evidence_link' in data) || isOptStr(data.charity_evidence_link, 512)) &&
+        (!('charity_reason' in data) || isOptStr(data.charity_reason, 1000)) &&
+        (!('charity_requested_at' in data) || isOptStr(data.charity_requested_at, 64)) &&
         (!('charity_grant_config' in data) || data.charity_grant_config is map) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -273,7 +373,7 @@ service cloud.firestore {
           'category', 'description', 'delivery_method', 'country', 'city', 'location', 'google_map_link',
           'contact_info', 'image_urls', 'video_url', 'evidence_link', 'price_points',
           'payment_model', 'end_date', 'investment_goal_points', 'budget_doc_url',
-          'presentation_url', 'linked_project_id', 'entity_type', 'availability_status',
+          'presentation_url', 'linked_project_id', 'linked_entity_id', 'entity_type', 'availability_status',
           'is_deactivated', 'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyStr(data.listing_code, 40) &&
@@ -299,6 +399,7 @@ service cloud.firestore {
         (!('budget_doc_url' in data) || isOptStr(data.budget_doc_url, 512)) &&
         (!('presentation_url' in data) || isOptStr(data.presentation_url, 512)) &&
         (!('linked_project_id' in data) || isOptStr(data.linked_project_id, 128)) &&
+        (!('linked_entity_id' in data) || isOptStr(data.linked_entity_id, 128)) &&
         (!('entity_type' in data) || isOptStr(data.entity_type, 64)) &&
         (!('availability_status' in data) || data.availability_status in ['Funding', 'Active', 'Deactivated']) &&
         (!('is_deactivated' in data) || data.is_deactivated is bool) &&
@@ -313,7 +414,9 @@ service cloud.firestore {
           'description', 'visibility', 'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'project_code', 'owner_uid', 'owner_auth_uid', 'elected_ceo_uid', 'name',
+          'project_code', 'entity_id', 'entity_code', 'owner_uid', 'owner_auth_uid',
+          'founder_uid', 'founder_auth_uid', 'elected_ceo_uid', 'elected_ceo_auth_uid',
+          'controlling_uids', 'controlling_auth_uids', 'name',
           'category', 'project_type', 'description', 'visibility',
           'district', 'city', 'country', 'location', 'google_map_link',
           'contact_info', 'image_urls', 'video_url', 'evidence_link', 'entity_type',
@@ -321,9 +424,16 @@ service cloud.firestore {
           'delegates', 'members', 'join_requests', 'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyStr(data.project_code, 40) &&
+        (!('entity_id' in data) || isOptStr(data.entity_id, 128)) &&
+        (!('entity_code' in data) || isOptStr(data.entity_code, 40)) &&
         isNonEmptyStr(data.owner_uid, 32) &&
         isValidId(data.owner_auth_uid) &&
+        (!('founder_uid' in data) || isOptStr(data.founder_uid, 32)) &&
+        (!('founder_auth_uid' in data) || isOptStr(data.founder_auth_uid, 128)) &&
         (!('elected_ceo_uid' in data) || isOptStr(data.elected_ceo_uid, 32)) &&
+        (!('elected_ceo_auth_uid' in data) || isOptStr(data.elected_ceo_auth_uid, 128)) &&
+        (!('controlling_uids' in data) || (data.controlling_uids is list && data.controlling_uids.size() <= 30)) &&
+        (!('controlling_auth_uids' in data) || (data.controlling_auth_uids is list && data.controlling_auth_uids.size() <= 30)) &&
         isNonEmptyStr(data.name, 160) &&
         isNonEmptyStr(data.category, 100) &&
         (!('project_type' in data) || isOptStr(data.project_type, 100)) &&
@@ -856,14 +966,63 @@ service cloud.firestore {
           isAdmin() ||
           (isOwner(uid) &&
             incoming().universal_id == existing().universal_id &&
+            incoming().entity_type == 'Individual' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'full_name', 'entity_type', 'country', 'city', 'profile_image_url',
               'image_verified_status', 'absent_period_days', 'last_active_at',
-              'contact_visibility', 'messaging_visibility', 'updatedAt'
+              'contact_visibility', 'messaging_visibility',
+              'charity_requested', 'charity_evidence_link', 'charity_reason', 'charity_requested_at',
+              'updatedAt'
             ]) &&
             (incoming().image_verified_status == existing().image_verified_status || incoming().image_verified_status == 'Pending'))
         );
       allow delete: if isAdmin() && isValidId(uid);
+    }
+
+    match /entities/{entityId} {
+      allow get: if isVerifiedSignedIn() && isValidId(entityId);
+      allow list: if isVerifiedSignedIn() && resource.data.entity_type in ['Family', 'Organization', 'Governmental'];
+      allow create: if isVerifiedSignedIn() && isValidId(entityId) && isValidCooperativeEntity(incoming()) &&
+        incoming().creator_auth_uid == request.auth.uid &&
+        incoming().founder_auth_uid == request.auth.uid &&
+        incoming().ceo_auth_uid == request.auth.uid &&
+        request.auth.uid in incoming().controlling_auth_uids &&
+        incoming().verification_status == 'Pending Verification' &&
+        incoming().obligation_status == 'None' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedSignedIn() && isValidId(entityId) && isValidCooperativeEntity(incoming()) &&
+        incoming().entity_code == existing().entity_code &&
+        incoming().creator_auth_uid == existing().creator_auth_uid &&
+        incoming().founder_auth_uid == existing().founder_auth_uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          ((existing().creator_auth_uid == request.auth.uid ||
+            existing().founder_auth_uid == request.auth.uid ||
+            existing().ceo_auth_uid == request.auth.uid ||
+            request.auth.uid in existing().controlling_auth_uids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'entity_type', 'registration_number', 'mission_summary',
+              'country', 'city', 'district', 'location', 'google_map_link', 'contact_info',
+              'evidence_link', 'additional_evidence_links', 'members', 'delegates',
+              'ceo_votes', 'ceo_uid', 'ceo_auth_uid',
+              'controlling_uids', 'controlling_auth_uids', 'absent_period_days',
+              'last_ceo_active_at', 'successor_uid', 'successor_auth_uid', 'successor_email',
+              'obligation_status', 'updatedAt'
+            ])) ||
+          ((existing().get('successor_auth_uid', '') == request.auth.uid ||
+            (exists(/databases/$(database)/documents/profiles/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.universal_id in existing().members)) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'ceo_votes', 'ceo_uid', 'ceo_auth_uid',
+              'controlling_uids', 'controlling_auth_uids',
+              'last_ceo_active_at', 'updatedAt'
+            ])) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['ceo_votes', 'updatedAt'])
+        );
+      allow delete: if isVerifiedSignedIn() && isValidId(entityId) &&
+        ((existing().founder_auth_uid == request.auth.uid && existing().obligation_status == 'None') || isAdmin());
     }
 
     match /profile_pictures/{picId} {
@@ -900,7 +1059,9 @@ service cloud.firestore {
           (isOwner(uid) && incoming().diff(existing()).affectedKeys().hasOnly([
             'contact_info', 'contact_visibility', 'messaging_visibility',
             'registration_evidence', 'security_question', 'security_answer_hash',
-            'successor_email', 'legacy_beneficiaries', 'updatedAt'
+            'successor_email', 'legacy_beneficiaries',
+            'charity_requested', 'charity_evidence_link', 'charity_reason', 'charity_requested_at',
+            'updatedAt'
           ]))
         );
       allow delete: if isAdmin() && isValidId(uid);
@@ -1041,6 +1202,10 @@ service cloud.firestore {
       allow create: if isVerifiedSignedIn() && isValidId(listingId) && isValidListing(incoming()) &&
         incoming().owner_auth_uid == request.auth.uid &&
         incoming().obligation_status == 'None' &&
+        (!('linked_project_id' in incoming()) ||
+          incoming().linked_project_id == '' ||
+          isAdmin() ||
+          isControllerOfProject(incoming().linked_project_id)) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isVerifiedSignedIn() && isValidId(listingId) && isValidListing(incoming()) &&
@@ -1054,7 +1219,7 @@ service cloud.firestore {
             'title', 'category', 'description', 'delivery_method', 'country', 'city', 'location', 'google_map_link',
             'contact_info', 'image_urls', 'video_url', 'evidence_link', 'price_points',
             'payment_model', 'end_date', 'investment_goal_points', 'budget_doc_url', 'presentation_url',
-            'linked_project_id', 'availability_status', 'is_deactivated', 'updatedAt'
+            'linked_project_id', 'linked_entity_id', 'availability_status', 'is_deactivated', 'updatedAt'
           ])) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['obligation_status', 'updatedAt']) && incoming().obligation_status in ['None', 'HasObligations']) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['obligation_status', 'availability_status', 'updatedAt']) && incoming().obligation_status == 'HasObligations' && incoming().availability_status == 'Active')
@@ -1067,6 +1232,10 @@ service cloud.firestore {
       allow list: if isVerifiedSignedIn() && (resource.data.visibility == 'Public' || resource.data.owner_auth_uid == request.auth.uid || isAdmin());
       allow create: if isVerifiedSignedIn() && isValidId(projectId) && isValidProject(incoming()) &&
         incoming().owner_auth_uid == request.auth.uid &&
+        'entity_id' in incoming() &&
+        isValidId(incoming().entity_id) &&
+        incoming().entity_type in ['Family', 'Organization', 'Governmental'] &&
+        (isAdmin() || isControllerOfEntity(incoming().entity_id)) &&
         incoming().obligation_status == 'None' &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
@@ -1075,12 +1244,14 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          (existing().owner_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+          ((existing().owner_auth_uid == request.auth.uid || isControllerOfEntity(existing().get('entity_id', ''))) && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'category', 'project_type', 'description', 'visibility',
             'district', 'city', 'country', 'location', 'google_map_link',
             'contact_info', 'image_urls', 'video_url', 'evidence_link', 'delegates',
-            'members', 'join_requests', 'elected_ceo_uid', 'investment_goal_points',
-            'budget_doc_url', 'presentation_url', 'investment_status', 'obligation_status', 'updatedAt'
+            'controlling_uids', 'controlling_auth_uids',
+            'members', 'join_requests', 'elected_ceo_uid', 'elected_ceo_auth_uid',
+            'investment_goal_points', 'budget_doc_url', 'presentation_url',
+            'investment_status', 'obligation_status', 'updatedAt'
           ])) ||
           (exists(/databases/$(database)/documents/profiles/$(request.auth.uid)) &&
             get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.universal_id == existing().elected_ceo_uid &&
@@ -1154,6 +1325,8 @@ service cloud.firestore {
       allow list: if isVerifiedSignedIn() && (resource.data.buyer_auth_uid == request.auth.uid || resource.data.seller_auth_uid == request.auth.uid || isAdmin());
       allow create: if isVerifiedSignedIn() && isValidId(orderId) && isValidOrder(incoming()) &&
         incoming().buyer_auth_uid == request.auth.uid &&
+        incoming().seller_auth_uid != request.auth.uid &&
+        !isSelfDealingListingOrder(incoming().listing_id) &&
         (incoming().listing_id in ['lst_1', 'lst_2', 'lst_3'] || exists(/databases/$(database)/documents/listings/$(incoming().listing_id))) &&
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
@@ -1193,6 +1366,8 @@ service cloud.firestore {
       allow list: if isVerifiedSignedIn() && resource.data.invested_points > 0;
       allow create: if isVerifiedSignedIn() && isValidId(investmentId) && isValidInvestment(incoming()) &&
         incoming().investor_auth_uid == request.auth.uid &&
+        !isControllerOfProject(incoming().listing_id) &&
+        (!('project_id' in incoming()) || incoming().project_id == '' || !isControllerOfProject(incoming().project_id)) &&
         (incoming().listing_id in ['lst_1', 'lst_2', 'lst_3', 'prj_1'] ||
           exists(/databases/$(database)/documents/listings/$(incoming().listing_id)) ||
           exists(/databases/$(database)/documents/projects/$(incoming().listing_id))) &&

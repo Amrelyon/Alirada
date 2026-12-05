@@ -31,7 +31,7 @@ export const HomeOverviewView: React.FC = () => {
     isRootAdmin,
     profiles,
     currentProfile,
-    metricsMap,
+    currentMetrics,
     poolMetrics,
     myObligationBoundary,
     serviceLogs,
@@ -56,7 +56,7 @@ export const HomeOverviewView: React.FC = () => {
   } = useAlirada();
 
   const [hideIntroVideo, setHideIntroVideo] = useState(false);
-  const metrics = metricsMap[currentProfile.universal_id];
+  const metrics = currentMetrics;
   const platformInvestment = useMemo(
     () => buildPlatformInvestmentSeries(investments, projectReports, orders, listings),
     [investments, projectReports, orders, listings]
@@ -159,6 +159,11 @@ export const HomeOverviewView: React.FC = () => {
                     {currentProfile.universal_id}
                   </button>{' '}
                   · {currentProfile.entity_type}
+                  {currentProfile.charity_grant_config?.enabled
+                    ? ' · Charity Aid Active'
+                    : currentProfile.charity_requested
+                      ? ' · Charity Requested'
+                      : ''}
                 </>
               ) : (
                 'Guest Preview'

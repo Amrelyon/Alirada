@@ -16,7 +16,7 @@ export const ServiceLedgerView: React.FC = () => {
     firebaseUser,
     currentProfile,
     profiles,
-    metricsMap,
+    currentMetrics,
     serviceLogs,
     deductionLogs,
     systemConfig,
@@ -163,7 +163,7 @@ export const ServiceLedgerView: React.FC = () => {
     [firebaseUser, serviceLogs, currentProfile.universal_id]
   );
 
-  const myMetrics = metricsMap[currentProfile.universal_id];
+  const myMetrics = currentMetrics;
 
   return (
     <div className="space-y-6">
@@ -308,7 +308,7 @@ export const ServiceLedgerView: React.FC = () => {
                   ) : (
                     otherProfiles.map((p) => (
                       <option key={p.universal_id} value={p.universal_id}>
-                        {p.universal_id} — {p.full_name} ({p.entity_type})
+                        {p.universal_id} — {p.full_name} ({p.charity_grant_config?.enabled ? 'Charity Aid' : p.entity_type})
                       </option>
                     ))
                   )}

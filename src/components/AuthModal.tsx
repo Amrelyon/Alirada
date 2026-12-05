@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
-import { X, KeyRound, Mail, ShieldCheck } from 'lucide-react';
+import { X, KeyRound, Mail, ShieldCheck, UserCheck } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
-import { EntityType } from '../types/alirada';
 import { LiveCameraCapture } from './LiveCameraCapture';
 
 export const AuthModal: React.FC = () => {
@@ -19,7 +18,6 @@ export const AuthModal: React.FC = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
-  const [entityType, setEntityType] = useState<EntityType>('Individual');
   const [avatarUrl, setAvatarUrl] = useState('/src/assets/images/avatar_member_portrait_1795619024258.jpg');
   const [securityQuestion, setSecurityQuestion] = useState('What city was your cooperative unit founded in?');
   const [securityAnswer, setSecurityAnswer] = useState('');
@@ -36,7 +34,7 @@ export const AuthModal: React.FC = () => {
         email,
         password,
         fullName,
-        entityType,
+        'Individual',
         avatarUrl,
         securityQuestion,
         securityAnswer
@@ -149,35 +147,24 @@ export const AuthModal: React.FC = () => {
 
           {mode === 'register' && (
             <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
-                    Full Name / Entity Name
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={fullName}
-                    onChange={(e) => setFullName(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
-                    Entity Type
-                  </label>
-                  <select
-                    value={entityType}
-                    onChange={(e) => setEntityType(e.target.value as EntityType)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
-                  >
-                    <option value="Individual">Individual</option>
-                    <option value="Family">Family</option>
-                    <option value="Organization">Organization</option>
-                    <option value="Governmental">Governmental</option>
-                    <option value="Charity / Vulnerable Entity">Charity / Vulnerable Entity</option>
-                  </select>
-                </div>
+              <div>
+                <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                  Full Legal Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={fullName}
+                  onChange={(e) => setFullName(e.target.value)}
+                  placeholder="Your personal name"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
+                />
+              </div>
+              <div className="p-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] text-[11px] text-stone-600 dark:text-stone-300 flex items-start gap-2">
+                <UserCheck className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37] shrink-0 mt-0.5" />
+                <span>
+                  Every UID registers strictly as an <strong>Individual</strong>. Once signed in, you can register separate <strong>Family, Organization, or Governmental</strong> Entities in Governance to launch Projects, or toggle Charity Support in your profile with evidence.
+                </span>
               </div>
               <div>
                 <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
