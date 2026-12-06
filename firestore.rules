@@ -152,6 +152,15 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isCeoOrOwnerOfEntity(entityId) {
+      return isValidId(entityId) &&
+        exists(/databases/$(database)/documents/entities/$(entityId)) && (
+          get(/databases/$(database)/documents/entities/$(entityId)).data.ceo_auth_uid == request.auth.uid ||
+          get(/databases/$(database)/documents/entities/$(entityId)).data.founder_auth_uid == request.auth.uid ||
+          get(/databases/$(database)/documents/entities/$(entityId)).data.creator_auth_uid == request.auth.uid
+        );
+    }
+
     function isControllerOfEntity(entityId) {
       return isValidId(entityId) &&
         exists(/databases/$(database)/documents/entities/$(entityId)) && (
@@ -1000,8 +1009,7 @@ service cloud.firestore {
           isAdmin() ||
           ((existing().creator_auth_uid == request.auth.uid ||
             existing().founder_auth_uid == request.auth.uid ||
-            existing().ceo_auth_uid == request.auth.uid ||
-            request.auth.uid in existing().controlling_auth_uids) &&
+            existing().ceo_auth_uid == request.auth.uid) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'entity_type', 'registration_number', 'mission_summary',
               'country', 'city', 'district', 'location', 'google_map_link', 'contact_info',
@@ -1009,6 +1017,11 @@ service cloud.firestore {
               'ceo_votes', 'ceo_uid', 'ceo_auth_uid',
               'controlling_uids', 'controlling_auth_uids', 'absent_period_days',
               'last_ceo_active_at', 'successor_uid', 'successor_auth_uid', 'successor_email',
+              'obligation_status', 'updatedAt'
+            ])) ||
+          ((request.auth.uid in existing().controlling_auth_uids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'members', 'delegates', 'controlling_uids', 'controlling_auth_uids',
               'obligation_status', 'updatedAt'
             ])) ||
           ((existing().get('successor_auth_uid', '') == request.auth.uid ||
@@ -1240,23 +1253,41 @@ service cloud.firestore {
         incoming().createdAt == request.time &&
         incoming().updatedAt == request.time;
       allow update: if isVerifiedSignedIn() && isValidId(projectId) && isValidProject(incoming()) &&
+        incoming().project_code == existing().project_code &&
+        incoming().owner_uid == existing().owner_uid &&
         incoming().owner_auth_uid == existing().owner_auth_uid &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          ((existing().owner_auth_uid == request.auth.uid || isControllerOfEntity(existing().get('entity_id', ''))) && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'category', 'project_type', 'description', 'visibility',
-            'district', 'city', 'country', 'location', 'google_map_link',
-            'contact_info', 'image_urls', 'video_url', 'evidence_link', 'delegates',
-            'controlling_uids', 'controlling_auth_uids',
-            'members', 'join_requests', 'elected_ceo_uid', 'elected_ceo_auth_uid',
-            'investment_goal_points', 'budget_doc_url', 'presentation_url',
-            'investment_status', 'obligation_status', 'updatedAt'
-          ])) ||
-          (exists(/databases/$(database)/documents/profiles/$(request.auth.uid)) &&
-            get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.universal_id == existing().elected_ceo_uid &&
+          ((existing().owner_auth_uid == request.auth.uid ||
+            existing().get('founder_auth_uid', '') == request.auth.uid ||
+            existing().get('elected_ceo_auth_uid', '') == request.auth.uid ||
+            isCeoOrOwnerOfEntity(existing().get('entity_id', '')) ||
+            (exists(/databases/$(database)/documents/profiles/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.universal_id == existing().get('elected_ceo_uid', ''))) &&
+            (incoming().get('entity_id', '') == existing().get('entity_id', '') ||
+              (isValidId(incoming().get('entity_id', '')) &&
+                incoming().get('entity_type', '') in ['Family', 'Organization', 'Governmental'] &&
+                isCeoOrOwnerOfEntity(incoming().get('entity_id', '')))) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'investment_goal_points', 'budget_doc_url', 'presentation_url', 'investment_status', 'updatedAt'
+              'entity_id', 'entity_code', 'entity_type',
+              'founder_uid', 'founder_auth_uid',
+              'elected_ceo_uid', 'elected_ceo_auth_uid',
+              'controlling_uids', 'controlling_auth_uids',
+              'name', 'category', 'project_type', 'description', 'visibility',
+              'district', 'city', 'country', 'location', 'google_map_link',
+              'contact_info', 'image_urls', 'video_url', 'evidence_link',
+              'delegates', 'members', 'join_requests',
+              'investment_goal_points', 'budget_doc_url', 'presentation_url',
+              'investment_status', 'obligation_status', 'updatedAt'
+            ])) ||
+          ((isControllerOfEntity(existing().get('entity_id', '')) ||
+            request.auth.uid in existing().get('controlling_auth_uids', [])) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'delegates', 'controlling_uids', 'controlling_auth_uids',
+              'members', 'join_requests',
+              'investment_goal_points', 'budget_doc_url', 'presentation_url',
+              'investment_status', 'obligation_status', 'updatedAt'
             ])) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['obligation_status', 'updatedAt']) && incoming().obligation_status in ['None', 'HasObligations']) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['join_requests', 'members', 'updatedAt']))

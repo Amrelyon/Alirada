@@ -172,6 +172,44 @@ export function isControllerOfProjectOrEntity(
   return false;
 }
 
+export function isCeoOrOwnerOfProjectOrEntity(
+  actor: Pick<AliradaProfile, 'uid' | 'universal_id'> | null | undefined,
+  project?: Partial<Project> | null,
+  entity?: Partial<CooperativeEntity> | null
+): boolean {
+  if (!actor) return false;
+  const actorAuth = (actor.uid || '').trim();
+  const actorUidNorm = normUid(actor.universal_id);
+  const hasActorRealAuth = isRealLiveAuthUid(actorAuth);
+  const hasActorRealUid = !NON_PERSONAL_IDS.has(actorUidNorm);
+  if (!hasActorRealAuth && !hasActorRealUid) return false;
+
+  const checkPair = (targetAuth?: string, targetUid?: string) =>
+    isSameAccount(actorAuth, actorUidNorm, targetAuth, targetUid);
+
+  if (project) {
+    if (
+      checkPair(project.owner_auth_uid, project.owner_uid) ||
+      checkPair(project.founder_auth_uid, project.founder_uid) ||
+      checkPair(project.elected_ceo_auth_uid, project.elected_ceo_uid)
+    ) {
+      return true;
+    }
+  }
+
+  if (entity) {
+    if (
+      checkPair(entity.creator_auth_uid, entity.creator_uid) ||
+      checkPair(entity.founder_auth_uid, entity.founder_uid) ||
+      checkPair(entity.ceo_auth_uid, entity.ceo_uid)
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 function round2(value: number): number {
   return Number((Number.isFinite(value) ? value : 0).toFixed(2));
 }

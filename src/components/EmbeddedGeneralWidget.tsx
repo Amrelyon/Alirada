@@ -698,6 +698,37 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
     return [...UNIVERSAL_SERVICES_MASTER_LIST, ...custom];
   }, [systemConfig.custom_services]);
 
+  const selectedListing = useMemo(
+    () => targetListings.find((l) => l.id === selectedListingId),
+    [targetListings, selectedListingId]
+  );
+
+  const selectedProject = useMemo(
+    () => targetProjects.find((p) => p.id === selectedProjectId),
+    [targetProjects, selectedProjectId]
+  );
+
+  const isSelectedListingControllerBlocked = useMemo(() => {
+    if (!selectedListing) return false;
+    const lp = selectedListing.linked_project_id
+      ? projects.find((p) => p.id === selectedListing.linked_project_id)
+      : undefined;
+    const le =
+      (selectedListing.linked_entity_id
+        ? entities.find((e) => e.id === selectedListing.linked_entity_id)
+        : undefined) ||
+      (lp?.entity_id ? entities.find((e) => e.id === lp.entity_id) : undefined);
+    return Boolean((lp || le) && isControllerOfProjectOrEntity(currentProfile, lp, le));
+  }, [selectedListing, projects, entities, currentProfile]);
+
+  const isSelectedProjectControllerBlocked = useMemo(() => {
+    if (!selectedProject) return false;
+    const le = selectedProject.entity_id
+      ? entities.find((e) => e.id === selectedProject.entity_id)
+      : undefined;
+    return isControllerOfProjectOrEntity(currentProfile, selectedProject, le);
+  }, [selectedProject, entities, currentProfile]);
+
   if (!activeGeneralWidgetCode) return null;
 
   const notifyHost = (payload: Record<string, unknown>) => {
@@ -1013,30 +1044,6 @@ export const EmbeddedGeneralWidget: React.FC<EmbeddedGeneralWidgetProps> = ({
       setSubmitting(false);
     }
   };
-
-  const selectedListing = targetListings.find((l) => l.id === selectedListingId);
-  const selectedProject = targetProjects.find((p) => p.id === selectedProjectId);
-
-  const isSelectedListingControllerBlocked = useMemo(() => {
-    if (!selectedListing) return false;
-    const lp = selectedListing.linked_project_id
-      ? projects.find((p) => p.id === selectedListing.linked_project_id)
-      : undefined;
-    const le =
-      (selectedListing.linked_entity_id
-        ? entities.find((e) => e.id === selectedListing.linked_entity_id)
-        : undefined) ||
-      (lp?.entity_id ? entities.find((e) => e.id === lp.entity_id) : undefined);
-    return Boolean((lp || le) && isControllerOfProjectOrEntity(currentProfile, lp, le));
-  }, [selectedListing, projects, entities, currentProfile]);
-
-  const isSelectedProjectControllerBlocked = useMemo(() => {
-    if (!selectedProject) return false;
-    const le = selectedProject.entity_id
-      ? entities.find((e) => e.id === selectedProject.entity_id)
-      : undefined;
-    return isControllerOfProjectOrEntity(currentProfile, selectedProject, le);
-  }, [selectedProject, entities, currentProfile]);
 
   const handleMarketOrderSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

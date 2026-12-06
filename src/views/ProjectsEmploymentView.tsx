@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   FolderKanban,
   Link2,
+  Pencil,
   Plus,
   Receipt,
   Send,
@@ -24,7 +25,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
-import { PaymentModel, ProjectHierarchyItem, ProjectInvestmentReportLink } from '../types/alirada';
+import { PaymentModel, Project, ProjectHierarchyItem, ProjectInvestmentReportLink } from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
 import { InvestmentAnalyticsChart } from '../components/InvestmentAnalyticsChart';
 import { CommunityProjectNeedsPanel } from '../components/CommunityProjectNeedsPanel';
@@ -34,6 +35,7 @@ import {
   buildPlatformInvestmentSeries,
   buildProjectChartSeries,
   computeProjectInvestmentMetrics,
+  isCeoOrOwnerOfProjectOrEntity,
   isControllerOfProjectOrEntity,
   karamToUsd,
   resolveReceiptNumber,
@@ -56,6 +58,7 @@ export const ProjectsEmploymentView: React.FC = () => {
     projectReports,
     systemConfig,
     createProject,
+    updateProject,
     createListing,
     setActiveSection,
     joinOrRequestProject,
@@ -119,6 +122,13 @@ export const ProjectsEmploymentView: React.FC = () => {
     () => (isAdmin && myControlledEntities.length === 0 ? entities : myControlledEntities),
     [isAdmin, myControlledEntities, entities]
   );
+  const editableParentEntities = useMemo(
+    () =>
+      entities.filter(
+        (ent) => isAdmin || isCeoOrOwnerOfProjectOrEntity(currentProfile, undefined, ent)
+      ),
+    [entities, currentProfile, isAdmin]
+  );
 
   // Create Project Form
   const [pEntityId, setPEntityId] = useState(selectableEntitiesForProject[0]?.id || '');
@@ -138,6 +148,28 @@ export const ProjectsEmploymentView: React.FC = () => {
   const [pBudgetDoc, setPBudgetDoc] = useState('');
   const [pPresUrl, setPPresUrl] = useState('');
 
+  // Edit Project Modal State (CEO, Founder, Owner, or Admin only)
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [epEntityId, setEpEntityId] = useState('');
+  const [epName, setEpName] = useState('');
+  const [epCat, setEpCat] = useState(standardCategories[0] || 'Energy');
+  const [epType, setEpType] = useState('');
+  const [epDesc, setEpDesc] = useState('');
+  const [epVis, setEpVis] = useState<'Public' | 'Private'>('Public');
+  const [epDistrict, setEpDistrict] = useState('');
+  const [epCity, setEpCity] = useState('');
+  const [epCountry, setEpCountry] = useState('');
+  const [epLoc, setEpLoc] = useState('');
+  const [epMapLink, setEpMapLink] = useState('');
+  const [epContact, setEpContact] = useState('');
+  const [epVideoUrl, setEpVideoUrl] = useState('');
+  const [epEvidenceLink, setEpEvidenceLink] = useState('');
+  const [epGoal, setEpGoal] = useState(0);
+  const [epBudgetDoc, setEpBudgetDoc] = useState('');
+  const [epPresUrl, setEpPresUrl] = useState('');
+  const [epInvStatus, setEpInvStatus] = useState<'Open' | 'Deactivated' | 'Closed'>('Open');
+  const [updatingProject, setUpdatingProject] = useState(false);
+
   useEffect(() => {
     if (
       selectableEntitiesForProject.length > 0 &&
@@ -153,6 +185,11 @@ export const ProjectsEmploymentView: React.FC = () => {
     const matched = projectStandards.filter((s) => s.category === pCat);
     return matched.length > 0 ? matched : projectStandards;
   }, [projectStandards, pCat]);
+
+  const availableEditProjectTypes = useMemo(() => {
+    const matched = projectStandards.filter((s) => s.category === epCat);
+    return matched.length > 0 ? matched : projectStandards;
+  }, [projectStandards, epCat]);
 
   // Project Investment & Shareholder Report Modals
   const [investModalOpen, setInvestModalOpen] = useState(false);
@@ -340,6 +377,65 @@ export const ProjectsEmploymentView: React.FC = () => {
       isControllerOfProjectOrEntity(currentProfile, activeProject, activeParentEntity)
   );
   const isLeader = isController;
+  const isProjectCeoOrOwner = Boolean(
+    activeProject &&
+      isCeoOrOwnerOfProjectOrEntity(currentProfile, activeProject, activeParentEntity)
+  );
+
+  const openEditProjectModal = (prj: Project) => {
+    setEditingProject(prj);
+    setEpEntityId(prj.entity_id || '');
+    setEpName(prj.name);
+    setEpCat(prj.category || standardCategories[0] || 'Energy');
+    setEpType(prj.project_type || '');
+    setEpDesc(prj.description);
+    setEpVis(prj.visibility);
+    setEpDistrict(prj.district || '');
+    setEpCity(prj.city || '');
+    setEpCountry(prj.country || '');
+    setEpLoc(prj.location || '');
+    setEpMapLink(prj.google_map_link || '');
+    setEpContact(prj.contact_info || '');
+    setEpVideoUrl(prj.video_url || '');
+    setEpEvidenceLink(prj.evidence_link || '');
+    setEpGoal(prj.investment_goal_points || 0);
+    setEpBudgetDoc(prj.budget_doc_url || '');
+    setEpPresUrl(prj.presentation_url || '');
+    setEpInvStatus(prj.investment_status || 'Open');
+  };
+
+  const handleSaveProjectEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingProject || updatingProject) return;
+    setUpdatingProject(true);
+    try {
+      const ok = await updateProject(editingProject.id, {
+        ...(epEntityId ? { entity_id: epEntityId } : {}),
+        name: epName,
+        category: epCat,
+        project_type: epType,
+        description: epDesc,
+        visibility: epVis,
+        district: epDistrict,
+        city: epCity,
+        country: epCountry,
+        location: epLoc,
+        google_map_link: epMapLink,
+        contact_info: epContact,
+        video_url: epVideoUrl,
+        evidence_link: epEvidenceLink,
+        investment_goal_points: Number(epGoal) || 0,
+        budget_doc_url: epBudgetDoc,
+        presentation_url: epPresUrl,
+        investment_status: epInvStatus,
+      });
+      if (ok) {
+        setEditingProject(null);
+      }
+    } finally {
+      setUpdatingProject(false);
+    }
+  };
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -772,18 +868,34 @@ export const ProjectsEmploymentView: React.FC = () => {
                     {prj.elected_ceo_uid || prj.owner_uid}
                   </button>
                 </span>
-                {!isMember && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      joinOrRequestProject(prj);
-                    }}
-                    className="text-xs font-medium text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
-                  >
-                    {prj.visibility === 'Public' ? 'Join Project' : 'Request Join'}
-                  </button>
-                )}
+                <div className="flex items-center gap-2">
+                  {(isCeoOrOwnerOfProjectOrEntity(currentProfile, prj, parentEnt) || isAdmin) && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedProjectId(prj.id);
+                        openEditProjectModal(prj);
+                      }}
+                      className="text-xs font-medium text-stone-700 dark:text-stone-200 hover:text-[#B88B1E] dark:hover:text-[#D4AF37] inline-flex items-center gap-1"
+                      title="Edit Project (CEO or Owner)"
+                    >
+                      <Pencil className="w-3 h-3" /> Edit
+                    </button>
+                  )}
+                  {!isMember && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        joinOrRequestProject(prj);
+                      }}
+                      className="text-xs font-medium text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+                    >
+                      {prj.visibility === 'Public' ? 'Join Project' : 'Request Join'}
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           );
@@ -844,6 +956,15 @@ export const ProjectsEmploymentView: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-3 flex-wrap">
+              {(isProjectCeoOrOwner || isAdmin) && (
+                <button
+                  type="button"
+                  onClick={() => openEditProjectModal(activeProject)}
+                  className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-stone-300 dark:border-stone-700 hover:border-[#B88B1E] dark:hover:border-[#D4AF37] text-stone-800 dark:text-stone-100 inline-flex items-center gap-1.5"
+                >
+                  <Pencil className="w-3.5 h-3.5" /> Edit Project
+                </button>
+              )}
               <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-[#0B0D10] rounded-lg">
                 <button
                   type="button"
@@ -2086,6 +2207,277 @@ export const ProjectsEmploymentView: React.FC = () => {
               </button>
             </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Project Modal (Project Owner, Founder, Elected CEO, Parent Entity CEO/Owner, or Admin) */}
+      {editingProject && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-stone-200 dark:border-stone-800 pb-3">
+              <div>
+                <h3 className="font-cinzel text-lg font-bold text-stone-900 dark:text-stone-100">
+                  Edit Project · {editingProject.project_code}
+                </h3>
+                <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                  Editable by Project Owner/Founder ({editingProject.owner_uid}) or Elected CEO (
+                  {editingProject.elected_ceo_uid || editingProject.owner_uid})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingProject(null)}
+                className="p-1 text-stone-500 hover:text-stone-700 dark:hover:text-stone-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveProjectEdit} className="space-y-3 text-xs">
+              {editableParentEntities.length > 0 && (
+                <div>
+                  <label className="block font-medium mb-1">Parent Cooperative Entity</label>
+                  <select
+                    value={epEntityId}
+                    onChange={(e) => setEpEntityId(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  >
+                    {epEntityId &&
+                      !editableParentEntities.some((e) => e.id === epEntityId) && (
+                        <option value={epEntityId}>
+                          {editingProject.entity_code || epEntityId} (Current Parent Entity)
+                        </option>
+                      )}
+                    {editableParentEntities.map((ent) => (
+                      <option key={ent.id} value={ent.id}>
+                        {ent.entity_code} — {ent.name} ({ent.entity_type} · CEO {ent.ceo_uid})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className="block font-medium mb-1">Project Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={epName}
+                  onChange={(e) => setEpName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Level-1 Category *</label>
+                  <select
+                    value={epCat}
+                    onChange={(e) => {
+                      const nextCat = e.target.value;
+                      setEpCat(nextCat);
+                      const firstMatch = projectStandards.find((s) => s.category === nextCat);
+                      if (firstMatch) setEpType(firstMatch.project_type);
+                    }}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  >
+                    {!standardCategories.includes(epCat) && epCat && (
+                      <option value={epCat}>{epCat}</option>
+                    )}
+                    {standardCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Level-2 Project Type</label>
+                  <select
+                    value={epType}
+                    onChange={(e) => setEpType(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  >
+                    {epType &&
+                      !availableEditProjectTypes.some((item) => item.project_type === epType) && (
+                        <option value={epType}>{epType}</option>
+                      )}
+                    {availableEditProjectTypes.map((item) => (
+                      <option key={item.id} value={item.project_type}>
+                        {item.project_type} (Min {item.min_per_district}/dist · {item.employees_per_project} emp)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block font-medium mb-1">District</label>
+                  <input
+                    type="text"
+                    value={epDistrict}
+                    onChange={(e) => setEpDistrict(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">City</label>
+                  <input
+                    type="text"
+                    value={epCity}
+                    onChange={(e) => setEpCity(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Country</label>
+                  <input
+                    type="text"
+                    value={epCountry}
+                    onChange={(e) => setEpCountry(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Visibility</label>
+                  <select
+                    value={epVis}
+                    onChange={(e) => setEpVis(e.target.value as 'Public' | 'Private')}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  >
+                    <option value="Public">Public</option>
+                    <option value="Private">Private (Request Join)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Street / Address Notes</label>
+                  <input
+                    type="text"
+                    value={epLoc}
+                    onChange={(e) => setEpLoc(e.target.value)}
+                    placeholder="Street / Address Notes"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Project Charter &amp; Description *</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={epDesc}
+                  onChange={(e) => setEpDesc(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Google Maps Link</label>
+                  <input
+                    type="url"
+                    value={epMapLink}
+                    onChange={(e) => setEpMapLink(e.target.value)}
+                    placeholder="https://maps.google.com/..."
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Contact Info</label>
+                  <input
+                    type="text"
+                    value={epContact}
+                    onChange={(e) => setEpContact(e.target.value)}
+                    placeholder="Phone, email, or desk"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Evidence Link</label>
+                  <input
+                    type="url"
+                    value={epEvidenceLink}
+                    onChange={(e) => setEpEvidenceLink(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Video Link</label>
+                  <input
+                    type="url"
+                    value={epVideoUrl}
+                    onChange={(e) => setEpVideoUrl(e.target.value)}
+                    placeholder="https://..."
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+              </div>
+              <div className="pt-2 border-t border-stone-200 dark:border-stone-800 space-y-2">
+                <p className="font-semibold text-stone-700 dark:text-stone-300">
+                  Investment Round Settings (Optional)
+                </p>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-medium mb-1">Goal (KRM, 0 = none)</label>
+                    <input
+                      type="number"
+                      min={0}
+                      value={epGoal}
+                      onChange={(e) => setEpGoal(Number(e.target.value))}
+                      className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium mb-1">Round Status</label>
+                    <select
+                      value={epInvStatus}
+                      onChange={(e) =>
+                        setEpInvStatus(e.target.value as 'Open' | 'Deactivated' | 'Closed')
+                      }
+                      className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                    >
+                      <option value="Open">Open</option>
+                      <option value="Deactivated">Deactivated</option>
+                      <option value="Closed">Closed</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <input
+                    type="url"
+                    placeholder="Budget Sheet URL (Optional)"
+                    value={epBudgetDoc}
+                    onChange={(e) => setEpBudgetDoc(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                  <input
+                    type="url"
+                    placeholder="Presentation URL (Optional)"
+                    value={epPresUrl}
+                    onChange={(e) => setEpPresUrl(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingProject(null)}
+                  className="px-4 py-2 text-xs font-medium rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={updatingProject}
+                  className="px-5 py-2 text-xs font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-50"
+                >
+                  {updatingProject ? 'Saving Changes...' : 'Save Project Changes'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

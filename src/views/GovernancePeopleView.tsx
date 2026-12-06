@@ -9,6 +9,7 @@ import {
   Lock,
   Mail,
   MessageSquare,
+  Pencil,
   Plus,
   Search,
   Send,
@@ -19,11 +20,16 @@ import {
   Users,
   Video,
   Vote,
+  X,
 } from 'lucide-react';
 import { SEED_IDS, useAlirada } from '../context/AliradaContext';
-import { getPendingRecognitionUids, isControllerOfProjectOrEntity } from '../lib/ledgerMath';
+import {
+  getPendingRecognitionUids,
+  isCeoOrOwnerOfProjectOrEntity,
+  isControllerOfProjectOrEntity,
+} from '../lib/ledgerMath';
 import { sanitizeExternalLink } from '../lib/mediaUtils';
-import { CooperativeEntityType, LegacyBeneficiary } from '../types/alirada';
+import { CooperativeEntity, CooperativeEntityType, LegacyBeneficiary } from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
 
 export const GovernancePeopleView: React.FC = () => {
@@ -51,6 +57,7 @@ export const GovernancePeopleView: React.FC = () => {
     sendDirectMessage,
     markDirectMessageRead,
     createEntity,
+    updateEntity,
     addEntityDelegate,
     removeEntityDelegate,
     voteEntityCeo,
@@ -81,6 +88,71 @@ export const GovernancePeopleView: React.FC = () => {
   const [entSuccessorUid, setEntSuccessorUid] = useState('');
   const [entSuccessorEmail, setEntSuccessorEmail] = useState('');
   const [savingEntity, setSavingEntity] = useState(false);
+
+  // Edit Cooperative Entity Modal State (CEO or Owner/Founder/Admin only)
+  const [editingEntity, setEditingEntity] = useState<CooperativeEntity | null>(null);
+  const [editEntType, setEditEntType] = useState<CooperativeEntityType>('Organization');
+  const [editEntName, setEditEntName] = useState('');
+  const [editEntRegNum, setEditEntRegNum] = useState('');
+  const [editEntMission, setEditEntMission] = useState('');
+  const [editEntCountry, setEditEntCountry] = useState('');
+  const [editEntCity, setEditEntCity] = useState('');
+  const [editEntDistrict, setEditEntDistrict] = useState('');
+  const [editEntLocation, setEditEntLocation] = useState('');
+  const [editEntEvidence, setEditEntEvidence] = useState('');
+  const [editEntMapsLink, setEditEntMapsLink] = useState('');
+  const [editEntContact, setEditEntContact] = useState('');
+  const [editEntAbsentDays, setEditEntAbsentDays] = useState(180);
+  const [editEntSuccessorUid, setEditEntSuccessorUid] = useState('');
+  const [editEntSuccessorEmail, setEditEntSuccessorEmail] = useState('');
+  const [updatingEntity, setUpdatingEntity] = useState(false);
+
+  const openEditEntityModal = (ent: CooperativeEntity) => {
+    setEditingEntity(ent);
+    setEditEntType(ent.entity_type);
+    setEditEntName(ent.name);
+    setEditEntRegNum(ent.registration_number || '');
+    setEditEntMission(ent.mission_summary);
+    setEditEntCountry(ent.country || '');
+    setEditEntCity(ent.city || '');
+    setEditEntDistrict(ent.district || '');
+    setEditEntLocation(ent.location || '');
+    setEditEntEvidence(ent.evidence_link || '');
+    setEditEntMapsLink(ent.google_map_link || '');
+    setEditEntContact(ent.contact_info || '');
+    setEditEntAbsentDays(ent.absent_period_days || 180);
+    setEditEntSuccessorUid(ent.successor_uid || '');
+    setEditEntSuccessorEmail(ent.successor_email || '');
+  };
+
+  const handleSaveEntityEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingEntity || updatingEntity) return;
+    setUpdatingEntity(true);
+    try {
+      const ok = await updateEntity(editingEntity.id, {
+        entity_type: editEntType,
+        registration_number: editEntRegNum,
+        name: editEntName,
+        mission_summary: editEntMission,
+        evidence_link: editEntEvidence,
+        country: editEntCountry,
+        city: editEntCity,
+        district: editEntDistrict,
+        location: editEntLocation,
+        google_map_link: editEntMapsLink,
+        contact_info: editEntContact,
+        absent_period_days: Number(editEntAbsentDays),
+        successor_uid: editEntSuccessorUid,
+        successor_email: editEntSuccessorEmail,
+      });
+      if (ok) {
+        setEditingEntity(null);
+      }
+    } finally {
+      setUpdatingEntity(false);
+    }
+  };
 
   // Per-Entity Delegate Add Drafts
   const [delegateDrafts, setDelegateDrafts] = useState<
@@ -649,6 +721,7 @@ export const GovernancePeopleView: React.FC = () => {
           <div className="lg:col-span-7 space-y-4">
             {entities.map((ent) => {
               const isController = isControllerOfProjectOrEntity(currentProfile, undefined, ent);
+              const isEntityCeoOrOwner = isCeoOrOwnerOfProjectOrEntity(currentProfile, undefined, ent);
               const evidenceHref = sanitizeExternalLink(ent.evidence_link);
               const roomHref = sanitizeExternalLink(ent.video_call_room_url);
               const linkedProjectsCount = projects.filter((p) => p.entity_id === ent.id).length;
@@ -700,6 +773,15 @@ export const GovernancePeopleView: React.FC = () => {
                         >
                           Evidence Charter <ExternalLink className="w-3 h-3" />
                         </a>
+                      )}
+                      {(isEntityCeoOrOwner || isAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() => openEditEntityModal(ent)}
+                          className="px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 hover:border-[#B88B1E] dark:hover:border-[#D4AF37] text-stone-800 dark:text-stone-100 inline-flex items-center gap-1 font-medium"
+                        >
+                          <Pencil className="w-3 h-3" /> Edit Entity
+                        </button>
                       )}
                       {(isController || isAdmin) && (
                         <button
@@ -1306,6 +1388,201 @@ export const GovernancePeopleView: React.FC = () => {
             Save Legacy Protocol
           </button>
         </form>
+      )}
+
+      {/* Edit Cooperative Entity Modal (CEO / Founder / Owner / Admin) */}
+      {editingEntity && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl max-w-lg w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between border-b border-stone-200 dark:border-stone-800 pb-3">
+              <div>
+                <h3 className="font-cinzel text-lg font-bold text-stone-900 dark:text-stone-100">
+                  Edit Entity · {editingEntity.entity_code}
+                </h3>
+                <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                  Editable by Entity CEO ({editingEntity.ceo_uid}) or Founder/Owner ({editingEntity.founder_uid})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingEntity(null)}
+                className="p-1 text-stone-500 hover:text-stone-700 dark:hover:text-stone-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleSaveEntityEdit} className="space-y-3 text-xs">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Entity Type *</label>
+                  <select
+                    value={editEntType}
+                    onChange={(e) => setEditEntType(e.target.value as CooperativeEntityType)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  >
+                    <option value="Family">Family</option>
+                    <option value="Organization">Organization</option>
+                    <option value="Governmental">Governmental</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Registration / Charter #</label>
+                  <input
+                    type="text"
+                    value={editEntRegNum}
+                    onChange={(e) => setEditEntRegNum(e.target.value)}
+                    placeholder="Optional registry ID"
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Official Entity Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={editEntName}
+                  onChange={(e) => setEditEntName(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Mission &amp; Recognition Summary *</label>
+                <textarea
+                  rows={3}
+                  required
+                  value={editEntMission}
+                  onChange={(e) => setEditEntMission(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Recognition Evidence Link (https://) *</label>
+                <input
+                  type="url"
+                  required
+                  value={editEntEvidence}
+                  onChange={(e) => setEditEntEvidence(e.target.value)}
+                  placeholder="https://registry.example.org/charter.pdf"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
+                <div>
+                  <label className="block font-medium mb-1">Country *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editEntCountry}
+                    onChange={(e) => setEditEntCountry(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">City *</label>
+                  <input
+                    type="text"
+                    required
+                    value={editEntCity}
+                    onChange={(e) => setEditEntCity(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">District</label>
+                  <input
+                    type="text"
+                    value={editEntDistrict}
+                    onChange={(e) => setEditEntDistrict(e.target.value)}
+                    className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Address / Location Notes</label>
+                  <input
+                    type="text"
+                    value={editEntLocation}
+                    onChange={(e) => setEditEntLocation(e.target.value)}
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Google Maps Link</label>
+                  <input
+                    type="url"
+                    value={editEntMapsLink}
+                    onChange={(e) => setEditEntMapsLink(e.target.value)}
+                    placeholder="https://maps.google.com/..."
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Absent Succession Days (30–3650)</label>
+                  <input
+                    type="number"
+                    min={30}
+                    max={3650}
+                    value={editEntAbsentDays}
+                    onChange={(e) => setEditEntAbsentDays(Number(e.target.value))}
+                    className="w-full px-3 py-2 text-xs font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Successor UID</label>
+                  <input
+                    type="text"
+                    value={editEntSuccessorUid}
+                    onChange={(e) => setEditEntSuccessorUid(e.target.value)}
+                    placeholder="UID-..."
+                    className="w-full px-3 py-2 text-xs font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium mb-1">Successor Email</label>
+                  <input
+                    type="email"
+                    value={editEntSuccessorEmail}
+                    onChange={(e) => setEditEntSuccessorEmail(e.target.value)}
+                    placeholder="successor@domain.org"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium mb-1">Entity Contact</label>
+                  <input
+                    type="text"
+                    value={editEntContact}
+                    onChange={(e) => setEditEntContact(e.target.value)}
+                    placeholder="Phone, email, or handle"
+                    className="w-full px-3 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                  />
+                </div>
+              </div>
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingEntity(null)}
+                  className="px-4 py-2 text-xs font-medium rounded-lg border border-stone-300 dark:border-stone-700 hover:bg-stone-100 dark:hover:bg-stone-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={updatingEntity}
+                  className="px-5 py-2 text-xs font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-50"
+                >
+                  {updatingEntity ? 'Saving Changes...' : 'Save Entity Changes'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
     </div>
   );

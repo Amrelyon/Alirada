@@ -98,6 +98,7 @@ import {
   generateReceiptNumber,
   getAlignedCurrencyRates,
   hasDealtWithUid,
+  isCeoOrOwnerOfProjectOrEntity,
   isControllerOfProjectOrEntity,
   isSameAccount,
   resolveReceiptNumber,
@@ -341,6 +342,29 @@ interface AliradaContextValue {
     budget_doc_url?: string;
     presentation_url?: string;
   }) => Promise<boolean>;
+  updateProject: (
+    projectId: string,
+    patch: {
+      entity_id?: string;
+      name?: string;
+      category?: string;
+      project_type?: string;
+      description?: string;
+      visibility?: 'Public' | 'Private';
+      district?: string;
+      city?: string;
+      country?: string;
+      location?: string;
+      google_map_link?: string;
+      contact_info?: string;
+      video_url?: string;
+      evidence_link?: string;
+      investment_goal_points?: number;
+      budget_doc_url?: string;
+      presentation_url?: string;
+      investment_status?: 'Open' | 'Deactivated' | 'Closed';
+    }
+  ) => Promise<boolean>;
   joinOrRequestProject: (project: Project) => Promise<boolean>;
   approveProjectMember: (projectId: string, applicantUid: string) => Promise<void>;
   addHierarchyItem: (payload: {
@@ -4438,6 +4462,229 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return true;
   };
 
+  const updateProject: AliradaContextValue['updateProject'] = async (projectId, patch) => {
+    if (!requireVerifiedAuth()) return false;
+    const prj = projects.find((p) => p.id === projectId);
+    if (!prj) return false;
+    const parentEntity = prj.entity_id ? entities.find((e) => e.id === prj.entity_id) : undefined;
+    if (!isAdmin && !isCeoOrOwnerOfProjectOrEntity(currentProfile, prj, parentEntity)) {
+      pushToast(
+        'error',
+        'Only the Project Owner, Founder, Elected CEO, Parent Entity CEO/Owner, or Admin can edit this Project.'
+      );
+      return false;
+    }
+
+    const cleanPatch: Partial<Project> = {};
+
+    if (patch.name !== undefined) {
+      const cleanName = patch.name.trim().slice(0, 160);
+      if (!cleanName) {
+        pushToast('error', 'Project name is required.');
+        return false;
+      }
+      cleanPatch.name = cleanName;
+    }
+
+    if (patch.category !== undefined) {
+      const cleanCat = patch.category.trim().slice(0, 100);
+      if (!cleanCat) {
+        pushToast('error', 'Project category is required.');
+        return false;
+      }
+      cleanPatch.category = cleanCat;
+    }
+
+    if (patch.project_type !== undefined) {
+      cleanPatch.project_type = patch.project_type.trim().slice(0, 100);
+    }
+
+    if (patch.description !== undefined) {
+      const cleanDesc = patch.description.trim().slice(0, 2000);
+      if (!cleanDesc) {
+        pushToast('error', 'Project description is required.');
+        return false;
+      }
+      cleanPatch.description = cleanDesc;
+    }
+
+    if (patch.visibility !== undefined) {
+      cleanPatch.visibility = patch.visibility;
+    }
+
+    if (patch.district !== undefined) {
+      cleanPatch.district = patch.district.trim().slice(0, 100);
+    }
+    if (patch.city !== undefined) {
+      cleanPatch.city = patch.city.trim().slice(0, 100);
+    }
+    if (patch.country !== undefined) {
+      cleanPatch.country = patch.country.trim().slice(0, 100);
+    }
+    if (patch.location !== undefined) {
+      const nextDistrict = cleanPatch.district ?? prj.district ?? '';
+      const nextCity = cleanPatch.city ?? prj.city ?? '';
+      const nextCountry = cleanPatch.country ?? prj.country ?? '';
+      cleanPatch.location =
+        patch.location.trim().slice(0, 160) ||
+        [nextDistrict, nextCity, nextCountry].filter(Boolean).join(', ').slice(0, 160);
+    } else if (
+      patch.district !== undefined ||
+      patch.city !== undefined ||
+      patch.country !== undefined
+    ) {
+      const nextDistrict = cleanPatch.district ?? prj.district ?? '';
+      const nextCity = cleanPatch.city ?? prj.city ?? '';
+      const nextCountry = cleanPatch.country ?? prj.country ?? '';
+      if (!prj.location || prj.location === [prj.district, prj.city, prj.country].filter(Boolean).join(', ')) {
+        cleanPatch.location = [nextDistrict, nextCity, nextCountry].filter(Boolean).join(', ').slice(0, 160);
+      }
+    }
+
+    if (patch.contact_info !== undefined) {
+      cleanPatch.contact_info = patch.contact_info.trim().slice(0, 200);
+    }
+
+    const validateOptUrl = (raw: string | undefined, label: string): string | null => {
+      if (raw === undefined) return null;
+      const trimmed = raw.trim();
+      if (!trimmed) return '';
+      const sanitized = sanitizeExternalLink(trimmed);
+      if (!sanitized || sanitized.length > 512) {
+        pushToast('error', `${label} must be a valid http(s):// link (max 512 chars).`);
+        return null;
+      }
+      return sanitized;
+    };
+
+    if (patch.google_map_link !== undefined) {
+      const val = validateOptUrl(patch.google_map_link, 'Google Maps link');
+      if (val === null) return false;
+      cleanPatch.google_map_link = val;
+    }
+    if (patch.video_url !== undefined) {
+      const val = validateOptUrl(patch.video_url, 'Video URL');
+      if (val === null) return false;
+      cleanPatch.video_url = val;
+    }
+    if (patch.evidence_link !== undefined) {
+      const val = validateOptUrl(patch.evidence_link, 'Evidence link');
+      if (val === null) return false;
+      cleanPatch.evidence_link = val;
+    }
+    if (patch.budget_doc_url !== undefined) {
+      const val = validateOptUrl(patch.budget_doc_url, 'Budget document URL');
+      if (val === null) return false;
+      cleanPatch.budget_doc_url = val;
+    }
+    if (patch.presentation_url !== undefined) {
+      const val = validateOptUrl(patch.presentation_url, 'Presentation URL');
+      if (val === null) return false;
+      cleanPatch.presentation_url = val;
+    }
+
+    if (patch.investment_goal_points !== undefined) {
+      cleanPatch.investment_goal_points = Math.max(0, Number(patch.investment_goal_points) || 0);
+    }
+    if (patch.investment_status !== undefined) {
+      cleanPatch.investment_status = patch.investment_status;
+    }
+
+    if (patch.entity_id !== undefined && patch.entity_id !== prj.entity_id) {
+      const targetEntity = entities.find((e) => e.id === patch.entity_id);
+      if (!targetEntity) {
+        pushToast('error', 'Selected Parent Cooperative Entity was not found.');
+        return false;
+      }
+      if (!isAdmin && !isCeoOrOwnerOfProjectOrEntity(currentProfile, undefined, targetEntity)) {
+        pushToast(
+          'error',
+          `You must be the CEO or Founder/Owner of ${targetEntity.name} (${targetEntity.entity_code}) to assign this Project to it.`
+        );
+        return false;
+      }
+      if (isLiveFirestore && SEED_IDS.entities.has(targetEntity.id) && !isAdmin) {
+        pushToast('error', 'Cannot attach a live Project to a demo seed entity.');
+        return false;
+      }
+      cleanPatch.entity_id = targetEntity.id;
+      cleanPatch.entity_code = targetEntity.entity_code;
+      cleanPatch.entity_type = targetEntity.entity_type;
+      cleanPatch.founder_uid = targetEntity.founder_uid;
+      cleanPatch.founder_auth_uid = targetEntity.founder_auth_uid;
+      cleanPatch.elected_ceo_uid = targetEntity.ceo_uid;
+      cleanPatch.elected_ceo_auth_uid = targetEntity.ceo_auth_uid;
+      cleanPatch.controlling_uids = Array.from(
+        new Set([
+          ...(targetEntity.controlling_uids || []),
+          targetEntity.founder_uid,
+          targetEntity.ceo_uid,
+          prj.owner_uid,
+        ])
+      ).filter(Boolean);
+      cleanPatch.controlling_auth_uids = Array.from(
+        new Set([
+          ...(targetEntity.controlling_auth_uids || []),
+          targetEntity.founder_auth_uid,
+          targetEntity.ceo_auth_uid,
+          prj.owner_auth_uid,
+        ])
+      ).filter(Boolean);
+      if (patch.evidence_link === undefined && !prj.evidence_link && targetEntity.evidence_link) {
+        cleanPatch.evidence_link = targetEntity.evidence_link;
+      }
+    }
+
+    setLocalProjects((prev) => prev.map((p) => (p.id === projectId ? { ...p, ...cleanPatch } : p)));
+
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.projects.has(projectId)) {
+      try {
+        const firestorePatch: Record<string, unknown> = {
+          updatedAt: serverTimestamp(),
+        };
+        (
+          [
+            'entity_id',
+            'entity_code',
+            'entity_type',
+            'founder_uid',
+            'founder_auth_uid',
+            'elected_ceo_uid',
+            'elected_ceo_auth_uid',
+            'controlling_uids',
+            'controlling_auth_uids',
+            'name',
+            'category',
+            'project_type',
+            'description',
+            'visibility',
+            'district',
+            'city',
+            'country',
+            'location',
+            'google_map_link',
+            'contact_info',
+            'video_url',
+            'evidence_link',
+            'investment_goal_points',
+            'budget_doc_url',
+            'presentation_url',
+            'investment_status',
+          ] as const
+        ).forEach((k) => {
+          if (cleanPatch[k] !== undefined) firestorePatch[k] = cleanPatch[k];
+        });
+        await updateDoc(doc(db, 'projects', projectId), firestorePatch);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `projects/${projectId}`);
+        return false;
+      }
+    }
+
+    pushToast('success', `Project "${cleanPatch.name || prj.name}" updated.`);
+    return true;
+  };
+
   const joinOrRequestProject: AliradaContextValue['joinOrRequestProject'] = async (project) => {
     if (!requireVerifiedAuth()) return false;
     const myUid = currentProfile.universal_id;
@@ -6863,10 +7110,90 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     if (!requireVerifiedAuth()) return false;
     const existing = entities.find((e) => e.id === entityId);
     if (!existing) return false;
-    if (!isAdmin && !isControllerOfProjectOrEntity(currentProfile, undefined, existing)) {
-      pushToast('error', 'Only an Entity CEO, Founder, or Delegate can update entity recognition details.');
+    if (!isAdmin && !isCeoOrOwnerOfProjectOrEntity(currentProfile, undefined, existing)) {
+      pushToast('error', 'Only the Entity CEO, Founder/Owner, or Admin can edit this Entity.');
       return false;
     }
+
+    if (patch.name !== undefined && !patch.name.trim()) {
+      pushToast('error', 'Official Entity Name is required.');
+      return false;
+    }
+    if (patch.mission_summary !== undefined && !patch.mission_summary.trim()) {
+      pushToast('error', 'Mission & recognition summary is required.');
+      return false;
+    }
+    if (patch.country !== undefined && !patch.country.trim()) {
+      pushToast('error', 'Entity country is required.');
+      return false;
+    }
+    if (patch.city !== undefined && !patch.city.trim()) {
+      pushToast('error', 'Entity city is required.');
+      return false;
+    }
+
+    let cleanEvidence: string | undefined;
+    if (patch.evidence_link !== undefined) {
+      const sanitized = sanitizeExternalLink(patch.evidence_link);
+      if (!sanitized || !/^https?:\/\//i.test(sanitized)) {
+        pushToast(
+          'error',
+          'A valid https:// recognition evidence link is required.'
+        );
+        return false;
+      }
+      cleanEvidence = sanitized;
+    }
+
+    let cleanMapLink: string | undefined;
+    if (patch.google_map_link !== undefined) {
+      const trimmedMap = patch.google_map_link.trim();
+      if (trimmedMap) {
+        const sanitizedMap = sanitizeExternalLink(trimmedMap);
+        if (!sanitizedMap) {
+          pushToast('error', 'Google Maps link must be a valid http(s):// URL.');
+          return false;
+        }
+        cleanMapLink = sanitizedMap;
+      } else {
+        cleanMapLink = '';
+      }
+    }
+
+    const successorPatch: {
+      successor_uid?: string;
+      successor_auth_uid?: string;
+      successor_email?: string;
+    } = {};
+    if (patch.successor_uid !== undefined || patch.successor_email !== undefined) {
+      const rawSucUid = (patch.successor_uid ?? existing.successor_uid ?? '').trim().toUpperCase();
+      const rawSucEmail = (patch.successor_email ?? existing.successor_email ?? '').trim().toLowerCase();
+      if (!rawSucUid && !rawSucEmail) {
+        successorPatch.successor_uid = '';
+        successorPatch.successor_auth_uid = '';
+        successorPatch.successor_email = '';
+      } else {
+        const matchedSuccessor =
+          (rawSucUid
+            ? profiles.find((p) => p.universal_id.toUpperCase() === rawSucUid)
+            : undefined) ||
+          (rawSucEmail
+            ? profiles.find((p) => (p.email || '').toLowerCase() === rawSucEmail)
+            : undefined);
+        successorPatch.successor_uid = matchedSuccessor?.universal_id || rawSucUid;
+        successorPatch.successor_auth_uid = matchedSuccessor?.uid || '';
+        successorPatch.successor_email = rawSucEmail || matchedSuccessor?.email || '';
+      }
+    }
+
+    const nextCountry = (patch.country !== undefined ? patch.country.trim() : existing.country).slice(0, 80);
+    const nextCity = (patch.city !== undefined ? patch.city.trim() : existing.city).slice(0, 80);
+    const nextDistrict = (patch.district !== undefined ? patch.district.trim() : existing.district || '').slice(0, 100);
+    const computedLocation =
+      patch.location !== undefined
+        ? patch.location.trim().slice(0, 160)
+        : [nextDistrict, nextCity, nextCountry].filter(Boolean).join(', ').slice(0, 160);
+
     const nowIso = new Date().toISOString();
     const cleanPatch: Partial<CooperativeEntity> = {
       ...(patch.name !== undefined ? { name: patch.name.trim().slice(0, 160) } : {}),
@@ -6877,19 +7204,20 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       ...(patch.mission_summary !== undefined
         ? { mission_summary: patch.mission_summary.trim().slice(0, 2000) }
         : {}),
-      ...(patch.country !== undefined ? { country: patch.country.trim().slice(0, 80) } : {}),
-      ...(patch.city !== undefined ? { city: patch.city.trim().slice(0, 80) } : {}),
-      ...(patch.district !== undefined ? { district: patch.district.trim().slice(0, 100) } : {}),
-      ...(patch.location !== undefined ? { location: patch.location.trim().slice(0, 160) } : {}),
-      ...(patch.google_map_link !== undefined
-        ? { google_map_link: sanitizeExternalLink(patch.google_map_link) || '' }
+      ...(patch.country !== undefined ? { country: nextCountry } : {}),
+      ...(patch.city !== undefined ? { city: nextCity } : {}),
+      ...(patch.district !== undefined ? { district: nextDistrict } : {}),
+      ...(patch.location !== undefined ||
+      patch.country !== undefined ||
+      patch.city !== undefined ||
+      patch.district !== undefined
+        ? { location: computedLocation }
         : {}),
+      ...(cleanMapLink !== undefined ? { google_map_link: cleanMapLink } : {}),
       ...(patch.contact_info !== undefined
         ? { contact_info: patch.contact_info.trim().slice(0, 200) }
         : {}),
-      ...(patch.evidence_link !== undefined && sanitizeExternalLink(patch.evidence_link)
-        ? { evidence_link: sanitizeExternalLink(patch.evidence_link)! }
-        : {}),
+      ...(cleanEvidence !== undefined ? { evidence_link: cleanEvidence } : {}),
       ...(patch.absent_period_days !== undefined
         ? {
             absent_period_days: Math.min(
@@ -6898,12 +7226,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             ),
           }
         : {}),
-      ...(patch.successor_uid !== undefined
-        ? { successor_uid: patch.successor_uid.trim().toUpperCase() }
-        : {}),
-      ...(patch.successor_email !== undefined
-        ? { successor_email: patch.successor_email.trim().toLowerCase() }
-        : {}),
+      ...successorPatch,
       last_ceo_active_at: nowIso,
       updated_at: nowIso,
     };
@@ -6932,6 +7255,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             'evidence_link',
             'absent_period_days',
             'successor_uid',
+            'successor_auth_uid',
             'successor_email',
           ] as const
         ).forEach((k) => {
@@ -6943,7 +7267,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return false;
       }
     }
-    pushToast('success', `${existing.name} updated.`);
+    pushToast('success', `${cleanPatch.name || existing.name} updated.`);
     return true;
   };
 
@@ -8440,6 +8764,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         updateProjectInvestmentConfig,
         submitProjectInvestmentReport,
         createProject,
+        updateProject,
         joinOrRequestProject,
         approveProjectMember,
         addHierarchyItem,
