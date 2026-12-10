@@ -152,7 +152,7 @@
     },
     "ServiceLog": {
       "title": "ServiceLog",
-      "description": "Core cooperative service record calculating Final Score = Hours * Hardship.",
+      "description": "Core cooperative service record calculating Karam = Time of Work (<= 12h/day) * Appreciation (1-10) / Availability (1-10).",
       "type": "object",
       "properties": {
         "log_number": { "type": "string", "maxLength": 40 },
@@ -164,7 +164,15 @@
         "service_type": { "type": "string", "maxLength": 160 },
         "hours": { "type": "number" },
         "hardship": { "type": "integer" },
+        "appreciation_score": { "type": "integer" },
+        "availability_score": { "type": "integer" },
         "final_score": { "type": "number" },
+        "online_available": { "type": "boolean" },
+        "actor_mode": { "type": "string", "enum": ["Individual", "Entity"] },
+        "entity_id": { "type": "string", "maxLength": 128 },
+        "entity_name": { "type": "string", "maxLength": 160 },
+        "map_pin_id": { "type": "string", "maxLength": 128 },
+        "service_categories": { "type": "array" },
         "confirmation_status": { "type": "string", "enum": ["Pending Confirmation", "Confirmed", "Disputed"] },
         "confirmed_by_uid": { "type": "string", "maxLength": 32 },
         "confirmed_at": { "type": "string", "maxLength": 64 },
@@ -203,13 +211,17 @@
     },
     "RecognitionVote": {
       "title": "RecognitionVote",
-      "description": "Peer recognition vote (UPWARD or COMPENSATE) preventing self-voting.",
+      "description": "Peer recognition vote (UPWARD or COMPENSATE) with People Appreciation (1-10) & Availability (1-10) ratings for Recognition Trust.",
       "type": "object",
       "properties": {
         "target_uid": { "type": "string", "maxLength": 32 },
         "recognizer_uid": { "type": "string", "maxLength": 32 },
         "recognizer_auth_uid": { "type": "string", "maxLength": 128 },
         "direction": { "type": "string", "enum": ["UPWARD", "COMPENSATE"] },
+        "appreciation_score": { "type": "integer" },
+        "availability_score": { "type": "integer" },
+        "service_category": { "type": "string", "maxLength": 100 },
+        "map_pin_id": { "type": "string", "maxLength": 128 },
         "comment": { "type": "string", "maxLength": 500 },
         "reply": { "type": "string", "maxLength": 500 },
         "replied_at": { "type": "string", "maxLength": 64 },
@@ -219,7 +231,7 @@
     },
     "Listing": {
       "title": "Listing",
-      "description": "Marketplace Product, Service, or Course listing with crowdfunding support.",
+      "description": "Marketplace Product, Service, or Course listing with on-location/delivery flags and crowdfunding support.",
       "type": "object",
       "properties": {
         "listing_code": { "type": "string", "maxLength": 40 },
@@ -249,6 +261,12 @@
         "entity_type": { "type": "string", "maxLength": 64 },
         "availability_status": { "type": "string", "enum": ["Funding", "Active", "Deactivated"] },
         "is_deactivated": { "type": "boolean" },
+        "on_location_available": { "type": "boolean" },
+        "delivery_available": { "type": "boolean" },
+        "delivery_categories": { "type": "array" },
+        "service_hours_limit": { "type": "number" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
         "obligation_status": { "type": "string", "enum": ["None", "HasObligations"] },
         "created_at": { "type": "string", "maxLength": 64 }
       },
@@ -397,6 +415,14 @@
         "c2p_payment_link": { "type": "string", "maxLength": 512 },
         "trigger_type": { "type": "string", "maxLength": 64 },
         "trigger_payload": { "type": "string", "maxLength": 512 },
+        "delivery_option": { "type": "string", "enum": ["On Location", "Delivery Service"] },
+        "logistics_provider_id": { "type": "string", "maxLength": 128 },
+        "logistics_provider_uid": { "type": "string", "maxLength": 32 },
+        "logistics_provider_auth_uid": { "type": "string", "maxLength": 128 },
+        "logistics_provider_name": { "type": "string", "maxLength": 160 },
+        "delivery_fee_points": { "type": "number" },
+        "delivery_payment_status": { "type": "string", "enum": ["None", "Pending On Delivery", "Paid On Delivery", "Confirmed Completed"] },
+        "delivery_coverage_scope": { "type": "string", "enum": ["District", "City", "Country", "Global"] },
         "obligation_status": { "type": "string", "enum": ["None", "HasObligations"] },
         "created_at": { "type": "string", "maxLength": 64 }
       },
@@ -662,6 +688,85 @@
         "created_at": { "type": "string", "maxLength": 64 }
       },
       "required": ["delegate_email", "tasks", "delegated_by", "active", "created_at"]
+    },
+    "MapServicePin": {
+      "title": "MapServicePin",
+      "description": "Online service or work location map pin published by an Individual or Cooperative Entity across the 22 categories.",
+      "type": "object",
+      "properties": {
+        "pin_code": { "type": "string", "maxLength": 40 },
+        "owner_uid": { "type": "string", "maxLength": 32 },
+        "owner_auth_uid": { "type": "string", "maxLength": 128 },
+        "actor_mode": { "type": "string", "enum": ["Individual", "Entity"] },
+        "entity_id": { "type": "string", "maxLength": 128 },
+        "entity_code": { "type": "string", "maxLength": 40 },
+        "entity_name": { "type": "string", "maxLength": 160 },
+        "entity_type": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 160 },
+        "categories": { "type": "array" },
+        "description": { "type": "string", "maxLength": 2000 },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 100 },
+        "address_label": { "type": "string", "maxLength": 200 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "online_available": { "type": "boolean" },
+        "daily_hours_limit": { "type": "number" },
+        "on_location_available": { "type": "boolean" },
+        "delivery_available": { "type": "boolean" },
+        "image_urls": { "type": "array" },
+        "video_url": { "type": "string", "maxLength": 512 },
+        "evidence_link": { "type": "string", "maxLength": 512 },
+        "linked_listing_id": { "type": "string", "maxLength": 128 },
+        "contact_info": { "type": "string", "maxLength": 200 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["pin_code", "owner_uid", "owner_auth_uid", "actor_mode", "title", "categories", "description", "country", "city", "lat", "lng", "online_available", "daily_hours_limit", "on_location_available", "delivery_available", "created_at"]
+    },
+    "ServiceDemand": {
+      "title": "ServiceDemand",
+      "description": "Client Demand List entry quantifying people need for a map service pin or marketplace listing.",
+      "type": "object",
+      "properties": {
+        "demand_code": { "type": "string", "maxLength": 40 },
+        "requester_uid": { "type": "string", "maxLength": 32 },
+        "requester_auth_uid": { "type": "string", "maxLength": 128 },
+        "target_type": { "type": "string", "enum": ["MapPin", "Listing", "Service"] },
+        "target_id": { "type": "string", "maxLength": 128 },
+        "target_title": { "type": "string", "maxLength": 160 },
+        "provider_uid": { "type": "string", "maxLength": 32 },
+        "category": { "type": "string", "maxLength": 100 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["demand_code", "requester_uid", "requester_auth_uid", "target_type", "target_id", "target_title", "category", "created_at"]
+    },
+    "LogisticsProvider": {
+      "title": "LogisticsProvider",
+      "description": "Registered delivery/logistics association or individual covering District, City, Country, or Global areas.",
+      "type": "object",
+      "properties": {
+        "provider_code": { "type": "string", "maxLength": 40 },
+        "provider_uid": { "type": "string", "maxLength": 32 },
+        "provider_auth_uid": { "type": "string", "maxLength": 128 },
+        "provider_name": { "type": "string", "maxLength": 160 },
+        "provider_mode": { "type": "string", "enum": ["Individual", "Association"] },
+        "entity_id": { "type": "string", "maxLength": 128 },
+        "entity_name": { "type": "string", "maxLength": 160 },
+        "coverage_scope": { "type": "string", "enum": ["District", "City", "Country", "Global"] },
+        "coverage_areas": { "type": "array" },
+        "country": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 100 },
+        "fee_points": { "type": "number" },
+        "delivered_categories": { "type": "array" },
+        "vehicle_or_method": { "type": "string", "maxLength": 160 },
+        "notes": { "type": "string", "maxLength": 500 },
+        "active": { "type": "boolean" },
+        "created_at": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["provider_code", "provider_uid", "provider_auth_uid", "provider_name", "provider_mode", "coverage_scope", "coverage_areas", "fee_points", "delivered_categories", "vehicle_or_method", "active", "created_at"]
     }
   },
   "firestore": {
@@ -772,6 +877,18 @@
     "/admin_delegates/{delegateId}": {
       "schema": { "$ref": "#/entities/AdminDelegate" },
       "description": "Delegated admin authorization records managed by root administrator."
+    },
+    "/map_service_pins/{pinId}": {
+      "schema": { "$ref": "#/entities/MapServicePin" },
+      "description": "Online service & work location map pins for individuals and cooperative entities."
+    },
+    "/service_demands/{demandId}": {
+      "schema": { "$ref": "#/entities/ServiceDemand" },
+      "description": "Client demand list records expressing people need."
+    },
+    "/logistics_providers/{providerId}": {
+      "schema": { "$ref": "#/entities/LogisticsProvider" },
+      "description": "Registered delivery & logistics providers covering District, City, Country, or Global scopes."
     }
   }
 }

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { doc, getDoc } from 'firebase/firestore';
 import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaContext';
+import { INITIAL_KARAM_USD_REFERENCE } from '../data/masterData';
 import { db as firebaseDb, isFirebaseConfigured } from '../lib/firebase';
 import { computeListingDemandCount, resolveReceiptNumber } from '../lib/ledgerMath';
 import { getEmbeddableVideoUrl, normalizeMediaImageUrl, sanitizeExternalLink } from '../lib/mediaUtils';
@@ -968,7 +969,7 @@ export const EmbeddedC2PCheckoutModal: React.FC<EmbeddedC2PCheckoutModalProps> =
                     <div>
                       <p className="text-[11px] text-stone-500">Matched Checkout Total</p>
                       <p className="text-lg font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
-                        {totalPoints} KRM (${(totalPoints * (systemConfig.karam_usd_peg || 10)).toFixed(2)})
+                        {totalPoints} KRM (${(totalPoints * (systemConfig.karam_usd_peg || INITIAL_KARAM_USD_REFERENCE)).toFixed(2)})
                       </p>
                     </div>
                     <button

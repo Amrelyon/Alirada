@@ -244,7 +244,7 @@ export const ProjectsEmploymentView: React.FC = () => {
   const [createListingOpen, setCreateListingOpen] = useState(false);
   const [lstType, setLstType] = useState<'Product' | 'Service' | 'Course'>('Product');
   const [lstCategory, setLstCategory] = useState(
-    LEVEL_1_SERVICE_CATEGORIES[0] || systemConfig.custom_categories[0] || 'Crafts & Production'
+    LEVEL_1_SERVICE_CATEGORIES[0] || systemConfig.custom_categories[0] || 'Housing & Assets'
   );
   const [lstTitle, setLstTitle] = useState('');
   const [lstDescription, setLstDescription] = useState('');

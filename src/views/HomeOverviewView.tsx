@@ -15,7 +15,12 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import { SEED_IDS, useAlirada } from '../context/AliradaContext';
-import { HARDSHIP_MATRIX } from '../data/masterData';
+import {
+  APPRECIATION_SCALE,
+  AVAILABILITY_SCALE,
+  KARAM_CALIBRATION_CONSTANTS,
+  LIVING_BASKET_1000_KRM,
+} from '../data/masterData';
 import {
   buildPlatformInvestmentSeries,
   getPendingRecognitionUids,
@@ -23,6 +28,7 @@ import {
 } from '../lib/ledgerMath';
 import { getEmbeddableVideoUrl, sanitizeExternalLink } from '../lib/mediaUtils';
 import { InvestmentAnalyticsChart } from '../components/InvestmentAnalyticsChart';
+import { FrontPageMap } from '../components/FrontPageMap';
 
 export const HomeOverviewView: React.FC = () => {
   const {
@@ -173,11 +179,11 @@ export const HomeOverviewView: React.FC = () => {
               Be served as you serve.
             </h1>
             <p className="text-sm text-stone-600 dark:text-stone-300 max-w-xl leading-relaxed">
-              Every hour of cooperative service creates verifiable value equal to{' '}
+              Karam Currency Equation:{' '}
               <span className="font-mono-tabular font-medium text-stone-900 dark:text-stone-100">
-                Hours × Hardship (1–10)
+                Karam = Time (≤12h/day) × Appreciation (1–10) ÷ Availability (1–10)
               </span>
-              . Exchange products, fund workshops, govern shared projects, and settle peer payments transparently.
+              . Go available online on the map as an Individual or Cooperative Entity so people can examine your service, add demand, recognize, or order.
             </p>
           </div>
 
@@ -187,7 +193,7 @@ export const HomeOverviewView: React.FC = () => {
               onClick={() => setActiveSection('ledger')}
               className="px-4 py-2 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 hover:opacity-90 transition-opacity inline-flex items-center gap-2 whitespace-nowrap"
             >
-              Log Service Hours
+              Online Work Availability
               <ArrowRight className="w-4 h-4" />
             </button>
             <button
@@ -302,16 +308,16 @@ export const HomeOverviewView: React.FC = () => {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
           <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-4 space-y-1">
             <p className="font-semibold text-stone-900 dark:text-stone-100">
-              Karam (KRM) — Labor-Backed Currency
+              Karam (KRM) — 1,000 Karam Calibration
             </p>
             <p className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] font-semibold">
-              1 KRM = 1h × Hardship = ${poolMetrics.karamUsdPeg.toFixed(2)} USD Reference
+              1 KRM = {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.SAR ?? 3.75)).toFixed(2)} SAR ≈ ${poolMetrics.karamUsdPeg.toFixed(4)} USD
             </p>
             <p className="font-mono-tabular text-[11px] text-stone-500 dark:text-stone-400">
-              EUR {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.EUR ?? 0.92)).toFixed(2)} · GBP {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.GBP ?? 0.79)).toFixed(2)} · JOD {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.JOD ?? 0.709)).toFixed(2)} · SAR {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.SAR ?? 3.75)).toFixed(2)}
+              1,000 KRM/mo ({KARAM_CALIBRATION_CONSTANTS.DAILY_KARAM} KRM/day) = {KARAM_CALIBRATION_CONSTANTS.MONTHLY_SAR.toLocaleString()} SAR · EUR {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.EUR ?? 0.92)).toFixed(2)} · GBP {(poolMetrics.karamUsdPeg * (poolMetrics.currencyRates.GBP ?? 0.79)).toFixed(2)}
             </p>
             <p className="text-[11px] text-stone-500 dark:text-stone-400">
-              Initially referenced at $10.00 USD · Admin-adjustable to preserve purchasing power.
+              Time (≤12h/day) × Appreciation (1–10) ÷ Availability (1–10) · Admin-adjustable peg.
             </p>
           </div>
 
@@ -371,6 +377,9 @@ export const HomeOverviewView: React.FC = () => {
               </span>
               <span>Services +{metrics.earning_breakdown.services}</span>
               <span>Sales +{metrics.earning_breakdown.orders_sold}</span>
+              {(metrics.earning_breakdown.delivery_fees_in || 0) > 0 && (
+                <span>Logistics +{metrics.earning_breakdown.delivery_fees_in}</span>
+              )}
               <span>Dividends +{metrics.earning_breakdown.dividends}</span>
               <span>C2P/P2P +{metrics.earning_breakdown.c2p_p2p_in}</span>
               <span>Batches +{metrics.earning_breakdown.batch_in}</span>
@@ -382,6 +391,9 @@ export const HomeOverviewView: React.FC = () => {
               </span>
               <span>Requested -{metrics.deduction_breakdown.requested_servants}</span>
               <span>Orders -{metrics.deduction_breakdown.orders_spent}</span>
+              {(metrics.deduction_breakdown.delivery_fees_out || 0) > 0 && (
+                <span>Delivery -{metrics.deduction_breakdown.delivery_fees_out}</span>
+              )}
               <span>Invested -{metrics.deduction_breakdown.investments_out}</span>
               <span>C2P/P2P -{metrics.deduction_breakdown.c2p_p2p_out}</span>
               <span>Batches -{metrics.deduction_breakdown.batch_out}</span>
@@ -391,6 +403,9 @@ export const HomeOverviewView: React.FC = () => {
           </div>
         )}
       </section>
+
+      {/* Interactive Global Work Availability & Service Map */}
+      <FrontPageMap />
 
       {/* Unread Notices, Pending Service Confirmations (Receiver-Only) & Pending Recognitions */}
       {(unreadAlerts.length > 0 ||
@@ -666,24 +681,124 @@ export const HomeOverviewView: React.FC = () => {
         </div>
 
         <div className="lg:col-span-5 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-4">
-          <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
-            10-Level Hardship Matrix
-          </h2>
-          <div className="divide-y divide-stone-100 dark:divide-stone-800/70 max-h-80 overflow-y-auto pr-1">
-            {HARDSHIP_MATRIX.map((h) => (
-              <div key={h.level} className="py-2 flex items-start justify-between gap-3 text-xs">
-                <div>
-                  <p className="font-medium text-stone-900 dark:text-stone-100">
-                    Level {h.level}: {h.title}
-                  </p>
-                  <p className="text-stone-500 dark:text-stone-400">{h.examples}</p>
-                </div>
-                <span className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] shrink-0">
-                  ×{h.level}
-                </span>
-              </div>
-            ))}
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
+              Equation Scales: Appreciation &amp; Availability (1–10)
+            </h2>
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              Recorded by clients in Peer Recognition; majority consensus determines Recognition Trust hourly rate.
+            </p>
           </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 max-h-80 overflow-y-auto pr-1 text-xs">
+            <div className="space-y-1.5">
+              <p className="font-semibold text-emerald-700 dark:text-emerald-400">
+                People Appreciation (1–10)
+              </p>
+              <div className="divide-y divide-stone-100 dark:divide-stone-800/70">
+                {APPRECIATION_SCALE.map((item) => (
+                  <div key={item.score} className="py-1.5 flex items-start justify-between gap-2">
+                    <span className="text-stone-700 dark:text-stone-200">{item.label}</span>
+                    <span className="font-mono-tabular font-semibold text-[#B88B1E] dark:text-[#D4AF37] shrink-0">
+                      {item.score}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <p className="font-semibold text-sky-700 dark:text-sky-400">
+                Availability Scale (1–10)
+              </p>
+              <div className="divide-y divide-stone-100 dark:divide-stone-800/70">
+                {AVAILABILITY_SCALE.map((item) => (
+                  <div key={item.score} className="py-1.5 flex items-start justify-between gap-2">
+                    <span className="text-stone-700 dark:text-stone-200">{item.label}</span>
+                    <span className="font-mono-tabular font-semibold text-stone-500 dark:text-stone-400 shrink-0">
+                      ÷{item.score}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 1,000 Karam Calibration & 18-Category Living Basket Reference Table */}
+      <section className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
+              The Link Between Karam &amp; National Currencies (1,000 Karam Calibration)
+            </h2>
+            <p className="text-xs text-stone-500 dark:text-stone-400">
+              Behavioral Equilibrium: ~300h/mo (~33.33 KRM/day) = 1,000 KRM/month anchored to 8,000 SAR/month (1 KRM = 8.00 SAR ≈ $2.1333 USD at 3.75 SAR/USD).
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3 text-xs font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37] font-semibold">
+            <span>1,000 KRM = 8,000 SAR</span>
+            <span aria-hidden="true">·</span>
+            <span>33.33 KRM/day = 266.67 SAR/day</span>
+            <span aria-hidden="true">·</span>
+            <span>$2,133 USD/mo</span>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500 dark:text-stone-400">
+                <th className="py-2 pr-3 font-medium">Category</th>
+                <th className="py-2 pr-3 font-medium text-right">Share</th>
+                <th className="py-2 pr-3 font-medium text-right">KRM/Mo</th>
+                <th className="py-2 pr-3 font-medium text-right">SAR/Mo</th>
+                <th className="py-2 pr-3 font-medium text-right">USD/Mo</th>
+                <th className="py-2 pr-3 font-medium text-right">Daily KRM / SAR / USD</th>
+                <th className="py-2 pr-3 font-medium">Payment Type</th>
+                <th className="py-2 font-medium">Sample Product / Service Prices</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
+              {LIVING_BASKET_1000_KRM.map((row) => (
+                <tr key={row.category} className="hover:bg-stone-50/70 dark:hover:bg-[#0B0D10]/60">
+                  <td className="py-2 pr-3 font-medium text-stone-900 dark:text-stone-100 whitespace-nowrap">
+                    {row.category}
+                  </td>
+                  <td className="py-2 pr-3 text-right font-mono-tabular text-stone-600 dark:text-stone-300">
+                    {row.pct}%
+                  </td>
+                  <td className="py-2 pr-3 text-right font-mono-tabular font-semibold text-[#B88B1E] dark:text-[#D4AF37]">
+                    {row.karamPerMonth}
+                  </td>
+                  <td className="py-2 pr-3 text-right font-mono-tabular text-stone-700 dark:text-stone-200">
+                    {row.sarPerMonth.toLocaleString()}
+                  </td>
+                  <td className="py-2 pr-3 text-right font-mono-tabular text-stone-600 dark:text-stone-300">
+                    ${row.usdPerMonth}
+                  </td>
+                  <td className="py-2 pr-3 text-right font-mono-tabular text-stone-600 dark:text-stone-300 whitespace-nowrap">
+                    {row.dailyKaram.toFixed(2)} K · {row.dailySar.toFixed(2)} SAR · ${row.dailyUsd.toFixed(2)}
+                  </td>
+                  <td className="py-2 pr-3 text-stone-500 dark:text-stone-400 whitespace-nowrap">
+                    {row.paymentType}
+                  </td>
+                  <td className="py-2 text-stone-600 dark:text-stone-300 min-w-[260px]">
+                    {row.samplePrices}
+                  </td>
+                </tr>
+              ))}
+              <tr className="border-t-2 border-stone-300 dark:border-stone-700 font-semibold bg-stone-50 dark:bg-[#0B0D10]">
+                <td className="py-2.5 pr-3 text-stone-900 dark:text-stone-100">Total Living Basket</td>
+                <td className="py-2.5 pr-3 text-right font-mono-tabular">100%</td>
+                <td className="py-2.5 pr-3 text-right font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37]">1,000</td>
+                <td className="py-2.5 pr-3 text-right font-mono-tabular">8,000</td>
+                <td className="py-2.5 pr-3 text-right font-mono-tabular">$2,133</td>
+                <td className="py-2.5 pr-3 text-right font-mono-tabular">33.33 K · 266.67 SAR · $71.11</td>
+                <td className="py-2.5 pr-3">—</td>
+                <td className="py-2.5 text-stone-500 dark:text-stone-400">Full Monthly Comfortable Living Benchmark</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
       </section>
     </div>

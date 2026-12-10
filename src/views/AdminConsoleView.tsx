@@ -751,7 +751,7 @@ export const AdminConsoleView: React.FC = () => {
             </div>
           </div>
 
-          {/* Karam USD Reference Adjustability (Initial $10 USD Baseline) & Obligation Boundary */}
+          {/* Karam USD Reference Adjustability & Obligation Boundary */}
           <div className="pt-3 border-t border-stone-200 dark:border-stone-800 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -759,7 +759,7 @@ export const AdminConsoleView: React.FC = () => {
                   Karam Currency Reference &amp; Obligation Boundary
                 </p>
                 <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                  1 Karam is initially referenced at ${INITIAL_KARAM_USD_REFERENCE.toFixed(2)} USD. Adjust this reference to preserve the purchasing power and living value represented by Karam as global economic conditions change.
+                  1,000 Karam Calibration: 1,000 KRM = 8,000 SAR (1 KRM = 8.00 SAR ≈ ${INITIAL_KARAM_USD_REFERENCE.toFixed(4)} USD at 3.75 SAR/USD; initial $10.00 baseline). Adjust this reference to preserve the purchasing power and living value represented by Karam.
                 </p>
               </div>
               <span className="font-mono-tabular text-[11px] text-[#B88B1E] dark:text-[#D4AF37]">
@@ -769,27 +769,28 @@ export const AdminConsoleView: React.FC = () => {
             </div>
 
             {(() => {
-              const initialRef = systemConfig.karam_peg_initial_usd ?? INITIAL_KARAM_USD_REFERENCE;
-              const liveDraft = Math.max(0.01, Number(karamPeg) || initialRef);
-              const pctDelta = ((liveDraft - initialRef) / initialRef) * 100;
+              const calibrationRef = INITIAL_KARAM_USD_REFERENCE;
+              const liveDraft = Math.max(0.01, Number(karamPeg) || calibrationRef);
+              const sarRate = fxRates.SAR ?? 3.75;
+              const pctDelta = ((liveDraft - calibrationRef) / calibrationRef) * 100;
               return (
                 <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono-tabular">
                   <span>
-                    Initial Reference: <strong>${initialRef.toFixed(2)} USD</strong> · Active Draft:{' '}
+                    1,000 Karam Calibration: <strong>${calibrationRef.toFixed(4)} USD (8.00 SAR)</strong> · Active Draft:{' '}
                     <strong className="text-[#B88B1E] dark:text-[#D4AF37]">
-                      ${liveDraft.toFixed(2)} USD / KRM
+                      ${liveDraft.toFixed(4)} USD ({(liveDraft * sarRate).toFixed(2)} SAR) / KRM
                     </strong>
                   </span>
                   <span
                     className={`px-2 py-0.5 rounded font-semibold ${
-                      Math.abs(pctDelta) < 0.01
+                      Math.abs(pctDelta) < 0.05
                         ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
                         : 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
                     }`}
                   >
-                    {Math.abs(pctDelta) < 0.01
-                      ? '100% Initial Baseline ($10.00)'
-                      : `${pctDelta > 0 ? '+' : ''}${pctDelta.toFixed(1)}% vs Initial $${initialRef.toFixed(2)}`}
+                    {Math.abs(pctDelta) < 0.05
+                      ? `1,000 KRM Calibration ($${calibrationRef.toFixed(4)})`
+                      : `${pctDelta > 0 ? '+' : ''}${pctDelta.toFixed(1)}% vs $${calibrationRef.toFixed(4)}`}
                   </span>
                 </div>
               );
@@ -799,22 +800,24 @@ export const AdminConsoleView: React.FC = () => {
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <label className="font-medium">1 KRM Reference ($ USD)</label>
-                  {Number(karamPeg) !== INITIAL_KARAM_USD_REFERENCE && (
+                  {Math.abs(Number(karamPeg) - INITIAL_KARAM_USD_REFERENCE) > 0.0001 && (
                     <button
                       type="button"
                       onClick={() => {
                         setKaramPeg(INITIAL_KARAM_USD_REFERENCE);
-                        setKaramPegReason('Restored to initial $10.00 USD baseline reference');
+                        setKaramPegReason(
+                          `Restored to 1,000 Karam Calibration ($${INITIAL_KARAM_USD_REFERENCE.toFixed(4)} USD / 8.00 SAR)`
+                        );
                       }}
                       className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] hover:underline font-medium"
                     >
-                      Reset to $10.00
+                      Reset to ${INITIAL_KARAM_USD_REFERENCE.toFixed(4)}
                     </button>
                   )}
                 </div>
                 <input
                   type="number"
-                  step="0.01"
+                  step="0.0001"
                   min={0.01}
                   value={karamPeg}
                   onChange={(e) => setKaramPeg(Number(e.target.value))}
@@ -1225,11 +1228,11 @@ export const AdminConsoleView: React.FC = () => {
                   Karam (KRM) Peer-to-Peer Cash Exchange Monitor
                 </h2>
                 <p className="text-stone-500 dark:text-stone-400">
-                  Users Cash In and Cash Out directly with other users at ${poolMetrics.karamUsdPeg.toFixed(2)} USD / 1 KRM (initial $10.00 USD reference; admin-adjustable to preserve purchasing power).
+                  Users Cash In and Cash Out directly with other users at ${poolMetrics.karamUsdPeg.toFixed(4)} USD / 1 KRM (1,000 Karam Calibration: 8.00 SAR ≈ $2.1333 USD; admin-adjustable to preserve purchasing power).
                 </p>
               </div>
               <span className="font-mono-tabular text-[11px] px-2.5 py-1 rounded border border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-semibold self-start">
-                Active Reference: ${poolMetrics.karamUsdPeg.toFixed(2)} USD/KRM
+                Active Reference: ${poolMetrics.karamUsdPeg.toFixed(4)} USD/KRM
               </span>
             </div>
 

@@ -296,7 +296,9 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'log_number', 'receipt_number', 'logged_date', 'provider_uid', 'provider_auth_uid',
-          'recipient_uid', 'service_type', 'hours', 'hardship', 'final_score',
+          'recipient_uid', 'service_type', 'hours', 'hardship',
+          'appreciation_score', 'availability_score', 'final_score',
+          'online_available', 'actor_mode', 'entity_id', 'entity_name', 'map_pin_id', 'service_categories',
           'confirmation_status', 'confirmed_by_uid', 'confirmed_at',
           'evidence_link', 'google_map_link', 'notes', 'project_context',
           'entity_type', 'created_by_delegate_id', 'daily_exceed_flag', 'createdAt'
@@ -309,9 +311,22 @@ service cloud.firestore {
         isNonEmptyStr(data.recipient_uid, 32) &&
         data.provider_uid != data.recipient_uid &&
         isNonEmptyStr(data.service_type, 160) &&
-        data.hours is number && data.hours > 0 && data.hours <= 10 &&
+        data.hours is number && data.hours > 0 && data.hours <= 12 &&
         data.hardship is int && data.hardship >= 1 && data.hardship <= 10 &&
-        data.final_score is number && data.final_score == data.hours * data.hardship &&
+        (!('appreciation_score' in data) || (data.appreciation_score is int && data.appreciation_score >= 1 && data.appreciation_score <= 10)) &&
+        (!('availability_score' in data) || (data.availability_score is int && data.availability_score >= 1 && data.availability_score <= 10)) &&
+        (!('online_available' in data) || data.online_available is bool) &&
+        (!('actor_mode' in data) || data.actor_mode in ['Individual', 'Entity']) &&
+        (!('entity_id' in data) || isOptStr(data.entity_id, 128)) &&
+        (!('entity_name' in data) || isOptStr(data.entity_name, 160)) &&
+        (!('map_pin_id' in data) || isOptStr(data.map_pin_id, 128)) &&
+        (!('service_categories' in data) || (data.service_categories is list && data.service_categories.size() <= 22)) &&
+        data.final_score is number && (
+          ('appreciation_score' in data && 'availability_score' in data &&
+            data.final_score >= ((data.hours * data.appreciation_score) / data.availability_score) - 0.05 &&
+            data.final_score <= ((data.hours * data.appreciation_score) / data.availability_score) + 0.05) ||
+          (!('appreciation_score' in data) && data.final_score == data.hours * data.hardship)
+        ) &&
         (!('confirmation_status' in data) || data.confirmation_status in ['Pending Confirmation', 'Confirmed', 'Disputed']) &&
         (!('confirmed_by_uid' in data) || isOptStr(data.confirmed_by_uid, 32)) &&
         (!('confirmed_at' in data) || isOptStr(data.confirmed_at, 64)) &&
@@ -357,14 +372,19 @@ service cloud.firestore {
           'target_uid', 'recognizer_uid', 'recognizer_auth_uid', 'direction', 'comment', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'target_uid', 'recognizer_uid', 'recognizer_auth_uid', 'direction', 'comment',
-          'reply', 'replied_at', 'createdAt', 'updatedAt'
+          'target_uid', 'recognizer_uid', 'recognizer_auth_uid', 'direction',
+          'appreciation_score', 'availability_score', 'service_category', 'map_pin_id',
+          'comment', 'reply', 'replied_at', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyStr(data.target_uid, 32) &&
         isNonEmptyStr(data.recognizer_uid, 32) &&
         data.target_uid != data.recognizer_uid &&
         isValidId(data.recognizer_auth_uid) &&
         data.direction in ['UPWARD', 'COMPENSATE'] &&
+        (!('appreciation_score' in data) || (data.appreciation_score is int && data.appreciation_score >= 1 && data.appreciation_score <= 10)) &&
+        (!('availability_score' in data) || (data.availability_score is int && data.availability_score >= 1 && data.availability_score <= 10)) &&
+        (!('service_category' in data) || isOptStr(data.service_category, 100)) &&
+        (!('map_pin_id' in data) || isOptStr(data.map_pin_id, 128)) &&
         isNonEmptyStr(data.comment, 500) &&
         (!('reply' in data) || isOptStr(data.reply, 500)) &&
         (!('replied_at' in data) || isOptStr(data.replied_at, 64)) &&
@@ -383,7 +403,8 @@ service cloud.firestore {
           'contact_info', 'image_urls', 'video_url', 'evidence_link', 'price_points',
           'payment_model', 'end_date', 'investment_goal_points', 'budget_doc_url',
           'presentation_url', 'linked_project_id', 'linked_entity_id', 'entity_type', 'availability_status',
-          'is_deactivated', 'obligation_status', 'createdAt', 'updatedAt'
+          'is_deactivated', 'on_location_available', 'delivery_available', 'delivery_categories',
+          'service_hours_limit', 'lat', 'lng', 'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyStr(data.listing_code, 40) &&
         isNonEmptyStr(data.owner_uid, 32) &&
@@ -412,6 +433,12 @@ service cloud.firestore {
         (!('entity_type' in data) || isOptStr(data.entity_type, 64)) &&
         (!('availability_status' in data) || data.availability_status in ['Funding', 'Active', 'Deactivated']) &&
         (!('is_deactivated' in data) || data.is_deactivated is bool) &&
+        (!('on_location_available' in data) || data.on_location_available is bool) &&
+        (!('delivery_available' in data) || data.delivery_available is bool) &&
+        (!('delivery_categories' in data) || (data.delivery_categories is list && data.delivery_categories.size() <= 22)) &&
+        (!('service_hours_limit' in data) || (data.service_hours_limit is number && data.service_hours_limit >= 0 && data.service_hours_limit <= 12)) &&
+        (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90)) &&
+        (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180)) &&
         data.obligation_status in ['None', 'HasObligations'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -572,6 +599,9 @@ service cloud.firestore {
           'quantity', 'total_points', 'payment_model', 'end_date', 'google_map_link',
           'notes', 'order_status', 'delivery_status', 'rejection_reason',
           'c2p_ref_code', 'c2p_payment_link', 'trigger_type', 'trigger_payload',
+          'delivery_option', 'logistics_provider_id', 'logistics_provider_uid',
+          'logistics_provider_auth_uid', 'logistics_provider_name',
+          'delivery_fee_points', 'delivery_payment_status', 'delivery_coverage_scope',
           'obligation_status', 'createdAt', 'updatedAt'
         ]) &&
         isNonEmptyStr(data.order_number, 40) &&
@@ -598,6 +628,14 @@ service cloud.firestore {
         (!('c2p_payment_link' in data) || isOptStr(data.c2p_payment_link, 512)) &&
         (!('trigger_type' in data) || isOptStr(data.trigger_type, 64)) &&
         (!('trigger_payload' in data) || isOptStr(data.trigger_payload, 512)) &&
+        (!('delivery_option' in data) || data.delivery_option in ['On Location', 'Delivery Service']) &&
+        (!('logistics_provider_id' in data) || isOptStr(data.logistics_provider_id, 128)) &&
+        (!('logistics_provider_uid' in data) || isOptStr(data.logistics_provider_uid, 32)) &&
+        (!('logistics_provider_auth_uid' in data) || isOptStr(data.logistics_provider_auth_uid, 128)) &&
+        (!('logistics_provider_name' in data) || isOptStr(data.logistics_provider_name, 160)) &&
+        (!('delivery_fee_points' in data) || (data.delivery_fee_points is number && data.delivery_fee_points >= 0 && data.delivery_fee_points <= 100000)) &&
+        (!('delivery_payment_status' in data) || data.delivery_payment_status in ['None', 'Pending On Delivery', 'Paid On Delivery', 'Confirmed Completed']) &&
+        (!('delivery_coverage_scope' in data) || data.delivery_coverage_scope in ['District', 'City', 'Country', 'Global']) &&
         data.obligation_status in ['None', 'HasObligations'] &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -922,6 +960,106 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidMapServicePin(data) {
+      return data.keys().hasAll([
+          'pin_code', 'owner_uid', 'owner_auth_uid', 'actor_mode', 'title',
+          'categories', 'description', 'country', 'city', 'lat', 'lng',
+          'online_available', 'daily_hours_limit', 'on_location_available',
+          'delivery_available', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'pin_code', 'owner_uid', 'owner_auth_uid', 'actor_mode',
+          'entity_id', 'entity_code', 'entity_name', 'entity_type',
+          'title', 'categories', 'description', 'country', 'city', 'district',
+          'address_label', 'lat', 'lng', 'online_available', 'daily_hours_limit',
+          'on_location_available', 'delivery_available', 'image_urls', 'video_url',
+          'evidence_link', 'linked_listing_id', 'contact_info', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyStr(data.pin_code, 40) &&
+        isNonEmptyStr(data.owner_uid, 32) &&
+        isValidId(data.owner_auth_uid) &&
+        data.actor_mode in ['Individual', 'Entity'] &&
+        (data.actor_mode == 'Individual' || ('entity_id' in data && isValidId(data.entity_id))) &&
+        (!('entity_id' in data) || isOptStr(data.entity_id, 128)) &&
+        (!('entity_code' in data) || isOptStr(data.entity_code, 40)) &&
+        (!('entity_name' in data) || isOptStr(data.entity_name, 160)) &&
+        (!('entity_type' in data) || isOptStr(data.entity_type, 64)) &&
+        isNonEmptyStr(data.title, 160) &&
+        data.categories is list && data.categories.size() >= 1 && data.categories.size() <= 22 &&
+        isNonEmptyStr(data.description, 2000) &&
+        isNonEmptyStr(data.country, 80) &&
+        isNonEmptyStr(data.city, 80) &&
+        (!('district' in data) || isOptStr(data.district, 100)) &&
+        (!('address_label' in data) || isOptStr(data.address_label, 200)) &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.online_available is bool &&
+        data.daily_hours_limit is number && data.daily_hours_limit > 0 && data.daily_hours_limit <= 12 &&
+        data.on_location_available is bool &&
+        data.delivery_available is bool &&
+        (!('image_urls' in data) || (data.image_urls is list && data.image_urls.size() <= 10)) &&
+        (!('video_url' in data) || isOptStr(data.video_url, 512)) &&
+        (!('evidence_link' in data) || isOptStr(data.evidence_link, 512)) &&
+        (!('linked_listing_id' in data) || isOptStr(data.linked_listing_id, 128)) &&
+        (!('contact_info' in data) || isOptStr(data.contact_info, 200)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidServiceDemand(data) {
+      return data.keys().hasAll([
+          'demand_code', 'requester_uid', 'requester_auth_uid', 'target_type',
+          'target_id', 'target_title', 'category', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'demand_code', 'requester_uid', 'requester_auth_uid', 'target_type',
+          'target_id', 'target_title', 'provider_uid', 'category', 'notes', 'createdAt'
+        ]) &&
+        isNonEmptyStr(data.demand_code, 40) &&
+        isNonEmptyStr(data.requester_uid, 32) &&
+        isValidId(data.requester_auth_uid) &&
+        data.target_type in ['MapPin', 'Listing', 'Service'] &&
+        isNonEmptyStr(data.target_id, 128) &&
+        isNonEmptyStr(data.target_title, 160) &&
+        (!('provider_uid' in data) || (isOptStr(data.provider_uid, 32) && data.provider_uid != data.requester_uid)) &&
+        isNonEmptyStr(data.category, 100) &&
+        (!('notes' in data) || isOptStr(data.notes, 500)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLogisticsProvider(data) {
+      return data.keys().hasAll([
+          'provider_code', 'provider_uid', 'provider_auth_uid', 'provider_name',
+          'provider_mode', 'coverage_scope', 'coverage_areas', 'fee_points',
+          'delivered_categories', 'vehicle_or_method', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'provider_code', 'provider_uid', 'provider_auth_uid', 'provider_name',
+          'provider_mode', 'entity_id', 'entity_name', 'coverage_scope', 'coverage_areas',
+          'country', 'city', 'district', 'fee_points', 'delivered_categories',
+          'vehicle_or_method', 'notes', 'active', 'createdAt', 'updatedAt'
+        ]) &&
+        isNonEmptyStr(data.provider_code, 40) &&
+        isNonEmptyStr(data.provider_uid, 32) &&
+        isValidId(data.provider_auth_uid) &&
+        isNonEmptyStr(data.provider_name, 160) &&
+        data.provider_mode in ['Individual', 'Association'] &&
+        (!('entity_id' in data) || isOptStr(data.entity_id, 128)) &&
+        (!('entity_name' in data) || isOptStr(data.entity_name, 160)) &&
+        data.coverage_scope in ['District', 'City', 'Country', 'Global'] &&
+        data.coverage_areas is list && data.coverage_areas.size() >= 1 && data.coverage_areas.size() <= 50 &&
+        (!('country' in data) || isOptStr(data.country, 80)) &&
+        (!('city' in data) || isOptStr(data.city, 80)) &&
+        (!('district' in data) || isOptStr(data.district, 100)) &&
+        data.fee_points is number && data.fee_points >= 0 && data.fee_points <= 100000 &&
+        data.delivered_categories is list && data.delivered_categories.size() >= 1 && data.delivered_categories.size() <= 22 &&
+        isNonEmptyStr(data.vehicle_or_method, 160) &&
+        (!('notes' in data) || isOptStr(data.notes, 500)) &&
+        data.active is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // 4. Collection Rules
 
     match /test/connection {
@@ -1201,7 +1339,9 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          (existing().recognizer_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['direction', 'comment', 'updatedAt'])) ||
+          (existing().recognizer_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly([
+            'direction', 'appreciation_score', 'availability_score', 'service_category', 'map_pin_id', 'comment', 'updatedAt'
+          ])) ||
           (exists(/databases/$(database)/documents/profiles/$(request.auth.uid)) &&
             get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.universal_id == existing().target_uid &&
             incoming().diff(existing()).affectedKeys().hasOnly(['reply', 'replied_at', 'updatedAt']))
@@ -1232,7 +1372,9 @@ service cloud.firestore {
             'title', 'category', 'description', 'delivery_method', 'country', 'city', 'location', 'google_map_link',
             'contact_info', 'image_urls', 'video_url', 'evidence_link', 'price_points',
             'payment_model', 'end_date', 'investment_goal_points', 'budget_doc_url', 'presentation_url',
-            'linked_project_id', 'linked_entity_id', 'availability_status', 'is_deactivated', 'updatedAt'
+            'linked_project_id', 'linked_entity_id', 'availability_status', 'is_deactivated',
+            'on_location_available', 'delivery_available', 'delivery_categories', 'service_hours_limit', 'lat', 'lng',
+            'updatedAt'
           ])) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['obligation_status', 'updatedAt']) && incoming().obligation_status in ['None', 'HasObligations']) ||
           (incoming().diff(existing()).affectedKeys().hasOnly(['obligation_status', 'availability_status', 'updatedAt']) && incoming().obligation_status == 'HasObligations' && incoming().availability_status == 'Active')
@@ -1352,11 +1494,22 @@ service cloud.firestore {
     }
 
     match /orders/{orderId} {
-      allow get: if isVerifiedSignedIn() && isValidId(orderId) && (existing().buyer_auth_uid == request.auth.uid || existing().seller_auth_uid == request.auth.uid || isAdmin());
-      allow list: if isVerifiedSignedIn() && (resource.data.buyer_auth_uid == request.auth.uid || resource.data.seller_auth_uid == request.auth.uid || isAdmin());
+      allow get: if isVerifiedSignedIn() && isValidId(orderId) && (
+        existing().buyer_auth_uid == request.auth.uid ||
+        existing().seller_auth_uid == request.auth.uid ||
+        existing().get('logistics_provider_auth_uid', '') == request.auth.uid ||
+        isAdmin()
+      );
+      allow list: if isVerifiedSignedIn() && (
+        resource.data.buyer_auth_uid == request.auth.uid ||
+        resource.data.seller_auth_uid == request.auth.uid ||
+        resource.data.get('logistics_provider_auth_uid', '') == request.auth.uid ||
+        isAdmin()
+      );
       allow create: if isVerifiedSignedIn() && isValidId(orderId) && isValidOrder(incoming()) &&
         incoming().buyer_auth_uid == request.auth.uid &&
         incoming().seller_auth_uid != request.auth.uid &&
+        (!('logistics_provider_auth_uid' in incoming()) || incoming().logistics_provider_auth_uid == '' || incoming().logistics_provider_auth_uid != request.auth.uid) &&
         !isSelfDealingListingOrder(incoming().listing_id) &&
         (incoming().listing_id in ['lst_1', 'lst_2', 'lst_3'] || exists(/databases/$(database)/documents/listings/$(incoming().listing_id))) &&
         incoming().createdAt == request.time &&
@@ -1371,6 +1524,25 @@ service cloud.firestore {
             (existing().buyer_auth_uid == request.auth.uid &&
               incoming().diff(existing()).affectedKeys().hasOnly(['order_status', 'delivery_status', 'rejection_reason', 'obligation_status', 'updatedAt']) &&
               (incoming().order_status != 'Cancelled' || existing().delivery_status == 'Awaiting')) ||
+            (existing().buyer_auth_uid == request.auth.uid &&
+              (!('logistics_provider_auth_uid' in incoming()) || incoming().logistics_provider_auth_uid != request.auth.uid) &&
+              incoming().order_status == existing().order_status &&
+              incoming().delivery_status == existing().delivery_status &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'delivery_option', 'logistics_provider_id', 'logistics_provider_uid',
+                'logistics_provider_auth_uid', 'logistics_provider_name',
+                'delivery_fee_points', 'delivery_payment_status', 'delivery_coverage_scope',
+                'obligation_status', 'updatedAt'
+              ])) ||
+            (existing().get('logistics_provider_auth_uid', '') == request.auth.uid &&
+              existing().buyer_auth_uid != request.auth.uid &&
+              incoming().delivery_payment_status == 'Confirmed Completed' &&
+              incoming().delivery_status == 'Delivered' &&
+              incoming().order_status == 'Completed' &&
+              incoming().obligation_status == 'None' &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'delivery_payment_status', 'delivery_status', 'order_status', 'obligation_status', 'updatedAt'
+              ])) ||
             (existing().seller_auth_uid == request.auth.uid &&
               existing().delivery_status == 'Awaiting' &&
               incoming().order_status == 'Cancelled' &&
@@ -1663,6 +1835,61 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         (isAdmin() || (existing().target_auth_uid == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['read'])));
       allow delete: if isAdmin() && isValidId(notifId);
+    }
+
+    match /map_service_pins/{pinId} {
+      allow get: if isVerifiedSignedIn() && isValidId(pinId);
+      allow list: if isVerifiedSignedIn() && resource.data.daily_hours_limit > 0;
+      allow create: if isVerifiedSignedIn() && isValidId(pinId) && isValidMapServicePin(incoming()) &&
+        incoming().owner_auth_uid == request.auth.uid &&
+        (incoming().actor_mode == 'Individual' || isAdmin() || isControllerOfEntity(incoming().entity_id)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedSignedIn() && isValidId(pinId) && isValidMapServicePin(incoming()) &&
+        incoming().owner_uid == existing().owner_uid &&
+        incoming().owner_auth_uid == existing().owner_auth_uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          existing().owner_auth_uid == request.auth.uid ||
+          (existing().actor_mode == 'Entity' && isControllerOfEntity(existing().get('entity_id', '')))
+        );
+      allow delete: if isVerifiedSignedIn() && isValidId(pinId) && (
+        isAdmin() ||
+        existing().owner_auth_uid == request.auth.uid ||
+        (existing().actor_mode == 'Entity' && isControllerOfEntity(existing().get('entity_id', '')))
+      );
+    }
+
+    match /service_demands/{demandId} {
+      allow get: if isVerifiedSignedIn() && isValidId(demandId);
+      allow list: if isVerifiedSignedIn() && resource.data.target_type in ['MapPin', 'Listing', 'Service'];
+      allow create: if isVerifiedSignedIn() && isValidId(demandId) && isValidServiceDemand(incoming()) &&
+        incoming().requester_auth_uid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isAdmin() && isValidId(demandId) && isValidServiceDemand(incoming());
+      allow delete: if isVerifiedSignedIn() && isValidId(demandId) && (existing().requester_auth_uid == request.auth.uid || isAdmin());
+    }
+
+    match /logistics_providers/{providerId} {
+      allow get: if isVerifiedSignedIn() && isValidId(providerId);
+      allow list: if isVerifiedSignedIn() && resource.data.coverage_scope in ['District', 'City', 'Country', 'Global'];
+      allow create: if isVerifiedSignedIn() && isValidId(providerId) && isValidLogisticsProvider(incoming()) &&
+        incoming().provider_auth_uid == request.auth.uid &&
+        (incoming().provider_mode == 'Individual' ||
+          !('entity_id' in incoming()) ||
+          incoming().entity_id == '' ||
+          isAdmin() ||
+          isControllerOfEntity(incoming().entity_id)) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedSignedIn() && isValidId(providerId) && isValidLogisticsProvider(incoming()) &&
+        incoming().provider_uid == existing().provider_uid &&
+        incoming().provider_auth_uid == existing().provider_auth_uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || existing().provider_auth_uid == request.auth.uid);
+      allow delete: if isVerifiedSignedIn() && isValidId(providerId) && (existing().provider_auth_uid == request.auth.uid || isAdmin());
     }
   }
 }

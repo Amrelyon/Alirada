@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   BookOpen,
   Compass,
@@ -80,11 +80,36 @@ const AliradaWorkspace: React.FC = () => {
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
   const myBalance = currentMetrics?.balance ?? 0;
+
+  useEffect(() => {
+    const handleQuota = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', handleQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', handleQuota);
+  }, []);
+
+  const mapsQuotaBanner = mapsQuotaExceeded ? (
+    <div className="bg-amber-50 dark:bg-amber-950/90 border-b border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-100 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm">
+      <span>
+        Google Maps Platform quota reached. If you are the app owner, visit{' '}
+        <a
+          href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline font-semibold text-amber-950 dark:text-amber-50 hover:text-amber-800 dark:hover:text-amber-200"
+        >
+          maps developer site
+        </a>{' '}
+        for instructions to update your account.
+      </span>
+    </div>
+  ) : null;
 
   if (isEmbedMode && (activeCheckoutRefCode || activeGeneralWidgetCode)) {
     return (
       <div className="min-h-screen bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100 flex flex-col">
+        {mapsQuotaBanner}
         <header className="h-12 bg-white/95 dark:bg-[#101318]/95 border-b border-stone-200 dark:border-stone-800/80 px-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <AliradaLogo size={22} />
@@ -277,6 +302,7 @@ const AliradaWorkspace: React.FC = () => {
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0 w-full">
+        {mapsQuotaBanner}
         {/* Top Bar (3-zone contract, <= 56px height) */}
         <header className="sticky top-0 z-20 h-14 w-full max-w-full overflow-x-hidden bg-white/90 dark:bg-[#101318]/90 backdrop-blur-md border-b border-stone-200 dark:border-stone-800/80 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-4">
           {/* Zone 1: Mobile Brand / Desktop Sidebar Toggle + Section Title */}

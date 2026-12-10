@@ -1425,10 +1425,10 @@ export const PaymentsExchangeView: React.FC = () => {
               <div>
                 <p className="text-stone-500 dark:text-stone-400">P2P Reference Rate</p>
                 <p className="text-xl font-mono-tabular font-bold text-emerald-700 dark:text-emerald-400">
-                  ${poolMetrics.karamUsdPeg.toFixed(2)} USD / KRM
+                  ${poolMetrics.karamUsdPeg.toFixed(4)} USD / KRM
                 </p>
                 <p className="text-[11px] text-stone-500">
-                  Initial $10.00 USD baseline · Admin-adjustable for purchasing power
+                  1,000 KRM Calibration (8.00 SAR ≈ $2.1333 USD) · Admin-adjustable
                 </p>
               </div>
               <div>
@@ -1462,7 +1462,7 @@ export const PaymentsExchangeView: React.FC = () => {
 
             <div className="pt-3 border-t border-stone-200 dark:border-stone-800 flex flex-wrap items-center gap-2 font-mono-tabular">
               <span className="font-sans font-semibold text-stone-700 dark:text-stone-300 me-1">
-                1 Karam (${poolMetrics.karamUsdPeg.toFixed(2)} USD) Aligned World Rates:
+                1 Karam (${poolMetrics.karamUsdPeg.toFixed(4)} USD) Aligned World Rates:
               </span>
               {Object.entries(poolMetrics.currencyRates).map(([cur, rate]) => (
                 <span
@@ -1481,10 +1481,10 @@ export const PaymentsExchangeView: React.FC = () => {
               className="lg:col-span-5 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4 text-xs"
             >
               <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
-                P2P Cash-In &amp; Cash-Out (${poolMetrics.karamUsdPeg.toFixed(2)} USD / KRM)
+                P2P Cash-In &amp; Cash-Out (${poolMetrics.karamUsdPeg.toFixed(4)} USD / KRM)
               </h2>
               <p className="text-stone-500 dark:text-stone-400 leading-relaxed">
-                Exchange Karam directly with other Alirada members at <strong>${poolMetrics.karamUsdPeg.toFixed(2)} USD per 1 KRM</strong> (initially referenced at $10.00 USD and adjustable by Admin to preserve Karam&apos;s purchasing power). Cash In by posting a buy request or accepting any seller&apos;s escrowed offer; Cash Out by locking positive KRM for another user to pay you cash.
+                Exchange Karam directly with other Alirada members at <strong>${poolMetrics.karamUsdPeg.toFixed(4)} USD per 1 KRM</strong> (calibrated at 8.00 SAR ≈ $2.1333 USD; initial $10.00 baseline; admin-adjustable to preserve Karam&apos;s purchasing power). Cash In by posting a buy request or accepting any seller&apos;s escrowed offer; Cash Out by locking positive KRM for another user to pay you cash.
               </p>
 
               <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-stone-100 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800">

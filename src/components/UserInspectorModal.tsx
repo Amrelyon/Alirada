@@ -23,8 +23,14 @@ import { useAlirada } from '../context/AliradaContext';
 import { normalizeMediaImageUrl, sanitizeExternalLink } from '../lib/mediaUtils';
 import {
   computeRecognitionIntegrity,
+  computeRecognitionTrust,
   hasDealtWithUid,
 } from '../lib/ledgerMath';
+import {
+  APPRECIATION_SCALE,
+  AVAILABILITY_SCALE,
+  EXACT_22_SERVICE_CATEGORIES,
+} from '../data/masterData';
 import { VisibilityScope } from '../types/alirada';
 import { UserAvatar } from './UserAvatar';
 import { LiveCameraCapture } from './LiveCameraCapture';
@@ -60,6 +66,9 @@ export const UserInspectorModal: React.FC = () => {
   } = useAlirada();
 
   const [direction, setDirection] = useState<'UPWARD' | 'COMPENSATE'>('UPWARD');
+  const [appreciationScore, setAppreciationScore] = useState<number>(6);
+  const [availabilityScore, setAvailabilityScore] = useState<number>(4);
+  const [recognitionCategory, setRecognitionCategory] = useState<string>(EXACT_22_SERVICE_CATEGORIES[0]);
   const [comment, setComment] = useState('');
   const [submittingVote, setSubmittingVote] = useState(false);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
@@ -113,9 +122,15 @@ export const UserInspectorModal: React.FC = () => {
     }
     if (myExistingVote) {
       setDirection(myExistingVote.direction);
+      setAppreciationScore(myExistingVote.appreciation_score || 6);
+      setAvailabilityScore(myExistingVote.availability_score || 4);
+      setRecognitionCategory(myExistingVote.service_category || EXACT_22_SERVICE_CATEGORIES[0]);
       setComment(myExistingVote.comment || '');
     } else {
       setDirection('UPWARD');
+      setAppreciationScore(6);
+      setAvailabilityScore(4);
+      setRecognitionCategory(EXACT_22_SERVICE_CATEGORIES[0]);
       setComment('');
     }
   }, [
@@ -126,6 +141,9 @@ export const UserInspectorModal: React.FC = () => {
     profile?.charity_requested,
     myExistingVote?.id,
     myExistingVote?.direction,
+    myExistingVote?.appreciation_score,
+    myExistingVote?.availability_score,
+    myExistingVote?.service_category,
     myExistingVote?.comment,
   ]);
 
@@ -196,6 +214,7 @@ export const UserInspectorModal: React.FC = () => {
   const metrics =
     (profile.uid ? authMetricsMap[profile.uid] : undefined) ?? metricsMap[profile.universal_id];
   const votesForUser = recognitionVotes.filter((v) => v.target_uid === profile.universal_id);
+  const recognitionTrust = computeRecognitionTrust(profile.universal_id, recognitionVotes);
   const recognitionIntegrity = computeRecognitionIntegrity(profile.universal_id, recognitionVotes);
   const totalLogsForUser = serviceLogs.filter(
     (l) => l.provider_uid === profile.universal_id || l.recipient_uid === profile.universal_id
@@ -241,7 +260,11 @@ export const UserInspectorModal: React.FC = () => {
     if (submittingVote) return;
     setSubmittingVote(true);
     try {
-      await castRecognitionVote(profile.universal_id, direction, comment);
+      await castRecognitionVote(profile.universal_id, direction, comment, {
+        appreciation_score: appreciationScore,
+        availability_score: availabilityScore,
+        service_category: recognitionCategory,
+      });
     } finally {
       setSubmittingVote(false);
     }
@@ -886,6 +909,21 @@ export const UserInspectorModal: React.FC = () => {
             </div>
           </div>
 
+          {/* Recognition Trust Consensus Summary */}
+          <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-xs space-y-1.5">
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <span className="font-semibold text-stone-900 dark:text-stone-100">
+                Recognition Trust (Majority Hourly Karam Valuation)
+              </span>
+              <span className="font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
+                {recognitionTrust.trustedHourlyKaram} KRM / hr
+              </span>
+            </div>
+            <p className="font-mono-tabular text-[11px] text-stone-600 dark:text-stone-300">
+              Majority Appreciation: {recognitionTrust.majorityAppreciation}/10 · Majority Availability: {recognitionTrust.majorityAvailability}/10 · Mean: {recognitionTrust.meanAppreciation} / {recognitionTrust.meanAvailability} · Consensus: {recognitionTrust.consensusSharePct}% ({recognitionTrust.voteCount} rated)
+            </p>
+          </div>
+
           {/* Recognizer & Recognized UID Uniqueness & Similarity Audit Box */}
           <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 text-xs space-y-2">
             <div className="flex items-center justify-between flex-wrap gap-2">
@@ -980,6 +1018,20 @@ export const UserInspectorModal: React.FC = () => {
                           >
                             {v.direction}
                           </span>
+                          {(v.appreciation_score || v.availability_score) && (
+                            <>
+                              <span className="text-stone-400">·</span>
+                              <span className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37]">
+                                A{v.appreciation_score || 5}/Av{v.availability_score || 5} ({(((v.appreciation_score || 5) / (v.availability_score || 5))).toFixed(2)} KRM/hr)
+                              </span>
+                            </>
+                          )}
+                          {v.service_category && (
+                            <>
+                              <span className="text-stone-400">·</span>
+                              <span className="text-stone-500">{v.service_category}</span>
+                            </>
+                          )}
                         </div>
                         <p className="text-stone-600 dark:text-stone-300">{v.comment}</p>
                       </div>
@@ -1094,6 +1146,59 @@ export const UserInspectorModal: React.FC = () => {
                     Compensate (Corrective)
                   </button>
                 </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                  <div>
+                    <label className="block font-medium text-stone-600 dark:text-stone-300 mb-1">
+                      Appreciation (1–10)
+                    </label>
+                    <select
+                      value={appreciationScore}
+                      onChange={(e) => setAppreciationScore(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                    >
+                      {APPRECIATION_SCALE.map((a) => (
+                        <option key={a.score} value={a.score}>
+                          {a.score} — {a.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-stone-600 dark:text-stone-300 mb-1">
+                      Availability Scarcity (1–10)
+                    </label>
+                    <select
+                      value={availabilityScore}
+                      onChange={(e) => setAvailabilityScore(Number(e.target.value))}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                    >
+                      {AVAILABILITY_SCALE.map((a) => (
+                        <option key={a.score} value={a.score}>
+                          {a.score} — {a.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-stone-600 dark:text-stone-300 mb-1">
+                      Service Category
+                    </label>
+                    <select
+                      value={recognitionCategory}
+                      onChange={(e) => setRecognitionCategory(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                    >
+                      {EXACT_22_SERVICE_CATEGORIES.map((cat) => (
+                        <option key={cat} value={cat}>
+                          {cat}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <p className="text-[11px] font-mono-tabular text-stone-500 dark:text-stone-400">
+                  Rated Equation Impact: {(appreciationScore / availabilityScore).toFixed(2)} KRM/hr ({appreciationScore} ÷ {availabilityScore})
+                </p>
                 <div className="flex gap-2">
                   <input
                     type="text"

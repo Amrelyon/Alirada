@@ -12,12 +12,15 @@ import {
   PoolLiquidityMetrics,
   Project,
   ProjectInvestmentReport,
+  RecognitionTrustSummary,
   RecognitionVote,
   RequestedServantLog,
   ServiceLog,
   SystemConfigState,
   TransactionRef,
 } from '../types/alirada';
+
+export const DEFAULT_KARAM_USD_REFERENCE = 2.1333;
 
 export function generateReceiptNumber(prefix = 'RCP'): string {
   const now = new Date();
@@ -214,6 +217,128 @@ function round2(value: number): number {
   return Number((Number.isFinite(value) ? value : 0).toFixed(2));
 }
 
+export function calculateKaramEquation(
+  hours: number,
+  appreciationScore: number,
+  availabilityScore: number
+): number {
+  const safeHours = Math.min(12, Math.max(0, Number(hours) || 0));
+  const safeAppreciation = Math.min(10, Math.max(1, Number(appreciationScore) || 1));
+  const safeAvailability = Math.min(10, Math.max(1, Number(availabilityScore) || 1));
+  return round2((safeHours * safeAppreciation) / safeAvailability);
+}
+
+function findMajorityScore(values: number[], fallback: number): { majority: number; matchCount: number } {
+  if (values.length === 0) return { majority: fallback, matchCount: 0 };
+  const counts: Record<number, number> = {};
+  for (const v of values) {
+    const rounded = Math.min(10, Math.max(1, Math.round(v)));
+    counts[rounded] = (counts[rounded] || 0) + 1;
+  }
+  const mean = values.reduce((a, b) => a + b, 0) / values.length;
+  let bestScore = fallback;
+  let bestCount = -1;
+  for (const [scoreStr, count] of Object.entries(counts)) {
+    const score = Number(scoreStr);
+    if (
+      count > bestCount ||
+      (count === bestCount && Math.abs(score - mean) < Math.abs(bestScore - mean))
+    ) {
+      bestScore = score;
+      bestCount = count;
+    }
+  }
+  return { majority: bestScore, matchCount: bestCount };
+}
+
+export function computeRecognitionTrust(
+  targetUid: string,
+  recognitionVotes: RecognitionVote[],
+  categoryFilter?: string
+): RecognitionTrustSummary {
+  const normalizedTarget = normUid(targetUid);
+  const relevantVotes = recognitionVotes.filter(
+    (v) =>
+      normUid(v.target_uid) === normalizedTarget &&
+      (!categoryFilter || !v.service_category || v.service_category === categoryFilter)
+  );
+  const ratedVotes = relevantVotes.filter(
+    (v) =>
+      Number(v.appreciation_score) >= 1 &&
+      Number(v.appreciation_score) <= 10 &&
+      Number(v.availability_score) >= 1 &&
+      Number(v.availability_score) <= 10
+  );
+
+  const appValues = ratedVotes.map((v) => Number(v.appreciation_score));
+  const availValues = ratedVotes.map((v) => Number(v.availability_score));
+
+  const meanAppreciation =
+    appValues.length > 0 ? round2(appValues.reduce((a, b) => a + b, 0) / appValues.length) : 5;
+  const meanAvailability =
+    availValues.length > 0 ? round2(availValues.reduce((a, b) => a + b, 0) / availValues.length) : 5;
+
+  const pairCounts: Record<string, { app: number; avail: number; count: number }> = {};
+  for (const v of ratedVotes) {
+    const a = Math.min(10, Math.max(1, Math.round(Number(v.appreciation_score))));
+    const av = Math.min(10, Math.max(1, Math.round(Number(v.availability_score))));
+    const key = `${a}:${av}`;
+    if (!pairCounts[key]) pairCounts[key] = { app: a, avail: av, count: 0 };
+    pairCounts[key].count += 1;
+  }
+
+  let majorityAppreciation = findMajorityScore(appValues, 5).majority;
+  let majorityAvailability = findMajorityScore(availValues, 5).majority;
+  let consensusCount = 0;
+
+  const sortedPairs = Object.values(pairCounts).sort((x, y) => y.count - x.count);
+  if (sortedPairs.length > 0 && sortedPairs[0].count > 1) {
+    majorityAppreciation = sortedPairs[0].app;
+    majorityAvailability = sortedPairs[0].avail;
+    consensusCount = sortedPairs[0].count;
+  } else if (ratedVotes.length > 0) {
+    const appMaj = findMajorityScore(appValues, Math.round(meanAppreciation));
+    const availMaj = findMajorityScore(availValues, Math.round(meanAvailability));
+    majorityAppreciation = appMaj.majority;
+    majorityAvailability = availMaj.majority;
+    consensusCount = Math.min(appMaj.matchCount, availMaj.matchCount);
+  }
+
+  const trustedHourlyKaram = calculateKaramEquation(1, majorityAppreciation, majorityAvailability);
+  const consensusSharePct =
+    ratedVotes.length > 0 ? Math.round((consensusCount / ratedVotes.length) * 100) : 0;
+
+  const categoryBreakdown: RecognitionTrustSummary['categoryBreakdown'] = {};
+  const categories = Array.from(
+    new Set(ratedVotes.map((v) => (v.service_category || '').trim()).filter(Boolean))
+  );
+  for (const cat of categories) {
+    const catVotes = ratedVotes.filter((v) => v.service_category === cat);
+    const catApps = catVotes.map((v) => Number(v.appreciation_score));
+    const catAvails = catVotes.map((v) => Number(v.availability_score));
+    const majA = findMajorityScore(catApps, 5).majority;
+    const majAv = findMajorityScore(catAvails, 5).majority;
+    categoryBreakdown[cat] = {
+      voteCount: catVotes.length,
+      majorityAppreciation: majA,
+      majorityAvailability: majAv,
+      trustedHourlyKaram: calculateKaramEquation(1, majA, majAv),
+    };
+  }
+
+  return {
+    targetUid: normalizedTarget,
+    voteCount: ratedVotes.length,
+    majorityAppreciation,
+    majorityAvailability,
+    meanAppreciation,
+    meanAvailability,
+    trustedHourlyKaram,
+    consensusSharePct,
+    categoryBreakdown,
+  };
+}
+
 export function isC2POrderConnectedRef(r: TransactionRef, orders?: Order[]): boolean {
   if (r.ref_type !== 'C2P') return false;
   if (orders) {
@@ -296,6 +421,32 @@ export function computeUserLedgerMetrics(
           o.delivery_status === 'Delivered'
       )
       .reduce((acc, o) => acc + (Number(o.total_points) || 0), 0)
+  );
+
+  const deliveryFeesSpent = round2(
+    orders
+      .filter(
+        (o) =>
+          isMe(o.buyer_auth_uid, o.buyer_uid) &&
+          o.delivery_option === 'Delivery Service' &&
+          o.delivery_payment_status === 'Confirmed Completed' &&
+          o.order_status !== 'Rejected' &&
+          o.order_status !== 'Cancelled'
+      )
+      .reduce((acc, o) => acc + (Number(o.delivery_fee_points) || 0), 0)
+  );
+
+  const deliveryFeesEarned = round2(
+    orders
+      .filter(
+        (o) =>
+          isMe(o.logistics_provider_auth_uid, o.logistics_provider_uid) &&
+          o.delivery_option === 'Delivery Service' &&
+          o.delivery_payment_status === 'Confirmed Completed' &&
+          o.order_status !== 'Rejected' &&
+          o.order_status !== 'Cancelled'
+      )
+      .reduce((acc, o) => acc + (Number(o.delivery_fee_points) || 0), 0)
   );
 
   const investmentsOut = round2(
@@ -412,9 +563,17 @@ export function computeUserLedgerMetrics(
   const carriedBalance = round2(Number(profile.carried_balance) || 0);
 
   const deductions = round2(
-    requestedDeductions + ordersSpent + investmentsOut + refsOut + batchOut + exchangeOut
+    requestedDeductions +
+      ordersSpent +
+      deliveryFeesSpent +
+      investmentsOut +
+      refsOut +
+      batchOut +
+      exchangeOut
   );
-  const credits_in = round2(ordersEarned + dividendsIn + refsIn + batchIn + exchangeIn);
+  const credits_in = round2(
+    ordersEarned + deliveryFeesEarned + dividendsIn + refsIn + batchIn + exchangeIn
+  );
 
   const total_earned = round2(score_earned + credits_in);
   const total_deductions = round2(deductions + penaltyScore);
@@ -451,6 +610,7 @@ export function computeUserLedgerMetrics(
     earning_breakdown: {
       services: score_earned,
       orders_sold: ordersEarned,
+      delivery_fees_in: deliveryFeesEarned,
       dividends: dividendsIn,
       c2p_p2p_in: refsIn,
       batch_in: batchIn,
@@ -459,6 +619,7 @@ export function computeUserLedgerMetrics(
     deduction_breakdown: {
       requested_servants: requestedDeductions,
       orders_spent: ordersSpent,
+      delivery_fees_out: deliveryFeesSpent,
       investments_out: investmentsOut,
       c2p_p2p_out: refsOut,
       batch_out: batchOut,
@@ -998,6 +1159,14 @@ export function buildUidUnifiedTransactions(
     const isConfirmed = confStatus === 'Confirmed';
     const isDisputed = confStatus === 'Disputed';
     const isPendingConf = confStatus === 'Pending Confirmation';
+    const equationLabel =
+      l.appreciation_score && l.availability_score
+        ? `Karam Equation (${l.hours}h × A${l.appreciation_score} ÷ Av${l.availability_score})`
+        : `Service Score (${l.hours}h × H${l.hardship})`;
+    const equationShort =
+      l.appreciation_score && l.availability_score
+        ? `${l.hours}h × A${l.appreciation_score}/Av${l.availability_score}`
+        : `${l.hours}h × H${l.hardship}`;
     if (normUid(l.provider_uid) === normalized) {
       rows.push({
         id: `srv_p_${l.id}`,
@@ -1013,7 +1182,7 @@ export function buildUidUnifiedTransactions(
         amount: l.final_score,
         direction: isConfirmed ? '+' : 'Escrow',
         status: confStatus,
-        payment_model: 'Service Score (Hours × Hardship)',
+        payment_model: equationLabel,
         confirmation_status: confStatus,
         confirmed_by_uid: l.confirmed_by_uid || (isConfirmed ? l.recipient_uid : undefined),
         confirmed_at: l.confirmed_at,
@@ -1024,7 +1193,7 @@ export function buildUidUnifiedTransactions(
         evidence_link: l.evidence_link,
         google_map_link: l.google_map_link,
         notes: l.notes,
-        summary: `Served: ${l.service_type} (${l.hours}h × H${l.hardship}) · ${confStatus}`,
+        summary: `Served: ${l.service_type} (${equationShort}) · ${confStatus}`,
         created_at: l.created_at,
       });
     }
@@ -1043,7 +1212,7 @@ export function buildUidUnifiedTransactions(
         amount: l.final_score,
         direction: 'Escrow',
         status: isDisputed ? 'Disputed' : isConfirmed ? 'Confirmed Received' : 'Pending Receiver Confirmation',
-        payment_model: 'Service Score (Hours × Hardship)',
+        payment_model: equationLabel,
         confirmation_status: confStatus,
         confirmed_by_uid: l.confirmed_by_uid || (isConfirmed ? l.recipient_uid : undefined),
         confirmed_at: l.confirmed_at,
@@ -1054,7 +1223,7 @@ export function buildUidUnifiedTransactions(
         evidence_link: l.evidence_link,
         google_map_link: l.google_map_link,
         notes: l.notes,
-        summary: `Received: ${l.service_type} (${l.hours}h × H${l.hardship}) · ${confStatus}`,
+        summary: `Received: ${l.service_type} (${equationShort}) · ${confStatus}`,
         created_at: l.created_at,
       });
     }
@@ -1211,6 +1380,76 @@ export function buildUidUnifiedTransactions(
         summary: `Sale ${o.listing_code} × ${o.quantity}${o.c2p_ref_code ? ` · Ref ${o.c2p_ref_code}` : ''}${isOrphaned ? ` · Orphaned listing_id: ${o.listing_id}` : ''}`,
         created_at: o.created_at,
       });
+    }
+    if (
+      o.delivery_option === 'Delivery Service' &&
+      (Number(o.delivery_fee_points) || 0) > 0 &&
+      o.logistics_provider_uid &&
+      !isRejectedOrCancelled
+    ) {
+      const fee = round2(Number(o.delivery_fee_points) || 0);
+      const feeConfirmed = o.delivery_payment_status === 'Confirmed Completed';
+      const feeStatusLabel = o.delivery_payment_status || 'Pending On Delivery';
+      if (normUid(o.buyer_uid) === normalized) {
+        rows.push({
+          id: `deliv_fee_b_${o.id}`,
+          rawId: o.id,
+          recordType: 'order',
+          receipt_number: `${rcp}-DLV`,
+          code: `${o.order_number}-DLV`,
+          category: 'Order',
+          role: 'Issuer / Sender',
+          issuerUid: o.buyer_uid,
+          receiverUid: o.logistics_provider_uid,
+          counterpartyUid: o.logistics_provider_uid,
+          amount: fee,
+          direction: feeConfirmed ? '-' : 'Escrow',
+          status: `Delivery Fee · ${feeStatusLabel}`,
+          payment_model: `Logistics Delivery (${o.delivery_coverage_scope || 'City'})`,
+          confirmation_status: feeConfirmed
+            ? `Confirmed by ${o.logistics_provider_uid}`
+            : feeStatusLabel,
+          confirmed_by_uid: feeConfirmed ? o.logistics_provider_uid : undefined,
+          logged_date: o.order_date,
+          linked_order_number: o.order_number,
+          linked_listing_code: o.listing_code,
+          listingId: o.listing_id,
+          obligationStatus: feeConfirmed ? 'None' : 'HasObligations',
+          isUnfulfilled: !feeConfirmed,
+          summary: `Logistics Delivery by ${o.logistics_provider_name || o.logistics_provider_uid} (${o.order_number})`,
+          created_at: o.created_at,
+        });
+      }
+      if (normUid(o.logistics_provider_uid) === normalized) {
+        rows.push({
+          id: `deliv_fee_l_${o.id}`,
+          rawId: o.id,
+          recordType: 'order',
+          receipt_number: `${rcp}-DLV`,
+          code: `${o.order_number}-DLV`,
+          category: 'Order',
+          role: 'Receiver / Counterparty',
+          issuerUid: o.buyer_uid,
+          receiverUid: o.logistics_provider_uid,
+          counterpartyUid: o.buyer_uid,
+          amount: fee,
+          direction: feeConfirmed ? '+' : 'Escrow',
+          status: `Delivery Fee · ${feeStatusLabel}`,
+          payment_model: `Logistics Delivery (${o.delivery_coverage_scope || 'City'})`,
+          confirmation_status: feeConfirmed
+            ? `Confirmed by ${o.logistics_provider_uid}`
+            : feeStatusLabel,
+          confirmed_by_uid: feeConfirmed ? o.logistics_provider_uid : undefined,
+          logged_date: o.order_date,
+          linked_order_number: o.order_number,
+          linked_listing_code: o.listing_code,
+          listingId: o.listing_id,
+          obligationStatus: feeConfirmed ? 'None' : 'HasObligations',
+          isUnfulfilled: !feeConfirmed,
+          summary: `Logistics Delivery payout for ${o.order_number} (Buyer ${o.buyer_uid})`,
+          created_at: o.created_at,
+        });
+      }
     }
   }
 
@@ -1683,6 +1922,14 @@ export function buildAllUnifiedTransactions(
     const rcp = resolveReceiptNumber(l.receipt_number, l.log_number);
     const confStatus = l.confirmation_status || 'Confirmed';
     const isPending = confStatus === 'Pending Confirmation';
+    const equationLabel =
+      l.appreciation_score && l.availability_score
+        ? `Karam Equation (${l.hours}h × A${l.appreciation_score} ÷ Av${l.availability_score})`
+        : `Service Score (${l.hours}h × H${l.hardship})`;
+    const equationShort =
+      l.appreciation_score && l.availability_score
+        ? `${l.hours}h × A${l.appreciation_score}/Av${l.availability_score}`
+        : `${l.hours}h × H${l.hardship}`;
     rows.push({
       id: `all_srv_${l.id}`,
       rawId: l.id,
@@ -1697,7 +1944,7 @@ export function buildAllUnifiedTransactions(
       amount: l.final_score,
       direction: confStatus === 'Confirmed' ? '+' : 'Escrow',
       status: confStatus,
-      payment_model: 'Service Score (Hours × Hardship)',
+      payment_model: equationLabel,
       confirmation_status: confStatus,
       confirmed_by_uid: l.confirmed_by_uid || (confStatus === 'Confirmed' ? l.recipient_uid : undefined),
       confirmed_at: l.confirmed_at,
@@ -1708,7 +1955,7 @@ export function buildAllUnifiedTransactions(
       evidence_link: l.evidence_link,
       google_map_link: l.google_map_link,
       notes: l.notes,
-      summary: `${l.service_type} (${l.hours}h × H${l.hardship}) · ${confStatus}`,
+      summary: `${l.service_type} (${equationShort}) · ${confStatus}`,
       created_at: l.created_at,
     });
   }
@@ -1797,6 +2044,44 @@ export function buildAllUnifiedTransactions(
       summary: `Order ${o.listing_code} × ${o.quantity}${o.c2p_ref_code ? ` · Ref ${o.c2p_ref_code}` : ''}${isOrphaned ? ` · Orphaned listing_id: ${o.listing_id}` : ''}`,
       created_at: o.created_at,
     });
+    if (
+      o.delivery_option === 'Delivery Service' &&
+      (Number(o.delivery_fee_points) || 0) > 0 &&
+      o.logistics_provider_uid &&
+      !isRejectedOrCancelled
+    ) {
+      const fee = round2(Number(o.delivery_fee_points) || 0);
+      const feeConfirmed = o.delivery_payment_status === 'Confirmed Completed';
+      const feeStatusLabel = o.delivery_payment_status || 'Pending On Delivery';
+      rows.push({
+        id: `all_dlv_${o.id}`,
+        rawId: o.id,
+        recordType: 'order',
+        receipt_number: `${rcp}-DLV`,
+        code: `${o.order_number}-DLV`,
+        category: 'Order',
+        role: 'Issuer / Sender',
+        issuerUid: o.buyer_uid,
+        receiverUid: o.logistics_provider_uid,
+        counterpartyUid: o.logistics_provider_uid,
+        amount: fee,
+        direction: feeConfirmed ? '+' : 'Escrow',
+        status: `Delivery Fee · ${feeStatusLabel}`,
+        payment_model: `Logistics Delivery (${o.delivery_coverage_scope || 'City'})`,
+        confirmation_status: feeConfirmed
+          ? `Confirmed by ${o.logistics_provider_uid}`
+          : feeStatusLabel,
+        confirmed_by_uid: feeConfirmed ? o.logistics_provider_uid : undefined,
+        logged_date: o.order_date,
+        linked_order_number: o.order_number,
+        linked_listing_code: o.listing_code,
+        listingId: o.listing_id,
+        obligationStatus: feeConfirmed ? 'None' : 'HasObligations',
+        isUnfulfilled: !feeConfirmed,
+        summary: `Logistics Delivery: ${o.buyer_uid} → ${o.logistics_provider_uid} (${o.logistics_provider_name || 'Courier'})`,
+        created_at: o.created_at,
+      });
+    }
   }
 
   for (const r of data.transactionRefs) {
@@ -2210,7 +2495,7 @@ export function karamToUsd(
   karam: number,
   config?: Partial<SystemConfigState>
 ): number {
-  const peg = Math.max(0.01, Number(config?.karam_usd_peg) || 10);
+  const peg = Math.max(0.01, Number(config?.karam_usd_peg) || DEFAULT_KARAM_USD_REFERENCE);
   return round2((Number(karam) || 0) * peg);
 }
 
@@ -2220,7 +2505,7 @@ export function computePoolLiquidityMetrics(
   pointExchanges: PointExchange[],
   config: Partial<SystemConfigState>
 ): PoolLiquidityMetrics {
-  const karamUsdPeg = Math.max(0.01, Number(config.karam_usd_peg) || 10);
+  const karamUsdPeg = Math.max(0.01, Number(config.karam_usd_peg) || DEFAULT_KARAM_USD_REFERENCE);
   const currencyRates = getAlignedCurrencyRates(config);
 
   const openCashOutOffers = pointExchanges.filter(

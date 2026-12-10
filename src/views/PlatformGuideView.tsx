@@ -11,7 +11,11 @@ import {
   Users,
 } from 'lucide-react';
 import { AppSection, useAlirada } from '../context/AliradaContext';
-import { HARDSHIP_MATRIX } from '../data/masterData';
+import {
+  APPRECIATION_SCALE,
+  AVAILABILITY_SCALE,
+  INITIAL_KARAM_USD_REFERENCE,
+} from '../data/masterData';
 import { WidgetGuideCard } from '../components/WidgetGuideCard';
 import { PlatformPaymentSetupCard } from '../components/PlatformPaymentSetupCard';
 
@@ -37,83 +41,82 @@ interface GuideSectionItem {
   rules: string[];
 }
 
-const buildPlatformGuideSections = (karamUsdPeg: number): GuideSectionItem[] => {
-  const pegStr = karamUsdPeg.toFixed(2);
-  const maxHardshipUsd = (karamUsdPeg * 10).toFixed(0);
-  const level1Usd = karamUsdPeg.toFixed(0);
+const buildPlatformGuideSections = (karamUsdPeg: number, sarPerUsd: number): GuideSectionItem[] => {
+  const pegStr = karamUsdPeg.toFixed(4);
+  const sarStr = (karamUsdPeg * sarPerUsd).toFixed(2);
   return [
     {
       id: 'overview',
-      title: '1. Identity, Universal UID & Karam (KRM) Balance Mechanics',
-      subtitle: `Verified member onboarding, Universal ID tracking, and Karam ($${pegStr} USD reference, initially $10.00) accounting.`,
+      title: '1. Identity, Front-Page Map & Karam (KRM) Equation',
+      subtitle: `Verified member onboarding, Universal UID, 22-category interactive Google Map, and 1 KRM = ${sarStr} SAR ≈ $${pegStr} USD.`,
       targetSection: 'home',
-      actionLabel: 'Open Home Overview',
+      actionLabel: 'Open Home & Map',
       icon: BookOpen,
       steps: [
         'Register or sign in with Google or verified email to receive a sequential Universal ID (e.g. UID-10).',
-        `Karam (KRM) is Alirada’s labor-backed currency: 1 KRM = 1 hour × Hardship 1 = $${pegStr} USD reference (initially $10.00 USD, adjustable by Admin to preserve purchasing power as global economic conditions change) and aligned dynamically to EUR, GBP, JOD, SAR, AED, and EGP.`,
-        'Your Net Karam Balance equals Carried Balance + Total Earned (Service Logs + Sales + Dividends + P2P Cash-Ins + Incoming P2P/C2P/Batches) minus Total Deductions (Requested Servant + Orders + Investments + Cash-Outs + Penalties).',
+        'Equation of Karam Currency: Karam = Time of Work (≤12 hours/day, recorded by Servant) × People Appreciation (1–10, recorded by Client) ÷ Availability (1–10, recorded by Client).',
+        `1,000 Karam Calibration: Anchored to 8,000 SAR/month (1 KRM = ${sarStr} SAR ≈ $${pegStr} USD at ${sarPerUsd.toFixed(2)} SAR/USD, Admin-adjustable to preserve purchasing power).`,
       ],
       rules: [
-        'A negative Karam floor protects community credit circulation without locking new members out of basic services.',
-        'Every action ties transparently to your Universal UID across both LTR English and Arabic RTL modes.',
+        'Your Net Karam Balance includes Service Logs, Marketplace Sales, Logistics Delivery Fees, Dividends, and P2P/C2P/Batches minus Requested Servant, Orders, Delivery Fees, Investments, and Penalties.',
+        'Browse or pin online availability directly on the Front-Page Map across all 22 standardized service categories as an Individual or verified Cooperative Entity.',
       ],
     },
     {
       id: 'ledger',
-      title: '2. Service Ledger, Effort Calculator & Single Unified Ledger',
-      subtitle: `1 KRM = 1 hour × Hardship = $${pegStr} USD effort calculator & one Unified UID Transaction Ledger.`,
+      title: '2. Online Availability, 12h Cap, Recognition Trust & Unified Ledger',
+      subtitle: 'Map-linked online shifts (12h/day cap), majority Recognition Trust consensus, Demand List, and Unified Ledger.',
       targetSection: 'ledger',
-      actionLabel: 'Open Service & Unified Ledger',
+      actionLabel: 'Open Online Availability & Ledger',
       icon: Compass,
       steps: [
-        'Open Service Ledger → Log Service and choose from 150+ standardized services (plus any admin-added custom services).',
-        'Only the Service Receiver confirms receipt (Confirmed or Disputed) so Karam releases accurately; switch to the Unified Ledger tab for the single platform-wide search, receipt tracker, and full filters.',
-        `Karam credited equals Hours × Hardship Level (1 KRM = $${pegStr} USD active reference); every transaction carries a permanent Receipt # and trace back to its listing_id or project_id.`,
+        'Go online on the map as an Individual or controlled Cooperative Entity (12h daily maximum limit enforced automatically) and log verified service hours with recipients.',
+        'Clients add needed services to their Demand List and rate Appreciation (1–10) & Availability (1–10) in Recognition; statistical majority determines the trusted hourly Karam rate (Recognition Trust).',
+        'Switch to the Unified Ledger tab for the single platform-wide search, Receipt # verification, and full transaction lineage.',
       ],
       rules: [
-        'Alirada maintains ONE single Unified Ledger across all tabs—every service card also shows its own issued transactions directly beneath the card with inline fulfillment controls.',
-        `Hardship levels range from Level 1 ($${level1Usd} USD/hr) up to Level 10 ($${maxHardshipUsd} USD/hr hazardous/extreme service).`,
+        'Only the Service Receiver confirms service receipt (Confirmed or Disputed) before Karam releases.',
+        'Demand List entries require requester UID != provider UID to prevent artificial demand inflation.',
       ],
     },
     {
       id: 'marketplace',
-      title: '3. Marketplace Listings, Obligation Boundary & Escrow Resolution',
-      subtitle: 'Sell products or services with delivery-confirmed escrow and the 4h × H4 Obligation Boundary.',
+      title: '3. Marketplace, On-Location / Delivery Service & Logistics Associations',
+      subtitle: '22 Level-1 service categories, Demand List toggles, Logistics Associations, and Paid-On-Delivery escrow.',
       targetSection: 'marketplace',
-      actionLabel: 'Open Marketplace',
+      actionLabel: 'Open Marketplace & Logistics',
       icon: ShoppingBag,
       steps: [
-        'Create listings for Products, Services, Courses, or Subscriptions priced in Karam (KRM) with live $USD equivalence and optional project income links.',
-        'Obligation Boundary: Members cannot carry active recurring obligations (Monthly Installment or Monthly Subscription) exceeding 4 hours daily × Hardship 4 (16 KRM/day · 480 KRM per 30-day cycle); any obligation above this limit must be paid One-Time.',
-        'Every Listing card displays all issued Orders & C2P Refs directly underneath with inline Buyer Confirm/Reject, Cancel & Refund, and automatic obligation_status unlocking once settled.',
+        'Publish listings with On Location and/or Delivery Service flags, daily service hours limit (≤12h), delivery categories, and optional investment project links.',
+        'Use Logistics & Delivery to register Courier or Cooperative Logistics Associations with District/City/Country/Global coverage scope and delivery fees in KRM.',
+        'At Checkout, choose On Location or Delivery Service + active Logistics Provider. Buyer clicks Paid On Delivery and the Logistics Provider clicks Confirm Completion to settle fees.',
       ],
       rules: [
-        'Platform micro-fees are collected into the platform fee pool only on completed settlements.',
-        'If an order ever references an orphaned listing_id, both buyers/sellers and Admins can cancel, fulfill, or unlock it from Marketplace, Projects, or Admin Obligations Queue.',
+        'Anti-self-dealing: Buyer, Seller, Entity Controller, and Logistics Provider UIDs must be distinct parties.',
+        'Obligation Boundary caps recurring installment/subscription debt; every Listing card exposes inline Orders and Delivery Settlement controls.',
       ],
     },
     {
       id: 'projects',
-      title: '4. Community Projects, Automatic District Needs & Jobs',
-      subtitle: 'Automatic community demand calculation across District, City, Country, and Global scopes.',
+      title: '4. Entity-Hosted Projects, Automatic District Needs & Jobs',
+      subtitle: 'Cooperative Entity (Family / Organization / Governmental) project ownership, CEO governance, and Jobs.',
       targetSection: 'projects',
       actionLabel: 'Open Projects & Jobs',
       icon: FolderKanban,
       steps: [
-        'Browse Community Project Needs filtered by District, City, Country, or Global view to see which projects are most needed and create the highest employment.',
-        'When creating a project, choose its Level 1 Category (20 categories) and Level 2 Project Type (110+ types); Alirada automatically updates District/City/Country/Global supply vs minimum standard.',
-        'Under Investments & Reports, track individual linked orders and shareholder investment transactions with direct Principal Return, Cancel & Refund, and Unified Ledger inspection.',
+        'Create and verify a Cooperative Entity (Family, Organization, or Governmental) with documentary evidence and optional CEO live Video Call check before creating Entity-hosted projects.',
+        'Track District, City, Country, and Global project demand gaps alongside Shareholder Investment reports and dividends.',
+        'Link Marketplace listings to Projects so Delivered sales revenue streams automatically to project dividends.',
       ],
       rules: [
-        'Demand remaining and Employment Priority are computed automatically from the Admin-editable Master Standards table.',
-        'Shareholder equity percentages update proportionally and unlock project obligations cleanly when settled.',
+        'Entities cannot pay salaries or rewards to their own CEO/Owner/Controllers unless earned through a verified external transaction.',
+        'Member elections and absent-period succession allow accountable CEO transition.',
       ],
     },
     {
       id: 'payments',
       title: '5. C2P API, P2P Transfers, Widgets, Batches & P2P Cash Exchange',
-      subtitle: `User-to-User Cash-In & Cash-Out at $${pegStr} USD per 1 KRM (initial $10.00 baseline), aligned FX rates, and 4h × H4 obligation guardrails.`,
+      subtitle: `User-to-User Cash-In & Cash-Out at $${pegStr} USD (${sarStr} SAR) per 1 KRM, aligned FX rates, and obligation guardrails.`,
       targetSection: 'payments',
       actionLabel: 'Open Payments & Exchange',
       icon: Repeat,
@@ -123,26 +126,26 @@ const buildPlatformGuideSections = (karamUsdPeg: number): GuideSectionItem[] => 
         'Issue C2P checkouts, P2P transfers (bound by the 4h/day × H4 recurring Obligation Boundary), and Batch Transfers to multiple UIDs—all flowing into the single Unified Ledger.',
       ],
       rules: [
-        `Alirada never acts as a central bank: members Cash In and Cash Out peer-to-peer with other members at the active $${pegStr} USD per KRM reference (initially $10.00 USD, adjustable by Admin to preserve purchasing power).`,
-        'Every transaction across Services, Orders, P2P, C2P, Batches, Widgets, Investments, and P2P Cash Exchanges shares ONE Unified UID Transaction Ledger.',
+        `Alirada never acts as a bank: members Cash In and Cash Out peer-to-peer at the active $${pegStr} USD (${sarStr} SAR) per KRM reference.`,
+        'Every adjustment to the Karam USD reference is recorded transparently in the Admin Audit Log.',
       ],
     },
     {
       id: 'governance',
       title: '6. People, Anti-Fraud Verification, Governance & Two-Economy Safeguards',
-      subtitle: 'Real-time camera portraits, unique counterparty recognition, Video Call KYC, and labor-currency discipline.',
+      subtitle: 'Real-time camera portraits, Recognition Trust collusion monitor, Video Call KYC, and labor discipline.',
       targetSection: 'governance',
       actionLabel: 'Open People & Gov',
       icon: Users,
       steps: [
-        'Capture your portrait directly from your live camera during registration or profile updates; every snapshot appends to your inspectable Picture Log History.',
-        'Whenever you deal with a counterparty, submit your required first-time recognition (+1 Upward or -1 Compensate)—and update it anytime afterward if needed.',
-        `Because KRM trades peer-to-peer at $${pegStr} USD/KRM, strict receiver confirmation, Picture Log checks, and Video Call KYC keep every working hour genuine.`,
-        'Configure Legacy Beneficiaries (percentage split) and Successor Email, or manage Charity/Vulnerable Entity grants.',
+        'Capture portraits directly from your live camera during registration and updates; every snapshot appends to your immutable Picture Log History.',
+        'Submit counterparty Recognitions with Appreciation (1–10) and Availability (1–10) ratings—majority consensus sets each servant’s trusted hourly Karam value.',
+        `Strict receiver confirmation, Logistics separation, and live Video Call KYC keep KRM trusted at $${pegStr} USD peer-to-peer parity.`,
+        'Configure Legacy Beneficiaries and Successor Email, or submit verified Charity Aid requests.',
       ],
       rules: [
-        'Recognition UID uniqueness and cross-UID overlap are monitored automatically to prevent collusion rings.',
-        'KRM sellers confirm cash receipt before escrowed KRM releases, protecting both sides during P2P Cash-In and Cash-Out.',
+        'Recognition UID uniqueness and cross-UID overlap are monitored automatically to detect collusion clusters.',
+        'KRM sellers confirm cash receipt before escrowed KRM releases.',
       ],
     },
   ];
@@ -152,9 +155,16 @@ export const PlatformGuideView: React.FC = () => {
   const { setActiveSection, setActiveGeneralWidgetCode, systemConfig } = useAlirada();
   const [topic, setTopic] = useState<GuideTopicId>('all');
   const [searchTerm, setSearchTerm] = useState('');
-  const karamUsdPeg = Math.max(0.01, Number(systemConfig.karam_usd_peg ?? 10));
+  const karamUsdPeg = Math.max(
+    0.01,
+    Number(systemConfig.karam_usd_peg ?? INITIAL_KARAM_USD_REFERENCE)
+  );
+  const sarPerUsd = systemConfig.currency_rates_per_usd?.SAR ?? 3.75;
 
-  const guideSections = useMemo(() => buildPlatformGuideSections(karamUsdPeg), [karamUsdPeg]);
+  const guideSections = useMemo(
+    () => buildPlatformGuideSections(karamUsdPeg, sarPerUsd),
+    [karamUsdPeg, sarPerUsd]
+  );
 
   const filteredSections = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -319,46 +329,71 @@ export const PlatformGuideView: React.FC = () => {
         })}
       </div>
 
-      {/* Quick Reference Strip: Active System Parameters & Hardship Matrix */}
+      {/* Quick Reference Strip: Active System Parameters, Equation Scales & 1,000 Karam Calibration */}
       {(topic === 'all' || topic === 'ledger' || topic === 'overview') && (
-        <section className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-3 text-xs">
+        <section className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="text-sm font-semibold text-stone-900 dark:text-stone-100">
-              Active Cooperative Parameters, Karam Peg &amp; Hardship Reference
+              Equation of Karam Currency (Appreciation &amp; Availability Scales) &amp; Active Calibration
             </h2>
             <span className="font-mono-tabular text-[11px] text-stone-500 dark:text-stone-400">
-              Cycle: {systemConfig.current_cycle_name} · 1 KRM = ${Number(systemConfig.karam_usd_peg ?? 10).toFixed(2)} USD · Obligation Cap: {(systemConfig.obligation_daily_max_hours ?? 4) * (systemConfig.obligation_daily_max_hardship ?? 4)} KRM/day · Floor: {systemConfig.negative_points_floor} KRM
+              Cycle: {systemConfig.current_cycle_name} · 1 KRM = {(karamUsdPeg * sarPerUsd).toFixed(2)} SAR (${karamUsdPeg.toFixed(4)} USD) · Daily Cap: {systemConfig.daily_max_hours ?? 12}h/day · Floor: {systemConfig.negative_points_floor} KRM
             </span>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
-            {HARDSHIP_MATRIX.map((h) => (
-              <div
-                key={h.level}
-                className="p-2.5 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800"
-              >
-                <p className="font-semibold text-stone-900 dark:text-stone-100">
-                  L{h.level}: {h.title}
-                </p>
-                <p className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] font-mono-tabular">
-                  {h.level} KRM/hr (${(h.level * (systemConfig.karam_usd_peg ?? 10)).toFixed(0)} USD)
-                </p>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-2">
+              <p className="font-semibold text-stone-900 dark:text-stone-100">
+                People Need &amp; Appreciation Scale (Numerator, 1–10)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {APPRECIATION_SCALE.map((s) => (
+                  <div
+                    key={s.score}
+                    className="p-2 rounded border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#12151B]"
+                  >
+                    <p className="font-semibold text-stone-900 dark:text-stone-100">
+                      <span className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37]">{s.score}.</span>{' '}
+                      {s.label}
+                    </p>
+                  </div>
+                ))}
               </div>
-            ))}
+            </div>
+
+            <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-2">
+              <p className="font-semibold text-stone-900 dark:text-stone-100">
+                Availability Scale (Denominator, 1–10)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                {AVAILABILITY_SCALE.map((s) => (
+                  <div
+                    key={s.score}
+                    className="p-2 rounded border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#12151B]"
+                  >
+                    <p className="font-semibold text-stone-900 dark:text-stone-100">
+                      <span className="font-mono-tabular text-[#B88B1E] dark:text-[#D4AF37]">{s.score}.</span>{' '}
+                      {s.label}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </div>
           </div>
 
           <div className="p-3 rounded-lg bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-1.5 text-[11px] text-stone-600 dark:text-stone-300 leading-relaxed">
             <p className="font-semibold text-stone-900 dark:text-stone-100">
-              Two-Economy Fusion Summary (Labor Ledger + Peer-to-Peer ${karamUsdPeg.toFixed(2)} USD/KRM Reference)
+              Two-Economy Fusion Summary (1,000 Karam Calibration · ${(karamUsdPeg).toFixed(4)} USD / {(karamUsdPeg * sarPerUsd).toFixed(2)} SAR per KRM)
             </p>
             <p>
               · <strong>Working People as the Exchange Network:</strong> Alirada never acts as a bank—members Cash In and Cash Out directly with other members at{' '}
-              <span className="font-mono-tabular">${karamUsdPeg.toFixed(2)} USD per 1 KRM</span> (aligned across world currencies), backed by smart KRM escrow locks and receiver/seller confirmation.
+              <span className="font-mono-tabular">${karamUsdPeg.toFixed(4)} USD ({(karamUsdPeg * sarPerUsd).toFixed(2)} SAR) per 1 KRM</span>, backed by smart KRM escrow locks and receiver/seller confirmation.
             </p>
             <p>
-              · <strong>Purchasing-Power Adjustability:</strong> 1 Karam is initially referenced at $10.00 USD. The Admin may adjust this USD reference over time to preserve the purchasing power and living value represented by Karam as global economic conditions change.
+              · <strong>1,000 Karam Monthly Living Basket &amp; Purchasing-Power Adjustability:</strong> Anchored to a comfortable 8,000 SAR/month living standard (1,000 KRM = 8,000 SAR, 1 KRM = 8.00 SAR ≈ $2.1333 USD at 3.75 SAR/USD; initial $10.00 baseline). The Admin may adjust this reference over time to preserve Karam&apos;s living purchasing power.
             </p>
             <p>
-              · <strong>Essential Safeguards Beyond Listing:</strong> Pair P2P escrow with strict anti-fraud (camera portraits, Video Call KYC, unique recognition) so every KRM traded for real money represents verified real work, and enforce the 4h/day × H4 recurring Obligation Boundary to prevent over-indebtedness.
+              · <strong>Essential Safeguards:</strong> Combine Recognition Trust consensus, 12h/day caps, live Video Call KYC, and Delivery Service role separation (Buyer marks Paid On Delivery; Logistics Provider confirms completion) with the recurring Obligation Boundary.
             </p>
           </div>
         </section>

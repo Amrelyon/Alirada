@@ -2,41 +2,71 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
+  Award,
+  BookmarkCheck,
+  Building2,
   CheckCircle2,
+  MapPin,
   Search,
+  Trash2,
 } from 'lucide-react';
 import { useAlirada } from '../context/AliradaContext';
-import { HARDSHIP_MATRIX, UNIVERSAL_SERVICES_MASTER_LIST } from '../data/masterData';
-import { resolveReceiptNumber } from '../lib/ledgerMath';
+import {
+  APPRECIATION_SCALE,
+  AVAILABILITY_SCALE,
+  EXACT_22_SERVICE_CATEGORIES,
+  INITIAL_KARAM_USD_REFERENCE,
+  UNIVERSAL_SERVICES_MASTER_LIST,
+} from '../data/masterData';
+import {
+  calculateKaramEquation,
+  computeRecognitionTrust,
+  isControllerOfProjectOrEntity,
+  resolveReceiptNumber,
+} from '../lib/ledgerMath';
 import { UserAvatar } from '../components/UserAvatar';
 import { UnifiedLedgerPanel } from '../components/UnifiedLedgerPanel';
 
 export const ServiceLedgerView: React.FC = () => {
   const {
     firebaseUser,
+    isAdmin,
     currentProfile,
     profiles,
     currentMetrics,
     serviceLogs,
     deductionLogs,
+    recognitionVotes,
+    mapPins,
+    entities,
+    serviceDemands,
     systemConfig,
     ledgerPreset,
     openUnifiedLedger,
     logService,
     logRequestedServant,
     confirmServiceLogReceipt,
+    toggleMapPinOnline,
+    removeFromDemandList,
+    setActiveSection,
     setInspectedUid,
   } = useAlirada();
 
-  const [tab, setTab] = useState<'service' | 'deduction' | 'history'>('service');
+  const [tab, setTab] = useState<'service' | 'deduction' | 'demands' | 'history'>('service');
   const [serviceSearch, setServiceSearch] = useState('');
   const [selectedService, setSelectedService] = useState(UNIVERSAL_SERVICES_MASTER_LIST[0].name);
   const [customService, setCustomService] = useState('');
   const [recipientUid, setRecipientUid] = useState(
     profiles.find((p) => p.universal_id !== currentProfile.universal_id)?.universal_id || ''
   );
+  const [actorMode, setActorMode] = useState<'Individual' | 'Entity'>('Individual');
+  const [selectedEntityId, setSelectedEntityId] = useState('');
+  const [selectedPinId, setSelectedPinId] = useState('');
+  const [serviceCategory, setServiceCategory] = useState(EXACT_22_SERVICE_CATEGORIES[0]);
+  const [onlineAvailable, setOnlineAvailable] = useState(true);
   const [hours, setHours] = useState<number>(3);
-  const [hardship, setHardship] = useState<number>(4);
+  const [appreciationScore, setAppreciationScore] = useState<number>(6);
+  const [availabilityScore, setAvailabilityScore] = useState<number>(3);
   const [loggedDate, setLoggedDate] = useState(new Date().toISOString().slice(0, 10));
   const [projectContext, setProjectContext] = useState('');
   const [evidenceLink, setEvidenceLink] = useState('');
@@ -62,6 +92,49 @@ export const ServiceLedgerView: React.FC = () => {
   const otherProfiles = useMemo(
     () => profiles.filter((p) => p.universal_id !== currentProfile.universal_id),
     [profiles, currentProfile.universal_id]
+  );
+
+  const controlledEntities = useMemo(
+    () =>
+      entities.filter(
+        (e) =>
+          e.verification_status !== 'Flagged' &&
+          (isAdmin || isControllerOfProjectOrEntity(currentProfile, null, e))
+      ),
+    [entities, currentProfile, isAdmin]
+  );
+
+  const myMapPins = useMemo(
+    () =>
+      mapPins.filter(
+        (pin) =>
+          pin.owner_uid.toUpperCase() === currentProfile.universal_id.toUpperCase() ||
+          (pin.entity_id && controlledEntities.some((e) => e.id === pin.entity_id))
+      ),
+    [mapPins, currentProfile.universal_id, controlledEntities]
+  );
+
+  const myRecognitionTrust = useMemo(
+    () => computeRecognitionTrust(currentProfile.universal_id, recognitionVotes),
+    [currentProfile.universal_id, recognitionVotes]
+  );
+
+  const myDemandList = useMemo(
+    () =>
+      serviceDemands.filter(
+        (d) => d.requester_uid.toUpperCase() === currentProfile.universal_id.toUpperCase()
+      ),
+    [serviceDemands, currentProfile.universal_id]
+  );
+
+  const demandsForMyWork = useMemo(
+    () =>
+      serviceDemands.filter(
+        (d) =>
+          (d.provider_uid || '').toUpperCase() === currentProfile.universal_id.toUpperCase() &&
+          d.requester_uid.toUpperCase() !== currentProfile.universal_id.toUpperCase()
+      ),
+    [serviceDemands, currentProfile.universal_id]
   );
 
   useEffect(() => {
@@ -98,27 +171,43 @@ export const ServiceLedgerView: React.FC = () => {
     );
   }, [allServices, serviceSearch]);
 
-  const activeHardshipInfo = HARDSHIP_MATRIX.find((h) => h.level === hardship) || HARDSHIP_MATRIX[0];
-  const liveScorePreview = Number(((hours || 0) * (hardship || 1)).toFixed(2));
+  const activeAppreciationInfo =
+    APPRECIATION_SCALE.find((a) => a.score === appreciationScore) || APPRECIATION_SCALE[4];
+  const activeAvailabilityInfo =
+    AVAILABILITY_SCALE.find((a) => a.score === availabilityScore) || AVAILABILITY_SCALE[2];
+  const liveScorePreview = calculateKaramEquation(hours || 0, appreciationScore, availabilityScore);
   const myTodayHours = serviceLogs
     .filter((l) => l.provider_uid === currentProfile.universal_id && l.logged_date === loggedDate)
     .reduce((acc, l) => acc + l.hours, 0);
   const projectedDailyHours = Number((myTodayHours + (hours || 0)).toFixed(2));
+  const dailyMaxHours = Math.min(12, Math.max(1, systemConfig.daily_max_hours || 12));
+  const pegUsd = systemConfig.karam_usd_peg || INITIAL_KARAM_USD_REFERENCE;
+  const sarPerUsd = systemConfig.currency_rates_per_usd?.SAR ?? 3.75;
 
   const handleServiceSelect = (name: string) => {
     setSelectedService(name);
     const found = allServices.find((s) => s.name === name);
-    if (found) setHardship(found.suggestedHardship);
+    if (found) setAppreciationScore(Math.min(10, Math.max(2, found.suggestedHardship + 1)));
   };
 
   const handleLogServiceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const serviceLabel = customService.trim() || selectedService;
+    const chosenEntity =
+      actorMode === 'Entity' ? controlledEntities.find((ent) => ent.id === selectedEntityId) : undefined;
     const ok = await logService({
       recipient_uid: recipientUid,
       service_type: serviceLabel,
       hours: Number(hours),
-      hardship: Number(hardship),
+      hardship: Number(appreciationScore),
+      appreciation_score: Number(appreciationScore),
+      availability_score: Number(availabilityScore),
+      online_available: onlineAvailable,
+      actor_mode: actorMode,
+      entity_id: chosenEntity?.id,
+      entity_name: chosenEntity?.name,
+      map_pin_id: selectedPinId || undefined,
+      service_categories: [serviceCategory],
       logged_date: loggedDate,
       project_context: projectContext,
       evidence_link: evidenceLink,
@@ -170,7 +259,7 @@ export const ServiceLedgerView: React.FC = () => {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="font-cinzel text-2xl font-bold text-stone-900 dark:text-stone-100">
-            Service Economy & Ledger
+            Online Availability &amp; Service Ledger
           </h1>
           <p className="text-xs text-stone-500 dark:text-stone-400">
             Active Provider:{' '}
@@ -184,11 +273,11 @@ export const ServiceLedgerView: React.FC = () => {
             >
               {currentProfile.universal_id}
             </button>{' '}
-            · Earned: +{myMetrics?.total_earned ?? 0} KRM · Deducted: -{myMetrics?.total_deductions ?? 0} KRM · Balance: {myMetrics?.balance ?? 0} KRM · Daily Hours on {loggedDate}: {myTodayHours}h / {systemConfig.daily_max_hours}h
+            · Earned: +{myMetrics?.total_earned ?? 0} KRM · Deducted: -{myMetrics?.total_deductions ?? 0} KRM · Balance: {myMetrics?.balance ?? 0} KRM · Daily Hours on {loggedDate}: {myTodayHours}h / {dailyMaxHours}h
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 bg-stone-100 dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-lg self-start">
+        <div className="flex flex-wrap items-center gap-1 p-1 bg-stone-100 dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-lg self-start">
           <button
             type="button"
             onClick={() => setTab('service')}
@@ -198,7 +287,7 @@ export const ServiceLedgerView: React.FC = () => {
                 : 'text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
             }`}
           >
-            Log Service
+            Availability &amp; Service
           </button>
           <button
             type="button"
@@ -213,6 +302,17 @@ export const ServiceLedgerView: React.FC = () => {
           </button>
           <button
             type="button"
+            onClick={() => setTab('demands')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+              tab === 'demands'
+                ? 'bg-white dark:bg-[#1D222C] text-stone-900 dark:text-stone-100 shadow-sm'
+                : 'text-stone-500 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100'
+            }`}
+          >
+            Demand List ({myDemandList.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('history')}
             className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
               tab === 'history'
@@ -222,6 +322,74 @@ export const ServiceLedgerView: React.FC = () => {
           >
             Unified Ledger
           </button>
+        </div>
+      </div>
+
+      {/* Quick Online Work Location Pins & Recognition Trust Summary Strip */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 text-xs">
+        <div className="lg:col-span-7 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <span className="font-semibold text-stone-900 dark:text-stone-100 inline-flex items-center gap-1.5">
+              <MapPin className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+              Online Map Work Availability Pins ({myMapPins.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => setActiveSection('home')}
+              className="text-[11px] font-semibold text-[#B88B1E] dark:text-[#D4AF37] hover:underline whitespace-nowrap"
+            >
+              Manage Pins on Front-Page Map →
+            </button>
+          </div>
+          {myMapPins.length === 0 ? (
+            <p className="text-stone-500 dark:text-stone-400">
+              Publish a work location pin on the Front-Page Map as an Individual or Cooperative Entity so clients can examine your services and go online directly.
+            </p>
+          ) : (
+            <div className="divide-y divide-stone-100 dark:divide-stone-800">
+              {myMapPins.map((pin) => (
+                <div key={pin.id} className="py-2 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-medium text-stone-900 dark:text-stone-100 truncate">
+                      {pin.title}
+                    </p>
+                    <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                      {pin.actor_mode === 'Entity' ? pin.entity_name : 'Individual'} · {pin.city}, {pin.country} · Max {pin.daily_hours_limit}h/day
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => toggleMapPinOnline(pin.id, !pin.online_available)}
+                    className={`px-3 py-1 rounded-md font-semibold text-[11px] whitespace-nowrap shrink-0 ${
+                      pin.online_available
+                        ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                        : 'border border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:border-emerald-600'
+                    }`}
+                  >
+                    {pin.online_available ? 'Online Now' : 'Offline — Go Online'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-5 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-4 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-semibold text-stone-900 dark:text-stone-100 inline-flex items-center gap-1.5">
+              <Award className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+              Recognition Trust Consensus
+            </span>
+            <span className="font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
+              {myRecognitionTrust.trustedHourlyKaram} KRM/hr
+            </span>
+          </div>
+          <p className="font-mono-tabular text-stone-600 dark:text-stone-300">
+            Majority Appreciation {myRecognitionTrust.majorityAppreciation}/10 ÷ Availability {myRecognitionTrust.majorityAvailability}/10 · Consensus {myRecognitionTrust.consensusSharePct}% ({myRecognitionTrust.voteCount} recognitions)
+          </p>
+          <p className="text-[11px] text-stone-500 dark:text-stone-400">
+            Client demand on your work: <strong className="font-mono-tabular">{demandsForMyWork.length}</strong> demand list entries · Daily cap {dailyMaxHours}h/day.
+          </p>
         </div>
       </div>
 
@@ -255,7 +423,7 @@ export const ServiceLedgerView: React.FC = () => {
                     </span>
                     <span>{log.service_type}</span>
                     <span className="text-stone-500">
-                      ({log.hours}h × H{log.hardship} = +{log.final_score} KRM · ${((log.final_score || 0) * (systemConfig.karam_usd_peg || 10)).toFixed(2)} USD)
+                      ({log.hours}h × {log.appreciation_score || log.hardship}/{log.availability_score || 1} = +{log.final_score} KRM · ${((log.final_score || 0) * pegUsd).toFixed(2)} USD)
                     </span>
                   </p>
                   <div className="flex items-center gap-2 text-stone-500 dark:text-stone-400 flex-wrap">
@@ -368,16 +536,92 @@ export const ServiceLedgerView: React.FC = () => {
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
-                  Hours Served (Max {systemConfig.daily_max_hours}h/day)
+                  Serving As
+                </label>
+                <select
+                  value={actorMode}
+                  onChange={(e) => {
+                    const next = e.target.value as 'Individual' | 'Entity';
+                    setActorMode(next);
+                    if (next === 'Entity' && !selectedEntityId && controlledEntities[0]) {
+                      setSelectedEntityId(controlledEntities[0].id);
+                    }
+                  }}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
+                >
+                  <option value="Individual">Individual Provider</option>
+                  <option value="Entity" disabled={controlledEntities.length === 0}>
+                    Cooperative Entity ({controlledEntities.length})
+                  </option>
+                </select>
+              </div>
+              {actorMode === 'Entity' ? (
+                <div>
+                  <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                    Cooperative Entity
+                  </label>
+                  <select
+                    value={selectedEntityId}
+                    onChange={(e) => setSelectedEntityId(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
+                  >
+                    {controlledEntities.map((ent) => (
+                      <option key={ent.id} value={ent.id}>
+                        {ent.entity_code} · {ent.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                    Linked Map Work Pin
+                  </label>
+                  <select
+                    value={selectedPinId}
+                    onChange={(e) => setSelectedPinId(e.target.value)}
+                    className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
+                  >
+                    <option value="">None / Direct Session</option>
+                    {myMapPins.map((pin) => (
+                      <option key={pin.id} value={pin.id}>
+                        {pin.pin_code} · {pin.city}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                  22-Category Classification
+                </label>
+                <select
+                  value={serviceCategory}
+                  onChange={(e) => setServiceCategory(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-stone-900 dark:text-stone-100"
+                >
+                  {EXACT_22_SERVICE_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                  Time of Work (Max {dailyMaxHours}h/day)
                 </label>
                 <input
                   type="number"
                   step="0.25"
                   min="0.25"
-                  max={systemConfig.daily_max_hours}
+                  max={dailyMaxHours}
                   required
                   value={hours}
                   onChange={(e) => setHours(Number(e.target.value))}
@@ -386,22 +630,48 @@ export const ServiceLedgerView: React.FC = () => {
               </div>
               <div>
                 <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
-                  Hardship Rating (1–10)
+                  People Appreciation (1–10)
                 </label>
                 <input
                   type="range"
                   min={1}
                   max={10}
                   step={1}
-                  value={hardship}
-                  onChange={(e) => setHardship(Number(e.target.value))}
+                  value={appreciationScore}
+                  onChange={(e) => setAppreciationScore(Number(e.target.value))}
                   className="w-full accent-[#D4AF37] mt-2"
                 />
-                <p className="text-xs text-stone-500 dark:text-stone-400 mt-1">
-                  Level {hardship}: {activeHardshipInfo.title} ({activeHardshipInfo.examples})
+                <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-1">
+                  {appreciationScore}/10: {activeAppreciationInfo.label}
+                </p>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-stone-600 dark:text-stone-300 mb-1">
+                  Availability Scarcity (1–10)
+                </label>
+                <input
+                  type="range"
+                  min={1}
+                  max={10}
+                  step={1}
+                  value={availabilityScore}
+                  onChange={(e) => setAvailabilityScore(Number(e.target.value))}
+                  className="w-full accent-emerald-600 mt-2"
+                />
+                <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-1">
+                  ÷{availabilityScore}: {activeAvailabilityInfo.label}
                 </p>
               </div>
             </div>
+
+            <label className="inline-flex items-center gap-2 text-xs text-stone-700 dark:text-stone-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlineAvailable}
+                onChange={(e) => setOnlineAvailable(e.target.checked)}
+              />
+              <span>Mark as Online Available Service on Map (clients can examine &amp; recognize)</span>
+            </label>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
@@ -461,20 +731,23 @@ export const ServiceLedgerView: React.FC = () => {
           <div className="lg:col-span-5 flex flex-col justify-between gap-4 border-t lg:border-t-0 lg:border-s border-stone-200 dark:border-stone-800 pt-4 lg:pt-0 lg:ps-6">
             <div className="space-y-4">
               <p className="text-xs font-semibold text-stone-500 dark:text-stone-400">
-                Karam Effort Calculator
+                Equation of Karam Currency
               </p>
               <div className="p-4 rounded-xl bg-stone-50 dark:bg-[#0B0D10] border border-stone-200 dark:border-stone-800 space-y-2">
                 <p className="text-xs text-stone-500 dark:text-stone-400">
-                  1 Karam = 1 hour × Hardship = ${(systemConfig.karam_usd_peg || 10).toFixed(2)} USD
+                  Karam = Time (≤12h) × Appreciation (1–10) ÷ Availability (1–10)
                 </p>
                 <p className="text-3xl font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
                   +{liveScorePreview} KRM
                 </p>
                 <p className="text-xs font-mono-tabular text-emerald-700 dark:text-emerald-400 font-semibold">
-                  ≈ ${(liveScorePreview * (systemConfig.karam_usd_peg || 10)).toFixed(2)} USD Peg Value
+                  ≈ ${(liveScorePreview * pegUsd).toFixed(2)} USD · {(liveScorePreview * pegUsd * sarPerUsd).toFixed(2)} SAR
                 </p>
                 <p className="text-xs font-mono-tabular text-stone-600 dark:text-stone-300">
-                  {hours || 0} hours × Level {hardship} · Obligation Cap: {systemConfig.obligation_daily_max_hours || 4}h × H{systemConfig.obligation_daily_max_hardship || 4} = {(systemConfig.obligation_daily_max_hours || 4) * (systemConfig.obligation_daily_max_hardship || 4)} KRM/day
+                  {hours || 0}h × {appreciationScore} ÷ {availabilityScore} · Target Equilibrium: ~33.33 KRM/day (1,000 KRM/mo)
+                </p>
+                <p className="text-[11px] font-mono-tabular text-stone-500 dark:text-stone-400">
+                  Recognition Trust Consensus Rate: {myRecognitionTrust.trustedHourlyKaram} KRM/hr
                 </p>
               </div>
 
@@ -482,19 +755,19 @@ export const ServiceLedgerView: React.FC = () => {
                 <div className="flex justify-between">
                   <span className="text-stone-500 dark:text-stone-400">Projected Daily Total</span>
                   <span className="font-mono-tabular font-medium text-stone-900 dark:text-stone-100">
-                    {projectedDailyHours}h / {systemConfig.daily_max_hours}h
+                    {projectedDailyHours}h / {dailyMaxHours}h
                   </span>
                 </div>
-                {projectedDailyHours > systemConfig.daily_warn_hours && projectedDailyHours <= systemConfig.daily_max_hours && (
+                {projectedDailyHours > (systemConfig.daily_warn_hours || 10) && projectedDailyHours <= dailyMaxHours && (
                   <p className="flex items-start gap-1.5 text-amber-700 dark:text-amber-400">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    Exceeds {systemConfig.daily_warn_hours}h daily threshold: an administrator alert will be recorded.
+                    Exceeds {systemConfig.daily_warn_hours || 10}h daily threshold: an administrator alert will be recorded.
                   </p>
                 )}
-                {projectedDailyHours > systemConfig.daily_max_hours && (
+                {projectedDailyHours > dailyMaxHours && (
                   <p className="flex items-start gap-1.5 text-rose-700 dark:text-rose-400">
                     <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                    Exceeds hard daily cap of {systemConfig.daily_max_hours}h. Reduce hours before submitting.
+                    Exceeds hard daily cap of {dailyMaxHours}h. Reduce hours before submitting.
                   </p>
                 )}
               </div>
@@ -502,7 +775,7 @@ export const ServiceLedgerView: React.FC = () => {
 
             <button
               type="submit"
-              disabled={projectedDailyHours > systemConfig.daily_max_hours}
+              disabled={projectedDailyHours > dailyMaxHours}
               className="w-full py-2.5 px-4 rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold text-sm hover:opacity-90 disabled:opacity-40 transition-opacity"
             >
               Record Service Score
@@ -653,6 +926,81 @@ export const ServiceLedgerView: React.FC = () => {
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'demands' && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100 inline-flex items-center gap-2">
+                <BookmarkCheck className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                Your Saved Demand List ({myDemandList.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => setActiveSection('home')}
+                className="text-xs font-medium text-[#B88B1E] dark:text-[#D4AF37] hover:underline"
+              >
+                Browse Map →
+              </button>
+            </div>
+            {myDemandList.length === 0 ? (
+              <p className="text-xs text-stone-500 dark:text-stone-400 py-6 text-center">
+                No requested items in your Demand List yet. Add services from the Front-Page Map or Marketplace.
+              </p>
+            ) : (
+              <div className="divide-y divide-stone-100 dark:divide-stone-800 text-xs">
+                {myDemandList.map((dem) => (
+                  <div key={dem.id} className="py-2.5 flex items-start justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <p className="font-semibold text-stone-900 dark:text-stone-100">
+                        {dem.target_title}
+                      </p>
+                      <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                        {dem.demand_code} · {dem.target_type} · {dem.category}
+                        {dem.provider_uid ? ` · Provider ${dem.provider_uid}` : ''}
+                      </p>
+                      {dem.notes && <p className="text-[11px] text-stone-600 dark:text-stone-300">{dem.notes}</p>}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeFromDemandList(dem.id)}
+                      className="p-1.5 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 rounded"
+                      title="Remove from Demand List"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-5 space-y-3">
+            <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100 inline-flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              Client Demand for Your Work ({demandsForMyWork.length})
+            </h2>
+            {demandsForMyWork.length === 0 ? (
+              <p className="text-xs text-stone-500 dark:text-stone-400 py-6 text-center">
+                Client demand requests on your pins and listings will appear here to guide People Need scores.
+              </p>
+            ) : (
+              <div className="divide-y divide-stone-100 dark:divide-stone-800 text-xs">
+                {demandsForMyWork.map((dem) => (
+                  <div key={dem.id} className="py-2.5 space-y-0.5">
+                    <p className="font-semibold text-stone-900 dark:text-stone-100">
+                      {dem.target_title}
+                    </p>
+                    <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                      Requested by <span className="font-mono-tabular">{dem.requester_uid}</span> · {dem.category} · {dem.created_at.slice(0, 10)}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

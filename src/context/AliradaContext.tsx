@@ -30,6 +30,8 @@ import {
 } from '../lib/firebase';
 import {
   DEFAULT_SYSTEM_CONFIG,
+  INITIAL_KARAM_USD_REFERENCE,
+  LEVEL_1_SERVICE_CATEGORIES,
   SEED_BATCH_PAYMENTS,
   SEED_DEDUCTION_LOGS,
   SEED_EMPLOYMENT,
@@ -38,12 +40,15 @@ import {
   SEED_HIERARCHY_ITEMS,
   SEED_INVESTMENTS,
   SEED_LISTINGS,
+  SEED_LOGISTICS_PROVIDERS,
+  SEED_MAP_SERVICE_PINS,
   SEED_ORDERS,
   SEED_POINT_EXCHANGES,
   SEED_PROFILES,
   SEED_PROJECTS,
   SEED_PROJECT_REPORTS,
   SEED_RECOGNITION_VOTES,
+  SEED_SERVICE_DEMANDS,
   SEED_SERVICE_LOGS,
   SEED_TRANSACTION_REFS,
 } from '../data/masterData';
@@ -56,6 +61,7 @@ import {
   CooperativeEntity,
   CooperativeEntityType,
   Delivery,
+  DeliveryCoverageScope,
   DirectMessage,
   EmploymentPosting,
   EntityType,
@@ -66,6 +72,8 @@ import {
   LedgerMetrics,
   LegacyBeneficiary,
   Listing,
+  LogisticsProvider,
+  MapServicePin,
   ObligationBoundaryStatus,
   Order,
   PaymentModel,
@@ -82,6 +90,7 @@ import {
   ProjectInvestmentReportLink,
   RecognitionVote,
   RequestedServantLog,
+  ServiceDemandItem,
   ServiceLog,
   SystemConfigState,
   TransactionRef,
@@ -92,6 +101,7 @@ import {
   WidgetTargetBusinessConfig,
 } from '../types/alirada';
 import {
+  calculateKaramEquation,
   computePoolLiquidityMetrics,
   computeUserLedgerMetrics,
   computeUserObligationBoundary,
@@ -172,6 +182,9 @@ interface AliradaContextValue {
   serviceLogs: ServiceLog[];
   deductionLogs: RequestedServantLog[];
   recognitionVotes: RecognitionVote[];
+  mapPins: MapServicePin[];
+  serviceDemands: ServiceDemandItem[];
+  logisticsProviders: LogisticsProvider[];
   entities: CooperativeEntity[];
   listings: Listing[];
   projects: Project[];
@@ -243,6 +256,14 @@ interface AliradaContextValue {
     service_type: string;
     hours: number;
     hardship: number;
+    appreciation_score?: number;
+    availability_score?: number;
+    online_available?: boolean;
+    actor_mode?: 'Individual' | 'Entity';
+    entity_id?: string;
+    entity_name?: string;
+    map_pin_id?: string;
+    service_categories?: string[];
     logged_date: string;
     project_context?: string;
     evidence_link?: string;
@@ -269,9 +290,71 @@ interface AliradaContextValue {
   castRecognitionVote: (
     targetUid: string,
     direction: 'UPWARD' | 'COMPENSATE',
-    comment: string
+    comment: string,
+    options?: {
+      appreciation_score?: number;
+      availability_score?: number;
+      service_category?: string;
+      map_pin_id?: string;
+    }
   ) => Promise<boolean>;
   replyToRecognition: (voteId: string, replyText: string) => Promise<boolean>;
+  // Map Pins, Demand List & Logistics Delivery
+  saveMapServicePin: (payload: {
+    id?: string;
+    actor_mode: 'Individual' | 'Entity';
+    entity_id?: string;
+    title: string;
+    categories: string[];
+    description: string;
+    country: string;
+    city: string;
+    district?: string;
+    address_label?: string;
+    lat: number;
+    lng: number;
+    online_available: boolean;
+    daily_hours_limit: number;
+    on_location_available: boolean;
+    delivery_available: boolean;
+    image_urls?: string[];
+    video_url?: string;
+    evidence_link?: string;
+    linked_listing_id?: string;
+    contact_info?: string;
+  }) => Promise<MapServicePin | null>;
+  toggleMapPinOnline: (pinId: string, nextOnline: boolean) => Promise<boolean>;
+  deleteMapServicePin: (pinId: string) => Promise<boolean>;
+  addToDemandList: (payload: {
+    target_type: 'MapPin' | 'Listing' | 'Service';
+    target_id: string;
+    target_title: string;
+    provider_uid?: string;
+    category: string;
+    notes?: string;
+  }) => Promise<boolean>;
+  removeFromDemandList: (demandId: string) => Promise<boolean>;
+  saveLogisticsProvider: (payload: {
+    id?: string;
+    provider_name: string;
+    provider_mode: 'Individual' | 'Association';
+    entity_id?: string;
+    coverage_scope: DeliveryCoverageScope;
+    coverage_areas: string[];
+    country?: string;
+    city?: string;
+    district?: string;
+    fee_points: number;
+    delivered_categories: string[];
+    vehicle_or_method: string;
+    notes?: string;
+    active: boolean;
+  }) => Promise<LogisticsProvider | null>;
+  toggleLogisticsProviderActive: (providerId: string, nextActive: boolean) => Promise<boolean>;
+  deleteLogisticsProvider: (providerId: string) => Promise<boolean>;
+  assignOrderLogistics: (orderId: string, logisticsProviderId: string) => Promise<boolean>;
+  payLogisticsFeeOnDelivery: (orderId: string) => Promise<boolean>;
+  confirmLogisticsDeliveryCompletion: (orderId: string) => Promise<boolean>;
   // Marketplace & Project Investments
   createListing: (payload: Omit<Listing, 'id' | 'listing_code' | 'owner_uid' | 'owner_auth_uid' | 'obligation_status' | 'created_at'>) => Promise<boolean>;
   updateListing: (id: string, patch: Partial<Listing>) => Promise<boolean>;
@@ -287,6 +370,8 @@ interface AliradaContextValue {
     c2p_payment_link?: string;
     trigger_type?: string;
     trigger_payload?: string;
+    delivery_option?: 'On Location' | 'Delivery Service';
+    logistics_provider?: LogisticsProvider;
   }) => Promise<Order | null>;
   confirmOrderDelivery: (payload: {
     order: Order;
@@ -629,6 +714,9 @@ export const SEED_IDS = {
   refs: new Set(SEED_TRANSACTION_REFS.map((x) => x.id)),
   batches: new Set(SEED_BATCH_PAYMENTS.map((x) => x.id)),
   gov: new Set(SEED_GOVERNANCE.map((x) => x.id)),
+  mapPins: new Set(SEED_MAP_SERVICE_PINS.map((x) => x.id)),
+  demands: new Set(SEED_SERVICE_DEMANDS.map((x) => x.id)),
+  logistics: new Set(SEED_LOGISTICS_PROVIDERS.map((x) => x.id)),
   notifs: new Set(['notif_seed_1']),
 };
 
@@ -808,6 +896,15 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [liveVotes, setLiveVotes] = useState<RecognitionVote[]>([]);
   const [localVotes, setLocalVotes] = useState<RecognitionVote[]>(SEED_RECOGNITION_VOTES);
+
+  const [liveMapPins, setLiveMapPins] = useState<MapServicePin[]>([]);
+  const [localMapPins, setLocalMapPins] = useState<MapServicePin[]>(SEED_MAP_SERVICE_PINS);
+
+  const [liveServiceDemands, setLiveServiceDemands] = useState<ServiceDemandItem[]>([]);
+  const [localServiceDemands, setLocalServiceDemands] = useState<ServiceDemandItem[]>(SEED_SERVICE_DEMANDS);
+
+  const [liveLogisticsProviders, setLiveLogisticsProviders] = useState<LogisticsProvider[]>([]);
+  const [localLogisticsProviders, setLocalLogisticsProviders] = useState<LogisticsProvider[]>(SEED_LOGISTICS_PROVIDERS);
 
   const [liveEntities, setLiveEntities] = useState<CooperativeEntity[]>([]);
   const [localEntities, setLocalEntities] = useState<CooperativeEntity[]>(SEED_ENTITIES);
@@ -1241,6 +1338,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setLocalRefs((prev) => prev.filter((x) => !SEED_IDS.refs.has(x.id)));
     setLocalBatches((prev) => prev.filter((x) => !SEED_IDS.batches.has(x.id)));
     setLocalGov((prev) => prev.filter((x) => !SEED_IDS.gov.has(x.id)));
+    setLocalMapPins((prev) => prev.filter((x) => !SEED_IDS.mapPins.has(x.id)));
+    setLocalServiceDemands((prev) => prev.filter((x) => !SEED_IDS.demands.has(x.id)));
+    setLocalLogisticsProviders((prev) => prev.filter((x) => !SEED_IDS.logistics.has(x.id)));
     setLocalNotifications((prev) => prev.filter((x) => !SEED_IDS.notifs.has(x.id)));
   }, [mockDataCleared]);
 
@@ -1485,12 +1585,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         query(collection(db, 'notifications'), where('is_admin_alert', '==', true))
       );
     } else {
-      bindDualCollection<Order>(
-        'orders',
-        setLiveOrders,
+      bindMultiCollection<Order>('orders', setLiveOrders, [
         query(collection(db, 'orders'), where('buyer_auth_uid', '==', firebaseUser.uid)),
-        query(collection(db, 'orders'), where('seller_auth_uid', '==', firebaseUser.uid))
-      );
+        query(collection(db, 'orders'), where('seller_auth_uid', '==', firebaseUser.uid)),
+        query(collection(db, 'orders'), where('logistics_provider_auth_uid', '==', firebaseUser.uid)),
+      ]);
       bindDualCollection<Delivery>(
         'deliveries',
         setLiveDeliveries,
@@ -1564,6 +1663,21 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         collection(db, 'governance_delegates'),
         where('scope', 'in', ['INSTITUTIONAL', 'PLATFORM'])
       )
+    );
+    bindCollection<MapServicePin>(
+      'map_service_pins',
+      setLiveMapPins,
+      query(collection(db, 'map_service_pins'), where('daily_hours_limit', '>', 0))
+    );
+    bindCollection<ServiceDemandItem>(
+      'service_demands',
+      setLiveServiceDemands,
+      query(collection(db, 'service_demands'), where('target_type', 'in', ['MapPin', 'Listing', 'Service']))
+    );
+    bindCollection<LogisticsProvider>(
+      'logistics_providers',
+      setLiveLogisticsProviders,
+      query(collection(db, 'logistics_providers'), where('coverage_scope', 'in', ['District', 'City', 'Country', 'Global']))
     );
 
     // System Config doc
@@ -1815,6 +1929,18 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     const cleanLocal = stripSeedsWhenCleared(localDeductionLogs, SEED_IDS.deductions, mockDataCleared);
     return isLiveFirestore ? mergeById(liveDeductionLogs, cleanLocal) : cleanLocal;
   }, [isLiveFirestore, liveDeductionLogs, localDeductionLogs, mockDataCleared]);
+  const mapPins = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localMapPins, SEED_IDS.mapPins, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveMapPins, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveMapPins, localMapPins, mockDataCleared]);
+  const serviceDemands = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localServiceDemands, SEED_IDS.demands, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveServiceDemands, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveServiceDemands, localServiceDemands, mockDataCleared]);
+  const logisticsProviders = useMemo(() => {
+    const cleanLocal = stripSeedsWhenCleared(localLogisticsProviders, SEED_IDS.logistics, mockDataCleared);
+    return isLiveFirestore ? mergeById(liveLogisticsProviders, cleanLocal) : cleanLocal;
+  }, [isLiveFirestore, liveLogisticsProviders, localLogisticsProviders, mockDataCleared]);
   const entities = useMemo(() => {
     const cleanLocal = stripSeedsWhenCleared(localEntities, SEED_IDS.entities, mockDataCleared);
     return isLiveFirestore ? mergeById(liveEntities, cleanLocal) : cleanLocal;
@@ -1902,6 +2028,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       localRefs.filter((x) => SEED_IDS.refs.has(x.id)).length +
       localBatches.filter((x) => SEED_IDS.batches.has(x.id)).length +
       localGov.filter((x) => SEED_IDS.gov.has(x.id)).length +
+      localMapPins.filter((x) => SEED_IDS.mapPins.has(x.id)).length +
+      localServiceDemands.filter((x) => SEED_IDS.demands.has(x.id)).length +
+      localLogisticsProviders.filter((x) => SEED_IDS.logistics.has(x.id)).length +
       localNotifications.filter((x) => SEED_IDS.notifs.has(x.id)).length
     );
   }, [
@@ -1921,6 +2050,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     localRefs,
     localBatches,
     localGov,
+    localMapPins,
+    localServiceDemands,
+    localLogisticsProviders,
     localNotifications,
   ]);
 
@@ -2494,7 +2626,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
   };
 
-  // Core Service Log
+  // Core Service Log (12h/day cap + Equation of Karam Currency)
   const logService: AliradaContextValue['logService'] = async (payload) => {
     if (!requireVerifiedAuth()) return false;
     if (currentProfile.user_status === 'Frozen' || currentProfile.user_status === 'Blocked') {
@@ -2513,8 +2645,17 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast('error', 'Self-service prohibited: Provider and Recipient must be distinct accounts.');
       return false;
     }
-    if (payload.hours <= 0 || payload.hardship < 1 || payload.hardship > 10) {
-      pushToast('error', 'Hours must be > 0 and Hardship must be between 1 and 10.');
+    const maxDailyHours = Math.min(12, Math.max(1, Number(systemConfig.daily_max_hours || 12)));
+    const appreciation = Math.min(10, Math.max(1, Math.round(payload.appreciation_score ?? payload.hardship ?? 5)));
+    const availability = Math.min(10, Math.max(1, Math.round(payload.availability_score ?? 1)));
+    const actorMode = payload.actor_mode === 'Entity' ? 'Entity' : 'Individual';
+    const linkedEntity = payload.entity_id ? entities.find((e) => e.id === payload.entity_id) : undefined;
+    if (actorMode === 'Entity' && !linkedEntity) {
+      pushToast('error', 'Please select a valid Cooperative Entity when logging under an Entity.');
+      return false;
+    }
+    if (payload.hours <= 0 || payload.hours > maxDailyHours || appreciation < 1 || appreciation > 10 || availability < 1 || availability > 10) {
+      pushToast('error', `Hours must be > 0 and <= ${maxDailyHours}h/day; Appreciation and Availability must be between 1 and 10.`);
       return false;
     }
 
@@ -2526,19 +2667,23 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       )
       .reduce((acc, l) => acc + l.hours, 0);
 
-    if (dayHoursBefore + payload.hours > systemConfig.daily_max_hours) {
+    if (dayHoursBefore + payload.hours > maxDailyHours) {
       pushToast(
         'error',
-        `Daily cap exceeded (${dayHoursBefore}h logged + ${payload.hours}h > ${systemConfig.daily_max_hours}h max).`
+        `Daily cap exceeded (${dayHoursBefore}h logged + ${payload.hours}h > ${maxDailyHours}h max).`
       );
       return false;
     }
 
     const exceedsWarn = dayHoursBefore + payload.hours > systemConfig.daily_warn_hours;
-    const finalScore = Number((payload.hours * payload.hardship).toFixed(2));
+    const useEquation = payload.appreciation_score !== undefined || payload.availability_score !== undefined;
+    const finalScore = useEquation
+      ? calculateKaramEquation(payload.hours, appreciation, availability)
+      : Number((payload.hours * Math.round(payload.hardship)).toFixed(2));
     const id = makeId('srv');
     const logNumber = `SRV-${new Date().getFullYear()}-${String(serviceLogs.length + 105).padStart(4, '0')}`;
     const receiptNumber = generateReceiptNumber('RCP');
+    const cleanCategories = (payload.service_categories || []).map((c) => c.trim()).filter(Boolean).slice(0, 22);
 
     const entry: ServiceLog = {
       id,
@@ -2550,14 +2695,20 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       recipient_uid: recipientUid,
       service_type: payload.service_type,
       hours: payload.hours,
-      hardship: Math.round(payload.hardship),
+      hardship: appreciation,
+      ...(useEquation ? { appreciation_score: appreciation, availability_score: availability } : {}),
       final_score: finalScore,
+      online_available: Boolean(payload.online_available),
+      actor_mode: actorMode,
+      ...(linkedEntity ? { entity_id: linkedEntity.id, entity_name: linkedEntity.name } : {}),
+      ...(payload.map_pin_id ? { map_pin_id: payload.map_pin_id } : {}),
+      ...(cleanCategories.length > 0 ? { service_categories: cleanCategories } : {}),
       confirmation_status: 'Pending Confirmation',
       evidence_link: sanitizeExternalLink(payload.evidence_link),
       google_map_link: sanitizeExternalLink(payload.google_map_link),
       notes: payload.notes?.trim() || '',
       project_context: payload.project_context?.trim() || '',
-      entity_type: currentProfile.entity_type,
+      entity_type: linkedEntity?.entity_type || currentProfile.entity_type,
       daily_exceed_flag: exceedsWarn,
       created_at: new Date().toISOString(),
     };
@@ -2576,7 +2727,13 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           service_type: entry.service_type,
           hours: entry.hours,
           hardship: entry.hardship,
+          ...(useEquation ? { appreciation_score: appreciation, availability_score: availability } : {}),
           final_score: entry.final_score,
+          online_available: Boolean(payload.online_available),
+          actor_mode: actorMode,
+          ...(linkedEntity ? { entity_id: linkedEntity.id, entity_name: linkedEntity.name } : {}),
+          ...(payload.map_pin_id ? { map_pin_id: payload.map_pin_id } : {}),
+          ...(cleanCategories.length > 0 ? { service_categories: cleanCategories } : {}),
           confirmation_status: 'Pending Confirmation',
           evidence_link: entry.evidence_link || '',
           google_map_link: entry.google_map_link || '',
@@ -2611,9 +2768,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         'Daily Hours Threshold Exceeded',
         `${providerUid} reached ${(dayHoursBefore + payload.hours).toFixed(1)}h on ${payload.logged_date} (threshold ${systemConfig.daily_warn_hours}h) · Receipt ${receiptNumber}.`
       );
-      pushToast('warning', `Logged ${logNumber} (Receipt ${receiptNumber}) awaiting ${recipientUid} confirmation. Daily threshold alert sent.`);
+      pushToast('warning', `Logged ${logNumber} (Receipt ${receiptNumber}, +${finalScore} KRM) awaiting ${recipientUid} confirmation. Daily threshold alert sent.`);
     } else {
-      pushToast('success', `Service logged (${logNumber} · Receipt ${receiptNumber}). Points unlock once ${recipientUid} confirms receipt.`);
+      pushToast('success', `Service logged (${logNumber} · Receipt ${receiptNumber} · +${finalScore} KRM). Points unlock once ${recipientUid} confirms receipt.`);
     }
 
     return true;
@@ -2882,7 +3039,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
   const castRecognitionVote: AliradaContextValue['castRecognitionVote'] = async (
     targetUid,
     direction,
-    comment
+    comment,
+    options
   ) => {
     if (!requireVerifiedAuth()) return false;
     const cleanTarget = targetUid.trim().toUpperCase();
@@ -2909,6 +3067,11 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast('error', 'Please provide an audit reason/comment for recognition.');
       return false;
     }
+    const appreciation = Math.min(10, Math.max(1, Math.round(options?.appreciation_score ?? (direction === 'UPWARD' ? 6 : 2))));
+    const availability = Math.min(10, Math.max(1, Math.round(options?.availability_score ?? 4)));
+    const serviceCategory = (options?.service_category || '').trim().slice(0, 100);
+    const mapPinId = (options?.map_pin_id || '').trim().slice(0, 128);
+
     const voteId = `${cleanTarget}_${currentProfile.universal_id}`;
     const existingVote = recognitionVotes.find(
       (v) =>
@@ -2924,6 +3087,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       recognizer_uid: currentProfile.universal_id,
       recognizer_auth_uid: firebaseUser?.uid || currentProfile.uid,
       direction,
+      appreciation_score: appreciation,
+      availability_score: availability,
+      ...(serviceCategory ? { service_category: serviceCategory } : {}),
+      ...(mapPinId ? { map_pin_id: mapPinId } : {}),
       comment: comment.trim(),
       reply: existingVote?.reply,
       replied_at: existingVote?.replied_at,
@@ -2950,6 +3117,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         if (snap.exists()) {
           await updateDoc(voteRef, {
             direction: vote.direction,
+            appreciation_score: appreciation,
+            availability_score: availability,
+            ...(serviceCategory ? { service_category: serviceCategory } : {}),
+            ...(mapPinId ? { map_pin_id: mapPinId } : {}),
             comment: vote.comment,
             updatedAt: serverTimestamp(),
           });
@@ -2959,6 +3130,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
             recognizer_uid: vote.recognizer_uid,
             recognizer_auth_uid: firebaseUser.uid,
             direction: vote.direction,
+            appreciation_score: appreciation,
+            availability_score: availability,
+            ...(serviceCategory ? { service_category: serviceCategory } : {}),
+            ...(mapPinId ? { map_pin_id: mapPinId } : {}),
             comment: vote.comment,
             createdAt: serverTimestamp(),
             updatedAt: serverTimestamp(),
@@ -2978,8 +3153,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pushToast(
       'success',
       existingVote
-        ? `Recognition updated to ${direction === 'UPWARD' ? 'Upward' : 'Compensate'} for ${cleanTarget}.`
-        : `${direction === 'UPWARD' ? 'Upward' : 'Compensate'} recognition saved for ${cleanTarget}.`
+        ? `Recognition updated (${direction === 'UPWARD' ? 'Upward' : 'Compensate'} · App ${appreciation} / Avail ${availability}) for ${cleanTarget}.`
+        : `${direction === 'UPWARD' ? 'Upward' : 'Compensate'} recognition saved (App ${appreciation} / Avail ${availability}) for ${cleanTarget}.`
     );
     return true;
   };
@@ -3021,13 +3196,592 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return true;
   };
 
+  // Front-Page Map Pins, Demand List & Logistics Delivery Actions
+  const saveMapServicePin: AliradaContextValue['saveMapServicePin'] = async (payload) => {
+    if (!requireVerifiedAuth()) return null;
+    const cleanTitle = payload.title.trim().slice(0, 160);
+    const cleanDescription = payload.description.trim().slice(0, 2000);
+    const cleanCountry = payload.country.trim().slice(0, 80);
+    const cleanCity = payload.city.trim().slice(0, 80);
+    const cleanDistrict = (payload.district || '').trim().slice(0, 100);
+    const cleanAddress = (payload.address_label || '').trim().slice(0, 200);
+    const cleanCategories = Array.from(new Set(payload.categories.map((c) => c.trim()).filter(Boolean))).slice(0, 22);
+    const cleanHours = Math.min(12, Math.max(0.5, Number(payload.daily_hours_limit || 8)));
+    if (!cleanTitle || !cleanDescription || !cleanCountry || !cleanCity || cleanCategories.length === 0) {
+      pushToast('error', 'Map pin requires a title, description, country, city, and at least 1 category.');
+      return null;
+    }
+    if (!Number.isFinite(payload.lat) || !Number.isFinite(payload.lng) || payload.lat < -90 || payload.lat > 90 || payload.lng < -180 || payload.lng > 180) {
+      pushToast('error', 'Please choose valid map coordinates.');
+      return null;
+    }
+
+    const actorMode = payload.actor_mode === 'Entity' ? 'Entity' : 'Individual';
+    const linkedEntity = payload.entity_id ? entities.find((e) => e.id === payload.entity_id) : undefined;
+    if (actorMode === 'Entity') {
+      if (!linkedEntity) {
+        pushToast('error', 'Select a registered Cooperative Entity (Family, Organization, or Governmental).');
+        return null;
+      }
+      if (!isAdmin && !isControllerOfProjectOrEntity(currentProfile, undefined, linkedEntity)) {
+        pushToast('error', `Only the CEO, Founder, or controlling UID of ${linkedEntity.name} can pin on its behalf.`);
+        return null;
+      }
+      if (isLiveFirestore && SEED_IDS.entities.has(linkedEntity.id) && !isAdmin) {
+        pushToast('error', 'Cannot bind a live map pin to a demo seed entity. Register your own Entity first.');
+        return null;
+      }
+    }
+
+    const existing = payload.id ? mapPins.find((p) => p.id === payload.id) : undefined;
+    if (existing && existing.owner_auth_uid !== currentProfile.uid && !isAdmin && !(existing.actor_mode === 'Entity' && linkedEntity && isControllerOfProjectOrEntity(currentProfile, undefined, linkedEntity))) {
+      pushToast('error', 'You do not have permission to edit this map pin.');
+      return null;
+    }
+
+    const id = existing && !SEED_IDS.mapPins.has(existing.id) ? existing.id : makeId('pin');
+    const nowIso = new Date().toISOString();
+    const cleanImages = (payload.image_urls || []).map((u) => u.trim()).filter(Boolean).slice(0, 10);
+    const cleanVideo = sanitizeExternalLink(payload.video_url) || '';
+    const cleanEvidence = sanitizeExternalLink(payload.evidence_link) || '';
+    const cleanContact = (payload.contact_info || '').trim().slice(0, 200);
+    const pin: MapServicePin = {
+      id,
+      pin_code: existing?.pin_code || `PIN-${new Date().getFullYear()}-${String(mapPins.length + 101)}`,
+      owner_uid: existing?.owner_uid || currentProfile.universal_id,
+      owner_auth_uid: existing?.owner_auth_uid || firebaseUser?.uid || currentProfile.uid,
+      actor_mode: actorMode,
+      ...(actorMode === 'Entity' && linkedEntity
+        ? {
+            entity_id: linkedEntity.id,
+            entity_code: linkedEntity.entity_code,
+            entity_name: linkedEntity.name,
+            entity_type: linkedEntity.entity_type,
+          }
+        : {}),
+      title: cleanTitle,
+      categories: cleanCategories,
+      description: cleanDescription,
+      country: cleanCountry,
+      city: cleanCity,
+      district: cleanDistrict,
+      address_label: cleanAddress,
+      lat: Number(payload.lat.toFixed(6)),
+      lng: Number(payload.lng.toFixed(6)),
+      online_available: Boolean(payload.online_available),
+      daily_hours_limit: cleanHours,
+      on_location_available: Boolean(payload.on_location_available),
+      delivery_available: Boolean(payload.delivery_available),
+      image_urls: cleanImages,
+      video_url: cleanVideo,
+      evidence_link: cleanEvidence,
+      ...(payload.linked_listing_id ? { linked_listing_id: payload.linked_listing_id } : {}),
+      contact_info: cleanContact,
+      created_at: existing?.created_at || nowIso,
+      updated_at: nowIso,
+    };
+
+    const prevPins = localMapPins;
+    setLocalMapPins((prev) => [pin, ...prev.filter((p) => p.id !== id)]);
+
+    if (isLiveFirestore && firebaseUser) {
+      try {
+        const docPayload = {
+          pin_code: pin.pin_code,
+          owner_uid: pin.owner_uid,
+          owner_auth_uid: existing ? existing.owner_auth_uid : firebaseUser.uid,
+          actor_mode: pin.actor_mode,
+          ...(pin.entity_id
+            ? {
+                entity_id: pin.entity_id,
+                entity_code: pin.entity_code || '',
+                entity_name: pin.entity_name || '',
+                entity_type: pin.entity_type || 'Organization',
+              }
+            : {}),
+          title: pin.title,
+          categories: pin.categories,
+          description: pin.description,
+          country: pin.country,
+          city: pin.city,
+          district: pin.district || '',
+          address_label: pin.address_label || '',
+          lat: pin.lat,
+          lng: pin.lng,
+          online_available: pin.online_available,
+          daily_hours_limit: pin.daily_hours_limit,
+          on_location_available: pin.on_location_available,
+          delivery_available: pin.delivery_available,
+          image_urls: pin.image_urls,
+          video_url: pin.video_url || '',
+          evidence_link: pin.evidence_link || '',
+          linked_listing_id: pin.linked_listing_id || '',
+          contact_info: pin.contact_info || '',
+          updatedAt: serverTimestamp(),
+        };
+        if (existing && !SEED_IDS.mapPins.has(existing.id)) {
+          await updateDoc(doc(db, 'map_service_pins', id), docPayload);
+        } else {
+          await setDoc(doc(db, 'map_service_pins', id), {
+            ...docPayload,
+            createdAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        setLocalMapPins(prevPins);
+        handleFirestoreError(err, OperationType.WRITE, `map_service_pins/${id}`);
+        return null;
+      }
+    }
+
+    pushToast(
+      'success',
+      `Map work location ${pin.pin_code} saved (${pin.online_available ? 'Online Available' : 'Offline'}, ${pin.daily_hours_limit}h/day cap).`
+    );
+    return pin;
+  };
+
+  const toggleMapPinOnline: AliradaContextValue['toggleMapPinOnline'] = async (pinId, nextOnline) => {
+    if (!requireVerifiedAuth()) return false;
+    const pin = mapPins.find((p) => p.id === pinId);
+    if (!pin) return false;
+    const linkedEntity = pin.entity_id ? entities.find((e) => e.id === pin.entity_id) : undefined;
+    const canToggle =
+      isAdmin ||
+      pin.owner_auth_uid === currentProfile.uid ||
+      (pin.actor_mode === 'Entity' && linkedEntity && isControllerOfProjectOrEntity(currentProfile, undefined, linkedEntity));
+    if (!canToggle) {
+      pushToast('error', 'Only the pin owner, entity controller, or admin can change availability.');
+      return false;
+    }
+    setLocalMapPins((prev) =>
+      prev.map((p) => (p.id === pinId ? { ...p, online_available: nextOnline, updated_at: new Date().toISOString() } : p))
+    );
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.mapPins.has(pinId)) {
+      try {
+        await updateDoc(doc(db, 'map_service_pins', pinId), {
+          online_available: nextOnline,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `map_service_pins/${pinId}`);
+        return false;
+      }
+    }
+    pushToast('success', `${pin.pin_code} is now ${nextOnline ? 'Online & Visible for Requests' : 'Offline'}.`);
+    return true;
+  };
+
+  const deleteMapServicePin: AliradaContextValue['deleteMapServicePin'] = async (pinId) => {
+    if (!requireVerifiedAuth()) return false;
+    const pin = mapPins.find((p) => p.id === pinId);
+    if (!pin) return false;
+    const linkedEntity = pin.entity_id ? entities.find((e) => e.id === pin.entity_id) : undefined;
+    const canDel =
+      isAdmin ||
+      pin.owner_auth_uid === currentProfile.uid ||
+      (pin.actor_mode === 'Entity' && linkedEntity && isControllerOfProjectOrEntity(currentProfile, undefined, linkedEntity));
+    if (!canDel) {
+      pushToast('error', 'Only the pin owner or admin can remove this map pin.');
+      return false;
+    }
+    setLocalMapPins((prev) => prev.filter((p) => p.id !== pinId));
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.mapPins.has(pinId)) {
+      try {
+        await deleteDoc(doc(db, 'map_service_pins', pinId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `map_service_pins/${pinId}`);
+      }
+    }
+    pushToast('success', `Removed work location pin ${pin.pin_code}.`);
+    return true;
+  };
+
+  const addToDemandList: AliradaContextValue['addToDemandList'] = async (payload) => {
+    if (!requireVerifiedAuth()) return false;
+    const existing = serviceDemands.find(
+      (d) =>
+        d.requester_uid.toUpperCase() === currentProfile.universal_id.toUpperCase() &&
+        d.target_type === payload.target_type &&
+        d.target_id === payload.target_id
+    );
+    if (existing) {
+      pushToast('warning', `"${payload.target_title}" is already in your Demand List.`);
+      return false;
+    }
+    if (
+      payload.provider_uid &&
+      payload.provider_uid.trim().toUpperCase() === currentProfile.universal_id.toUpperCase()
+    ) {
+      pushToast('error', 'You cannot add your own offering to your client Demand List.');
+      return false;
+    }
+    const id = makeId('dem');
+    const cleanProviderUid = payload.provider_uid ? payload.provider_uid.trim().toUpperCase() : undefined;
+    const item: ServiceDemandItem = {
+      id,
+      demand_code: `DEM-${new Date().getFullYear()}-${String(serviceDemands.length + 101)}`,
+      requester_uid: currentProfile.universal_id,
+      requester_auth_uid: firebaseUser?.uid || currentProfile.uid,
+      target_type: payload.target_type,
+      target_id: payload.target_id,
+      target_title: payload.target_title.trim().slice(0, 160),
+      ...(cleanProviderUid ? { provider_uid: cleanProviderUid } : {}),
+      category: (payload.category || LEVEL_1_SERVICE_CATEGORIES[0]).trim().slice(0, 100),
+      notes: (payload.notes || '').trim().slice(0, 500),
+      created_at: new Date().toISOString(),
+    };
+    const prevDemands = localServiceDemands;
+    setLocalServiceDemands((prev) => [item, ...prev]);
+
+    if (isLiveFirestore && firebaseUser) {
+      try {
+        await setDoc(doc(db, 'service_demands', id), {
+          demand_code: item.demand_code,
+          requester_uid: item.requester_uid,
+          requester_auth_uid: firebaseUser.uid,
+          target_type: item.target_type,
+          target_id: item.target_id,
+          target_title: item.target_title,
+          ...(cleanProviderUid ? { provider_uid: cleanProviderUid } : {}),
+          category: item.category,
+          notes: item.notes || '',
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        setLocalServiceDemands(prevDemands);
+        handleFirestoreError(err, OperationType.CREATE, `service_demands/${id}`);
+        return false;
+      }
+    }
+    pushToast('success', `Added "${item.target_title}" to your Demand List (${item.demand_code}).`);
+    return true;
+  };
+
+  const removeFromDemandList: AliradaContextValue['removeFromDemandList'] = async (demandId) => {
+    if (!requireVerifiedAuth()) return false;
+    const target = serviceDemands.find((d) => d.id === demandId);
+    if (!target) return false;
+    if (target.requester_auth_uid !== currentProfile.uid && !isAdmin) {
+      pushToast('error', 'Only the requester or admin can remove a demand item.');
+      return false;
+    }
+    setLocalServiceDemands((prev) => prev.filter((d) => d.id !== demandId));
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.demands.has(demandId)) {
+      try {
+        await deleteDoc(doc(db, 'service_demands', demandId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `service_demands/${demandId}`);
+      }
+    }
+    pushToast('success', 'Removed from your Demand List.');
+    return true;
+  };
+
+  const saveLogisticsProvider: AliradaContextValue['saveLogisticsProvider'] = async (payload) => {
+    if (!requireVerifiedAuth()) return null;
+    const cleanName = payload.provider_name.trim().slice(0, 160);
+    const cleanAreas = payload.coverage_areas.map((a) => a.trim()).filter(Boolean).slice(0, 50);
+    const cleanCats = Array.from(new Set(payload.delivered_categories.map((c) => c.trim()).filter(Boolean))).slice(0, 22);
+    const cleanVehicle = payload.vehicle_or_method.trim().slice(0, 160);
+    if (!cleanName || cleanAreas.length === 0 || cleanCats.length === 0 || !cleanVehicle) {
+      pushToast('error', 'Logistics profile requires a name, coverage area(s), delivered category(s), and transport method.');
+      return null;
+    }
+    const feePoints = Math.max(0, Math.min(100000, Number(Number(payload.fee_points || 0).toFixed(2))));
+    const linkedEntity = payload.entity_id ? entities.find((e) => e.id === payload.entity_id) : undefined;
+    if (payload.provider_mode === 'Association' && payload.entity_id) {
+      if (!linkedEntity) {
+        pushToast('error', 'Selected logistics Cooperative Entity not found.');
+        return null;
+      }
+      if (!isAdmin && !isControllerOfProjectOrEntity(currentProfile, undefined, linkedEntity)) {
+        pushToast('error', `Only a controller of ${linkedEntity.name} can register it as a logistics association.`);
+        return null;
+      }
+    }
+    const existing = payload.id ? logisticsProviders.find((p) => p.id === payload.id) : undefined;
+    if (existing && existing.provider_auth_uid !== currentProfile.uid && !isAdmin) {
+      pushToast('error', 'Only the provider owner or admin can update this logistics profile.');
+      return null;
+    }
+    const id = existing && !SEED_IDS.logistics.has(existing.id) ? existing.id : makeId('logp');
+    const nowIso = new Date().toISOString();
+    const record: LogisticsProvider = {
+      id,
+      provider_code: existing?.provider_code || `DLV-${new Date().getFullYear()}-${String(logisticsProviders.length + 101)}`,
+      provider_uid: existing?.provider_uid || currentProfile.universal_id,
+      provider_auth_uid: existing?.provider_auth_uid || firebaseUser?.uid || currentProfile.uid,
+      provider_name: cleanName,
+      provider_mode: payload.provider_mode,
+      ...(linkedEntity ? { entity_id: linkedEntity.id, entity_name: linkedEntity.name } : {}),
+      coverage_scope: payload.coverage_scope,
+      coverage_areas: cleanAreas,
+      country: (payload.country || '').trim().slice(0, 80),
+      city: (payload.city || '').trim().slice(0, 80),
+      district: (payload.district || '').trim().slice(0, 100),
+      fee_points: feePoints,
+      delivered_categories: cleanCats,
+      vehicle_or_method: cleanVehicle,
+      notes: (payload.notes || '').trim().slice(0, 500),
+      active: Boolean(payload.active),
+      created_at: existing?.created_at || nowIso,
+      updated_at: nowIso,
+    };
+
+    const prevList = localLogisticsProviders;
+    setLocalLogisticsProviders((prev) => [record, ...prev.filter((p) => p.id !== id)]);
+
+    if (isLiveFirestore && firebaseUser) {
+      try {
+        const docPayload = {
+          provider_code: record.provider_code,
+          provider_uid: record.provider_uid,
+          provider_auth_uid: existing ? existing.provider_auth_uid : firebaseUser.uid,
+          provider_name: record.provider_name,
+          provider_mode: record.provider_mode,
+          ...(linkedEntity ? { entity_id: linkedEntity.id, entity_name: linkedEntity.name } : {}),
+          coverage_scope: record.coverage_scope,
+          coverage_areas: record.coverage_areas,
+          country: record.country || '',
+          city: record.city || '',
+          district: record.district || '',
+          fee_points: record.fee_points,
+          delivered_categories: record.delivered_categories,
+          vehicle_or_method: record.vehicle_or_method,
+          notes: record.notes || '',
+          active: record.active,
+          updatedAt: serverTimestamp(),
+        };
+        if (existing && !SEED_IDS.logistics.has(existing.id)) {
+          await updateDoc(doc(db, 'logistics_providers', id), docPayload);
+        } else {
+          await setDoc(doc(db, 'logistics_providers', id), {
+            ...docPayload,
+            createdAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        setLocalLogisticsProviders(prevList);
+        handleFirestoreError(err, OperationType.WRITE, `logistics_providers/${id}`);
+        return null;
+      }
+    }
+
+    pushToast('success', `Logistics service ${record.provider_code} (${record.coverage_scope} · ${record.fee_points} KRM) saved.`);
+    return record;
+  };
+
+  const toggleLogisticsProviderActive: AliradaContextValue['toggleLogisticsProviderActive'] = async (
+    providerId,
+    nextActive
+  ) => {
+    if (!requireVerifiedAuth()) return false;
+    const target = logisticsProviders.find((p) => p.id === providerId);
+    if (!target) return false;
+    if (target.provider_auth_uid !== currentProfile.uid && !isAdmin) {
+      pushToast('error', 'Only the logistics provider or admin can change availability.');
+      return false;
+    }
+    setLocalLogisticsProviders((prev) =>
+      prev.map((p) => (p.id === providerId ? { ...p, active: nextActive, updated_at: new Date().toISOString() } : p))
+    );
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.logistics.has(providerId)) {
+      try {
+        await updateDoc(doc(db, 'logistics_providers', providerId), {
+          active: nextActive,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `logistics_providers/${providerId}`);
+        return false;
+      }
+    }
+    pushToast('success', `${target.provider_name} marked ${nextActive ? 'Active' : 'Paused'}.`);
+    return true;
+  };
+
+  const deleteLogisticsProvider: AliradaContextValue['deleteLogisticsProvider'] = async (providerId) => {
+    if (!requireVerifiedAuth()) return false;
+    const target = logisticsProviders.find((p) => p.id === providerId);
+    if (!target) return false;
+    if (target.provider_auth_uid !== currentProfile.uid && !isAdmin) {
+      pushToast('error', 'Only the logistics provider or admin can remove this profile.');
+      return false;
+    }
+    setLocalLogisticsProviders((prev) => prev.filter((p) => p.id !== providerId));
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.logistics.has(providerId)) {
+      try {
+        await deleteDoc(doc(db, 'logistics_providers', providerId));
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `logistics_providers/${providerId}`);
+      }
+    }
+    pushToast('success', `Logistics profile ${target.provider_code} deleted.`);
+    return true;
+  };
+
+  const assignOrderLogistics: AliradaContextValue['assignOrderLogistics'] = async (
+    orderId,
+    logisticsProviderId
+  ) => {
+    if (!requireVerifiedAuth()) return false;
+    const order = orders.find((o) => o.id === orderId);
+    const provider = logisticsProviders.find((p) => p.id === logisticsProviderId);
+    if (!order || !provider) return false;
+    if (order.buyer_auth_uid !== currentProfile.uid && !isAdmin) {
+      pushToast('error', 'Only the buyer can select a delivery provider on this order.');
+      return false;
+    }
+    if (isSameAccount(order.buyer_auth_uid, order.buyer_uid, provider.provider_auth_uid, provider.provider_uid)) {
+      pushToast('error', 'Self-delivery prohibited: You cannot assign yourself as logistics provider on your own order.');
+      return false;
+    }
+    if (order.order_status === 'Completed' || order.order_status === 'Rejected' || order.order_status === 'Cancelled') {
+      pushToast('warning', `Order ${order.order_number} is already ${order.order_status}.`);
+      return false;
+    }
+
+    const patch: Partial<Order> = {
+      delivery_option: 'Delivery Service',
+      logistics_provider_id: provider.id,
+      logistics_provider_uid: provider.provider_uid,
+      logistics_provider_auth_uid: provider.provider_auth_uid,
+      logistics_provider_name: provider.provider_name,
+      delivery_fee_points: provider.fee_points,
+      delivery_payment_status: 'Pending On Delivery',
+      delivery_coverage_scope: provider.coverage_scope,
+    };
+
+    setLocalOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...patch } : o)));
+
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.orders.has(orderId)) {
+      try {
+        await updateDoc(doc(db, 'orders', orderId), {
+          ...patch,
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
+        return false;
+      }
+    }
+    pushToast('success', `Assigned ${provider.provider_name} (${provider.fee_points} KRM on delivery) to ${order.order_number}.`);
+    return true;
+  };
+
+  const payLogisticsFeeOnDelivery: AliradaContextValue['payLogisticsFeeOnDelivery'] = async (orderId) => {
+    if (!requireVerifiedAuth()) return false;
+    const order = orders.find((o) => o.id === orderId);
+    if (!order) return false;
+    if (order.buyer_auth_uid !== currentProfile.uid && !isAdmin) {
+      pushToast('error', 'Only the buyer can authorize the delivery fee payment on delivery.');
+      return false;
+    }
+    if (!order.logistics_provider_id || !order.logistics_provider_uid) {
+      pushToast('error', 'Select a logistics delivery provider first.');
+      return false;
+    }
+    const fee = Number(order.delivery_fee_points || 0);
+    if (currentMetrics.balance - fee < systemConfig.negative_points_floor) {
+      pushToast('error', `Delivery fee (${fee} KRM) exceeds negative balance floor (${systemConfig.negative_points_floor} KRM).`);
+      return false;
+    }
+    setLocalOrders((prev) =>
+      prev.map((o) => (o.id === orderId ? { ...o, delivery_payment_status: 'Paid On Delivery' } : o))
+    );
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.orders.has(orderId)) {
+      try {
+        await updateDoc(doc(db, 'orders', orderId), {
+          delivery_payment_status: 'Paid On Delivery',
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
+        return false;
+      }
+    }
+    pushToast('success', `Delivery fee (${fee} KRM) submitted on delivery for ${order.order_number}. Awaiting logistics confirmation.`);
+    return true;
+  };
+
+  const confirmLogisticsDeliveryCompletion: AliradaContextValue['confirmLogisticsDeliveryCompletion'] = async (
+    orderId
+  ) => {
+    if (!requireVerifiedAuth()) return false;
+    const order = orders.find((o) => o.id === orderId);
+    if (!order) return false;
+    const isAssignedLogistics =
+      (order.logistics_provider_auth_uid && order.logistics_provider_auth_uid === currentProfile.uid) ||
+      (order.logistics_provider_uid && order.logistics_provider_uid.toUpperCase() === currentProfile.universal_id.toUpperCase());
+    if (!isAssignedLogistics && !isAdmin) {
+      pushToast('error', 'Only the assigned logistics provider or admin can confirm delivery fee receipt and completion.');
+      return false;
+    }
+    if (isSameAccount(order.buyer_auth_uid, order.buyer_uid, currentProfile.uid, currentProfile.universal_id)) {
+      pushToast('error', 'Self-confirmation prohibited: The buyer cannot confirm logistics completion as the carrier.');
+      return false;
+    }
+    if (order.delivery_payment_status !== 'Paid On Delivery' && !isAdmin) {
+      pushToast('warning', 'Buyer must submit "Pay on Delivery" before logistics provider completes the delivery.');
+      return false;
+    }
+
+    const nextOrders: Order[] = orders.map((o) =>
+      o.id === orderId
+        ? {
+            ...o,
+            delivery_payment_status: 'Confirmed Completed',
+            delivery_status: 'Delivered',
+            order_status: 'Completed',
+            obligation_status: 'None',
+          }
+        : o
+    );
+    setLocalOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId
+          ? {
+              ...o,
+              delivery_payment_status: 'Confirmed Completed',
+              delivery_status: 'Delivered',
+              order_status: 'Completed',
+              obligation_status: 'None',
+            }
+          : o
+      )
+    );
+
+    if (isLiveFirestore && firebaseUser && !SEED_IDS.orders.has(orderId)) {
+      try {
+        await updateDoc(doc(db, 'orders', orderId), {
+          delivery_payment_status: 'Confirmed Completed',
+          delivery_status: 'Delivered',
+          order_status: 'Completed',
+          obligation_status: 'None',
+          updatedAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `orders/${orderId}`);
+        return false;
+      }
+    }
+
+    await recalculateListingObligation(order.listing_id, nextOrders);
+    pushToast(
+      'success',
+      `Logistics delivery confirmed & completed for ${order.order_number} (+${order.delivery_fee_points || 0} KRM settled to carrier).`
+    );
+    return true;
+  };
+
   // Marketplace & Project Investment Links
   const createListing: AliradaContextValue['createListing'] = async (payload) => {
     if (!requireVerifiedAuth()) return false;
     const id = makeId('lst');
     const listingCode = `LST-${payload.listing_type.slice(0, 4).toUpperCase()}-${String(listings.length + 10)}`;
     const cleanTitle = payload.title.trim().slice(0, 160);
-    const cleanCategory = (payload.category || 'Crafts & Production').trim().slice(0, 100);
+    const cleanCategory = (payload.category || LEVEL_1_SERVICE_CATEGORIES[0]).trim().slice(0, 100);
     const cleanDescription = payload.description.trim().slice(0, 2000);
     const cleanImages = (payload.image_urls || []).slice(0, 10);
     if (!cleanTitle || !cleanDescription) {
@@ -3077,6 +3831,14 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       }
     }
 
+    const onLocationAvailable = payload.on_location_available ?? true;
+    const deliveryAvailable = payload.delivery_available ?? false;
+    const deliveryCategories = (payload.delivery_categories || [cleanCategory]).filter(Boolean).slice(0, 22);
+    const serviceHoursLimit =
+      payload.service_hours_limit !== undefined
+        ? Math.min(12, Math.max(0, Number(payload.service_hours_limit)))
+        : 12;
+
     const resolvedEntityType = linkedParentEntity?.entity_type || linkedProject?.entity_type || 'Individual';
     const record: Listing = {
       ...payload,
@@ -3098,6 +3860,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       entity_type: resolvedEntityType,
       availability_status: 'Active',
       is_deactivated: false,
+      on_location_available: onLocationAvailable,
+      delivery_available: deliveryAvailable,
+      delivery_categories: deliveryCategories,
+      service_hours_limit: serviceHoursLimit,
       obligation_status: 'None',
       created_at: new Date().toISOString(),
     };
@@ -3130,6 +3896,13 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           entity_type: resolvedEntityType,
           availability_status: 'Active',
           is_deactivated: false,
+          on_location_available: onLocationAvailable,
+          delivery_available: deliveryAvailable,
+          delivery_categories: deliveryCategories,
+          service_hours_limit: serviceHoursLimit,
+          ...(typeof payload.lat === 'number' && typeof payload.lng === 'number'
+            ? { lat: payload.lat, lng: payload.lng }
+            : {}),
           obligation_status: 'None',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -3179,6 +3952,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           'linked_project_id',
           'availability_status',
           'is_deactivated',
+          'on_location_available',
+          'delivery_available',
+          'delivery_categories',
+          'service_hours_limit',
+          'lat',
+          'lng',
           'obligation_status',
         ];
         allowedKeys.forEach((k) => {
@@ -3262,6 +4041,8 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     c2p_payment_link,
     trigger_type,
     trigger_payload,
+    delivery_option,
+    logistics_provider,
   }) => {
     if (!requireVerifiedAuth()) return null;
     if (
@@ -3273,6 +4054,18 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       )
     ) {
       pushToast('error', 'Self-order prohibited: You cannot order your own listing.');
+      return null;
+    }
+    if (
+      logistics_provider &&
+      isSameAccount(
+        logistics_provider.provider_auth_uid,
+        logistics_provider.provider_uid,
+        currentProfile.uid,
+        currentProfile.universal_id
+      )
+    ) {
+      pushToast('error', 'Self-delivery prohibited: You cannot select yourself as the logistics carrier.');
       return null;
     }
     const linkedProject = listing.linked_project_id
@@ -3305,14 +4098,17 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       pushToast('error', boundaryViolation);
       return null;
     }
+    const deliveryFee = logistics_provider ? Number(logistics_provider.fee_points || 0) : 0;
     const myBalance = currentMetrics.balance;
-    if (myBalance - totalPoints < systemConfig.negative_points_floor) {
+    if (myBalance - totalPoints - deliveryFee < systemConfig.negative_points_floor) {
       pushToast(
         'error',
         `Order exceeds negative balance floor (${systemConfig.negative_points_floor} KRM).`
       );
       return null;
     }
+    const resolvedDeliveryOption: Order['delivery_option'] =
+      delivery_option || (logistics_provider ? 'Delivery Service' : 'On Location');
     const id = makeId('ord');
     const orderReceiptNumber = generateReceiptNumber('RCP');
     const order: Order = {
@@ -3339,6 +4135,21 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
       c2p_payment_link: c2p_payment_link || '',
       trigger_type: trigger_type || '',
       trigger_payload: trigger_payload || '',
+      delivery_option: resolvedDeliveryOption,
+      ...(logistics_provider
+        ? {
+            logistics_provider_id: logistics_provider.id,
+            logistics_provider_uid: logistics_provider.provider_uid,
+            logistics_provider_auth_uid: logistics_provider.provider_auth_uid,
+            logistics_provider_name: logistics_provider.provider_name,
+            delivery_fee_points: deliveryFee,
+            delivery_payment_status: 'Pending On Delivery' as const,
+            delivery_coverage_scope: logistics_provider.coverage_scope,
+          }
+        : {
+            delivery_fee_points: 0,
+            delivery_payment_status: 'None' as const,
+          }),
       obligation_status: 'HasObligations',
       created_at: new Date().toISOString(),
     };
@@ -3372,6 +4183,21 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
           c2p_payment_link: order.c2p_payment_link || '',
           trigger_type: order.trigger_type || '',
           trigger_payload: order.trigger_payload || '',
+          delivery_option: resolvedDeliveryOption,
+          ...(logistics_provider
+            ? {
+                logistics_provider_id: logistics_provider.id,
+                logistics_provider_uid: logistics_provider.provider_uid,
+                logistics_provider_auth_uid: logistics_provider.provider_auth_uid,
+                logistics_provider_name: logistics_provider.provider_name,
+                delivery_fee_points: deliveryFee,
+                delivery_payment_status: 'Pending On Delivery',
+                delivery_coverage_scope: logistics_provider.coverage_scope,
+              }
+            : {
+                delivery_fee_points: 0,
+                delivery_payment_status: 'None',
+              }),
           obligation_status: 'HasObligations',
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
@@ -3392,7 +4218,10 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return null;
       }
     }
-    pushToast('success', `Order ${order.order_number} placed (${totalPoints} KRM · Receipt ${orderReceiptNumber}).`);
+    pushToast(
+      'success',
+      `Order ${order.order_number} placed (${totalPoints} KRM${logistics_provider ? ` + ${deliveryFee} KRM logistics on delivery` : ''} · Receipt ${orderReceiptNumber}).`
+    );
     return order;
   };
 
@@ -7912,12 +8741,12 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const updateSystemConfig: AliradaContextValue['updateSystemConfig'] = async (patch) => {
     if (!requireVerifiedAuth() || !isAdmin) return;
-    const prevPeg = Math.max(0.01, Number(systemConfig.karam_usd_peg ?? 10));
+    const prevPeg = Math.max(0.01, Number(systemConfig.karam_usd_peg ?? INITIAL_KARAM_USD_REFERENCE));
     const incomingPeg =
       patch.karam_usd_peg !== undefined
-        ? Math.max(0.01, Number(Number(patch.karam_usd_peg).toFixed(2)) || 10)
+        ? Math.max(0.01, Number(Number(patch.karam_usd_peg).toFixed(4)) || INITIAL_KARAM_USD_REFERENCE)
         : prevPeg;
-    const pegChanged = patch.karam_usd_peg !== undefined && incomingPeg !== prevPeg;
+    const pegChanged = patch.karam_usd_peg !== undefined && Math.abs(incomingPeg - prevPeg) > 0.00001;
     const nowIso = new Date().toISOString();
     const actorUid = currentProfile.universal_id || 'UID-1';
     const cleanedReason =
@@ -7975,7 +8804,7 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     pushToast(
       'success',
       pegChanged
-        ? `Karam USD reference updated ($${prevPeg.toFixed(2)} → $${incomingPeg.toFixed(2)} USD / KRM).`
+        ? `Karam USD reference updated ($${prevPeg.toFixed(4)} → $${incomingPeg.toFixed(4)} USD / KRM).`
         : 'System configuration updated.'
     );
   };
@@ -8629,6 +9458,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
     setLocalRefs((prev) => prev.filter((x) => !SEED_IDS.refs.has(x.id)));
     setLocalBatches((prev) => prev.filter((x) => !SEED_IDS.batches.has(x.id)));
     setLocalGov((prev) => prev.filter((x) => !SEED_IDS.gov.has(x.id)));
+    setLocalMapPins((prev) => prev.filter((x) => !SEED_IDS.mapPins.has(x.id)));
+    setLocalServiceDemands((prev) => prev.filter((x) => !SEED_IDS.demands.has(x.id)));
+    setLocalLogisticsProviders((prev) => prev.filter((x) => !SEED_IDS.logistics.has(x.id)));
     setLocalNotifications((prev) => prev.filter((x) => !SEED_IDS.notifs.has(x.id)));
 
     try {
@@ -8689,6 +9521,9 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         serviceLogs,
         deductionLogs,
         recognitionVotes,
+        mapPins,
+        serviceDemands,
+        logisticsProviders,
         entities,
         listings,
         projects,
@@ -8750,6 +9585,17 @@ export const AliradaProvider: React.FC<{ children: React.ReactNode }> = ({ child
         logRequestedServant,
         castRecognitionVote,
         replyToRecognition,
+        saveMapServicePin,
+        toggleMapPinOnline,
+        deleteMapServicePin,
+        addToDemandList,
+        removeFromDemandList,
+        saveLogisticsProvider,
+        toggleLogisticsProviderActive,
+        deleteLogisticsProvider,
+        assignOrderLogistics,
+        payLogisticsFeeOnDelivery,
+        confirmLogisticsDeliveryCompletion,
         createListing,
         updateListing,
         deactivateListing,

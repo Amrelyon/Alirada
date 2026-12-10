@@ -133,6 +133,117 @@ export interface DirectMessage {
   created_at: string;
 }
 
+export type DeliveryCoverageScope = 'District' | 'City' | 'Country' | 'Global';
+
+export interface KaramScaleItem {
+  score: number;
+  label: string;
+  description: string;
+}
+
+export interface LivingBasketCategoryRow {
+  category: string;
+  pct: number;
+  karamPerMonth: number;
+  sarPerMonth: number;
+  usdPerMonth: number;
+  dailyKaram: number;
+  dailySar: number;
+  dailyUsd: number;
+  typicalTimeCovered: string;
+  paymentType: string;
+  samplePrices: string;
+}
+
+export interface RecognitionTrustSummary {
+  targetUid: string;
+  voteCount: number;
+  majorityAppreciation: number;
+  majorityAvailability: number;
+  meanAppreciation: number;
+  meanAvailability: number;
+  trustedHourlyKaram: number;
+  consensusSharePct: number;
+  categoryBreakdown: Record<
+    string,
+    {
+      voteCount: number;
+      majorityAppreciation: number;
+      majorityAvailability: number;
+      trustedHourlyKaram: number;
+    }
+  >;
+}
+
+export interface MapServicePin {
+  id: string;
+  pin_code: string;
+  owner_uid: string;
+  owner_auth_uid: string;
+  actor_mode: 'Individual' | 'Entity';
+  entity_id?: string;
+  entity_code?: string;
+  entity_name?: string;
+  entity_type?: EntityType;
+  title: string;
+  categories: string[];
+  description: string;
+  country: string;
+  city: string;
+  district?: string;
+  address_label?: string;
+  lat: number;
+  lng: number;
+  online_available: boolean;
+  daily_hours_limit: number;
+  on_location_available: boolean;
+  delivery_available: boolean;
+  image_urls: string[];
+  video_url?: string;
+  evidence_link?: string;
+  linked_listing_id?: string;
+  contact_info?: string;
+  created_at: string;
+  updated_at?: string;
+}
+
+export interface ServiceDemandItem {
+  id: string;
+  demand_code: string;
+  requester_uid: string;
+  requester_auth_uid: string;
+  target_type: 'MapPin' | 'Listing' | 'Service';
+  target_id: string;
+  target_title: string;
+  provider_uid?: string;
+  category: string;
+  notes?: string;
+  created_at: string;
+}
+
+export interface LogisticsProvider {
+  id: string;
+  provider_code: string;
+  provider_uid: string;
+  provider_auth_uid: string;
+  provider_name: string;
+  provider_mode: 'Individual' | 'Association';
+  entity_id?: string;
+  entity_name?: string;
+  coverage_scope: DeliveryCoverageScope;
+  coverage_areas: string[];
+  country?: string;
+  city?: string;
+  district?: string;
+  fee_points: number;
+  delivered_categories: string[];
+  vehicle_or_method: string;
+  notes?: string;
+  active: boolean;
+  created_at: string;
+  updated_at?: string;
+}
+
 export interface ServiceLog {
   id: string;
   log_number: string;
@@ -144,7 +255,15 @@ export interface ServiceLog {
   service_type: string;
   hours: number;
   hardship: number;
+  appreciation_score?: number;
+  availability_score?: number;
   final_score: number;
+  online_available?: boolean;
+  actor_mode?: 'Individual' | 'Entity';
+  entity_id?: string;
+  entity_name?: string;
+  map_pin_id?: string;
+  service_categories?: string[];
   evidence_link?: string;
   google_map_link?: string;
   notes?: string;
@@ -182,6 +301,10 @@ export interface RecognitionVote {
   recognizer_uid: string;
   recognizer_auth_uid: string;
   direction: 'UPWARD' | 'COMPENSATE';
+  appreciation_score?: number;
+  availability_score?: number;
+  service_category?: string;
+  map_pin_id?: string;
   comment: string;
   reply?: string;
   replied_at?: string;
@@ -232,6 +355,12 @@ export interface Listing {
   entity_type?: EntityType;
   availability_status?: 'Funding' | 'Active' | 'Deactivated';
   is_deactivated?: boolean;
+  on_location_available?: boolean;
+  delivery_available?: boolean;
+  delivery_categories?: string[];
+  service_hours_limit?: number;
+  lat?: number;
+  lng?: number;
   obligation_status: ObligationStatus;
   created_at: string;
 }
@@ -397,6 +526,14 @@ export interface Order {
   c2p_payment_link?: string;
   trigger_type?: string;
   trigger_payload?: string;
+  delivery_option?: 'On Location' | 'Delivery Service';
+  logistics_provider_id?: string;
+  logistics_provider_uid?: string;
+  logistics_provider_auth_uid?: string;
+  logistics_provider_name?: string;
+  delivery_fee_points?: number;
+  delivery_payment_status?: 'None' | 'Pending On Delivery' | 'Paid On Delivery' | 'Confirmed Completed';
+  delivery_coverage_scope?: DeliveryCoverageScope;
   obligation_status: ObligationStatus;
   created_at: string;
 }
@@ -747,6 +884,7 @@ export interface LedgerMetrics {
   earning_breakdown: {
     services: number;
     orders_sold: number;
+    delivery_fees_in?: number;
     dividends: number;
     c2p_p2p_in: number;
     batch_in: number;
@@ -755,6 +893,7 @@ export interface LedgerMetrics {
   deduction_breakdown: {
     requested_servants: number;
     orders_spent: number;
+    delivery_fees_out?: number;
     investments_out: number;
     c2p_p2p_out: number;
     batch_out: number;

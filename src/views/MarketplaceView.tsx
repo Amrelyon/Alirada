@@ -3,11 +3,14 @@ import {
   AlertTriangle,
   Building2,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   ExternalLink,
   Flag,
   Globe,
+  Heart,
   Link2,
   MapPin,
   Play,
@@ -17,10 +20,11 @@ import {
   Search,
   ShieldCheck,
   Trash2,
+  Truck,
   X,
 } from 'lucide-react';
 import { getEffectiveListingAvailability, useAlirada } from '../context/AliradaContext';
-import { LEVEL_1_SERVICE_CATEGORIES } from '../data/masterData';
+import { EXACT_22_SERVICE_CATEGORIES, LEVEL_1_SERVICE_CATEGORIES } from '../data/masterData';
 import {
   computeListingDemandCount,
   isControllerOfProjectOrEntity,
@@ -29,7 +33,14 @@ import {
   resolveReceiptNumber,
 } from '../lib/ledgerMath';
 import { getEmbeddableVideoUrl, normalizeMediaImageUrl } from '../lib/mediaUtils';
-import { AliradaProfile, Listing, Order, PaymentModel } from '../types/alirada';
+import {
+  AliradaProfile,
+  DeliveryCoverageScope,
+  Listing,
+  LogisticsProvider,
+  Order,
+  PaymentModel,
+} from '../types/alirada';
 import { UserAvatar } from '../components/UserAvatar';
 
 const extractListingArea = (
@@ -59,6 +70,46 @@ const extractListingArea = (
   return { country, city };
 };
 
+const matchesLogisticsForListing = (
+  provider: LogisticsProvider,
+  listing: Listing,
+  area: { country: string; city: string }
+): boolean => {
+  if (!provider.active) return false;
+
+  const listingCat = (listing.category || '').trim().toLowerCase();
+  const providerCats = (provider.delivered_categories || []).map((c) => c.trim().toLowerCase());
+  const categoryMatches =
+    providerCats.length === 0 ||
+    providerCats.includes('all') ||
+    providerCats.includes(listingCat);
+  if (!categoryMatches) return false;
+
+  if (provider.coverage_scope === 'Global') return true;
+
+  const areaPool = [
+    provider.country,
+    provider.city,
+    provider.district,
+    ...(provider.coverage_areas || []),
+  ]
+    .map((x) => (x || '').trim().toLowerCase())
+    .filter(Boolean);
+
+  if (provider.coverage_scope === 'Country') {
+    if (!area.country) return true;
+    return areaPool.includes(area.country.toLowerCase());
+  }
+
+  if (provider.coverage_scope === 'City' || provider.coverage_scope === 'District') {
+    if (area.city && areaPool.includes(area.city.toLowerCase())) return true;
+    if (area.country && areaPool.includes(area.country.toLowerCase())) return true;
+    return !area.city && !area.country;
+  }
+
+  return true;
+};
+
 export const MarketplaceView: React.FC = () => {
   const {
     isLiveFirestore,
@@ -72,6 +123,8 @@ export const MarketplaceView: React.FC = () => {
     orders,
     deliveries,
     transactionRefs,
+    serviceDemands,
+    logisticsProviders,
     systemConfig,
     setAuthModalOpen,
     pushToast,
@@ -82,13 +135,21 @@ export const MarketplaceView: React.FC = () => {
     confirmOrderDelivery,
     cancelPendingOrder,
     adminResolveObligation,
+    addToDemandList,
+    removeFromDemandList,
+    saveLogisticsProvider,
+    toggleLogisticsProviderActive,
+    deleteLogisticsProvider,
+    assignOrderLogistics,
+    payLogisticsFeeOnDelivery,
+    confirmLogisticsDeliveryCompletion,
     openUnifiedLedger,
     setInspectedUid,
     setReportModalTarget,
     setActiveCheckoutRefCode,
   } = useAlirada();
 
-  const [subTab, setSubTab] = useState<'browse' | 'orders'>('browse');
+  const [subTab, setSubTab] = useState<'browse' | 'orders' | 'logistics'>('browse');
   const [search, setSearch] = useState('');
   const [typeFilter, setTypeFilter] = useState<'All' | 'Product' | 'Service' | 'Course'>('All');
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
@@ -97,6 +158,9 @@ export const MarketplaceView: React.FC = () => {
   const [countryFilter, setCountryFilter] = useState<string>('');
   const [cityFilter, setCityFilter] = useState<string>('');
   const [carouselIdx, setCarouselIdx] = useState<Record<string, number>>({});
+  const [expandedDeliveryCardIds, setExpandedDeliveryCardIds] = useState<Record<string, boolean>>({});
+  const [expandedOrderDeliveryIds, setExpandedOrderDeliveryIds] = useState<Record<string, boolean>>({});
+  const [orderAssignProviderMap, setOrderAssignProviderMap] = useState<Record<string, string>>({});
 
   // Modals & Submit Locks
   const [createOpen, setCreateOpen] = useState(false);
@@ -111,7 +175,7 @@ export const MarketplaceView: React.FC = () => {
   // Create Listing Form
   const [newType, setNewType] = useState<'Product' | 'Service' | 'Course'>('Product');
   const [newCategory, setNewCategory] = useState(
-    LEVEL_1_SERVICE_CATEGORIES[0] || systemConfig.custom_categories[0] || 'Crafts & Production'
+    LEVEL_1_SERVICE_CATEGORIES[0] || systemConfig.custom_categories[0] || 'Housing & Assets'
   );
   const [newTitle, setNewTitle] = useState('');
   const [newDescription, setNewDescription] = useState('');
@@ -123,6 +187,12 @@ export const MarketplaceView: React.FC = () => {
   const [newCity, setNewCity] = useState(currentProfile.city || '');
   const [newLocation, setNewLocation] = useState('');
   const [newMapLink, setNewMapLink] = useState('');
+  const [newLat, setNewLat] = useState('');
+  const [newLng, setNewLng] = useState('');
+  const [newOnLocationAvailable, setNewOnLocationAvailable] = useState(true);
+  const [newDeliveryAvailable, setNewDeliveryAvailable] = useState(false);
+  const [newServiceHoursLimit, setNewServiceHoursLimit] = useState(8);
+  const [newDeliveryCategories, setNewDeliveryCategories] = useState<string[]>([]);
   const [newImagesRaw, setNewImagesRaw] = useState('/src/assets/images/listing_artisan_craft_1795619022780.jpg');
   const [newVideoUrl, setNewVideoUrl] = useState('');
   const [newLinkedProjectId, setNewLinkedProjectId] = useState('');
@@ -131,12 +201,48 @@ export const MarketplaceView: React.FC = () => {
   const [orderQty, setOrderQty] = useState(1);
   const [orderMap, setOrderMap] = useState('');
   const [orderNotes, setOrderNotes] = useState('');
+  const [orderDeliveryOption, setOrderDeliveryOption] = useState<'On Location' | 'Delivery Service'>('On Location');
+  const [orderLogisticsProviderId, setOrderLogisticsProviderId] = useState('');
 
   // Delivery Confirmation Form
   const [delStatus, setDelStatus] = useState<'Delivered' | 'Partially Delivered' | 'Rejected'>('Delivered');
   const [delEvidence, setDelEvidence] = useState('');
   const [delNotes, setDelNotes] = useState('');
   const [delRejectionReason, setDelRejectionReason] = useState('');
+
+  // Logistics Provider Registration / Edit Form
+  const [editingLogisticsId, setEditingLogisticsId] = useState<string | null>(null);
+  const [lpName, setLpName] = useState('');
+  const [lpMode, setLpMode] = useState<'Individual' | 'Association'>('Individual');
+  const [lpEntityId, setLpEntityId] = useState('');
+  const [lpScope, setLpScope] = useState<DeliveryCoverageScope>('City');
+  const [lpAreasRaw, setLpAreasRaw] = useState('');
+  const [lpCountry, setLpCountry] = useState(currentProfile.country || '');
+  const [lpCity, setLpCity] = useState(currentProfile.city || '');
+  const [lpDistrict, setLpDistrict] = useState('');
+  const [lpFeePoints, setLpFeePoints] = useState(2.5);
+  const [lpCategories, setLpCategories] = useState<string[]>([
+    EXACT_22_SERVICE_CATEGORIES[1] || 'Food & Agriculture',
+  ]);
+  const [lpVehicle, setLpVehicle] = useState('');
+  const [lpNotes, setLpNotes] = useState('');
+  const [lpActive, setLpActive] = useState(true);
+  const [submittingLogistics, setSubmittingLogistics] = useState(false);
+
+  const controlledEntities = useMemo(
+    () =>
+      entities.filter((ent) => {
+        const uid = currentProfile.universal_id;
+        return (
+          isAdmin ||
+          ent.ceo_uid === uid ||
+          ent.founder_uid === uid ||
+          ent.creator_uid === uid ||
+          (ent.controlling_uids || []).includes(uid)
+        );
+      }),
+    [entities, currentProfile.universal_id, isAdmin]
+  );
 
   useEffect(() => {
     if (createOpen) {
@@ -322,6 +428,10 @@ export const MarketplaceView: React.FC = () => {
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingCreate) return;
+    if (!newOnLocationAvailable && !newDeliveryAvailable) {
+      pushToast('warning', 'Enable On Location, Delivery Service, or both.');
+      return;
+    }
     setSubmittingCreate(true);
     try {
       const imgs = newImagesRaw
@@ -332,6 +442,9 @@ export const MarketplaceView: React.FC = () => {
       const cleanCity = newCity.trim();
       const computedLocation =
         newLocation.trim() || [cleanCity, cleanCountry].filter(Boolean).join(', ');
+      const parsedLat = Number(newLat);
+      const parsedLng = Number(newLng);
+      const clampedHoursLimit = Math.min(12, Math.max(1, Number(newServiceHoursLimit) || 8));
       const ok = await createListing({
         listing_type: newType,
         title: newTitle,
@@ -352,6 +465,16 @@ export const MarketplaceView: React.FC = () => {
             ? projects.find((p) => p.id === newLinkedProjectId)?.entity_id
             : undefined) || undefined,
         availability_status: 'Active',
+        on_location_available: newOnLocationAvailable,
+        delivery_available: newDeliveryAvailable,
+        delivery_categories: newDeliveryAvailable
+          ? newDeliveryCategories.length > 0
+            ? newDeliveryCategories
+            : [newCategory]
+          : undefined,
+        service_hours_limit: clampedHoursLimit,
+        lat: newLat.trim() && Number.isFinite(parsedLat) ? parsedLat : undefined,
+        lng: newLng.trim() && Number.isFinite(parsedLng) ? parsedLng : undefined,
       });
       if (ok) {
         setCreateOpen(false);
@@ -359,6 +482,7 @@ export const MarketplaceView: React.FC = () => {
         setNewDescription('');
         setNewLocation('');
         setNewLinkedProjectId('');
+        setNewDeliveryCategories([]);
       }
     } finally {
       setSubmittingCreate(false);
@@ -368,6 +492,14 @@ export const MarketplaceView: React.FC = () => {
   const handleOrderSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!orderModalListing || submittingOrder) return;
+    const selectedProvider =
+      orderDeliveryOption === 'Delivery Service' && orderLogisticsProviderId
+        ? logisticsProviders.find((lp) => lp.id === orderLogisticsProviderId)
+        : undefined;
+    if (orderDeliveryOption === 'Delivery Service' && !selectedProvider) {
+      pushToast('warning', 'Select an active Logistics Association / Provider for Delivery Service.');
+      return;
+    }
     setSubmittingOrder(true);
     try {
       const ord = await placeOrder({
@@ -375,14 +507,55 @@ export const MarketplaceView: React.FC = () => {
         quantity: orderQty,
         google_map_link: orderMap,
         notes: orderNotes,
+        delivery_option: orderDeliveryOption,
+        logistics_provider: selectedProvider,
       });
       if (ord) {
         setOrderModalListing(null);
         setOrderQty(1);
         setOrderNotes('');
+        setOrderLogisticsProviderId('');
       }
     } finally {
       setSubmittingOrder(false);
+    }
+  };
+
+  const handleSaveLogistics = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submittingLogistics) return;
+    setSubmittingLogistics(true);
+    try {
+      const parsedAreas = lpAreasRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const saved = await saveLogisticsProvider({
+        id: editingLogisticsId || undefined,
+        provider_name: lpName,
+        provider_mode: lpMode,
+        entity_id: lpMode === 'Association' ? lpEntityId || undefined : undefined,
+        coverage_scope: lpScope,
+        coverage_areas: parsedAreas,
+        country: lpCountry.trim() || undefined,
+        city: lpCity.trim() || undefined,
+        district: lpDistrict.trim() || undefined,
+        fee_points: Math.max(0.1, Number(lpFeePoints) || 1),
+        delivered_categories:
+          lpCategories.length > 0 ? lpCategories : [EXACT_22_SERVICE_CATEGORIES[0]],
+        vehicle_or_method: lpVehicle,
+        notes: lpNotes.trim() || undefined,
+        active: lpActive,
+      });
+      if (saved) {
+        setEditingLogisticsId(null);
+        setLpName('');
+        setLpVehicle('');
+        setLpNotes('');
+        setLpAreasRaw('');
+      }
+    } finally {
+      setSubmittingLogistics(false);
     }
   };
 
@@ -425,7 +598,7 @@ export const MarketplaceView: React.FC = () => {
             Marketplace & Delivery Settlement
           </h1>
           <p className="text-xs text-stone-500 dark:text-stone-400">
-            Point prices anchored to Production Hours × Hardship · Link listings to Investment Projects for real-time revenue
+            22 Service Categories · Karam-anchored pricing, Demand List, On-Location pickup & Logistics Delivery Associations
           </p>
         </div>
 
@@ -435,6 +608,10 @@ export const MarketplaceView: React.FC = () => {
               [
                 ['browse', 'Browse Listings'],
                 ['orders', `Orders & Delivery (${orders.length})`],
+                [
+                  'logistics',
+                  `Logistics & Delivery (${logisticsProviders.filter((lp) => lp.active).length})`,
+                ],
               ] as const
             ).map(([k, label]) => (
               <button
@@ -697,7 +874,12 @@ export const MarketplaceView: React.FC = () => {
               const images = item.image_urls.length > 0 ? item.image_urls : [];
               const idx = carouselIdx[item.id] || 0;
               const currentImg = images[idx] ? normalizeMediaImageUrl(images[idx]) : '';
-              const demand = computeListingDemandCount(item.id, orders);
+              const orderDemand = computeListingDemandCount(item.id, orders);
+              const listDemands = serviceDemands.filter((d) => d.target_id === item.id);
+              const myDemandItem = listDemands.find(
+                (d) => d.requester_uid === currentProfile.universal_id
+              );
+              const demand = orderDemand + listDemands.length;
               const effectiveAvailability = getEffectiveListingAvailability(item);
               const isDeactivated = effectiveAvailability === 'Deactivated';
               const isOwn = matchesProfileAccount(currentProfile, item.owner_auth_uid, item.owner_uid);
@@ -716,6 +898,12 @@ export const MarketplaceView: React.FC = () => {
                 (linkedProject || linkedEntity) &&
                   isControllerOfProjectOrEntity(currentProfile, linkedProject, linkedEntity)
               );
+              const supportsOnLocation = item.on_location_available ?? true;
+              const supportsDelivery = item.delivery_available ?? false;
+              const matchingProviders = logisticsProviders.filter((lp) =>
+                matchesLogisticsForListing(lp, item, area)
+              );
+              const isDeliveryExpanded = Boolean(expandedDeliveryCardIds[item.id]);
 
               return (
                 <article
@@ -788,14 +976,26 @@ export const MarketplaceView: React.FC = () => {
                       <h3 className="text-base font-semibold text-stone-900 dark:text-stone-100 leading-snug">
                         {item.title}
                       </h3>
-                      {(area.city || area.country || item.location) && (
-                        <p className="text-[11px] text-stone-500 dark:text-stone-400 inline-flex items-center gap-1">
-                          <MapPin className="w-3 h-3 shrink-0 text-[#B88B1E] dark:text-[#D4AF37]" />
-                          <span>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-stone-500 dark:text-stone-400">
+                        {(area.city || area.country || item.location) && (
+                          <span className="inline-flex items-center gap-1">
+                            <MapPin className="w-3 h-3 shrink-0 text-[#B88B1E] dark:text-[#D4AF37]" />
                             {[area.city, area.country].filter(Boolean).join(', ') || item.location}
                           </span>
-                        </p>
-                      )}
+                        )}
+                        <span>
+                          {supportsOnLocation && supportsDelivery
+                            ? 'On Location + Delivery Service'
+                            : supportsDelivery
+                              ? 'Delivery Service Available'
+                              : 'On Location'}
+                        </span>
+                        {item.service_hours_limit && (
+                          <span className="font-mono-tabular">
+                            Max {Math.min(12, item.service_hours_limit)}h/day
+                          </span>
+                        )}
+                      </div>
                       {(linkedProject || linkedEntity) && (
                         <div className="flex flex-wrap items-center gap-1.5">
                           {linkedProject && (
@@ -834,6 +1034,87 @@ export const MarketplaceView: React.FC = () => {
                           </p>
                         </div>
                       </div>
+
+                      {/* Collapsible Delivery Service & Logistics Providers Disclosure */}
+                      {(supportsDelivery || matchingProviders.length > 0) && (
+                        <div className="border border-stone-200 dark:border-stone-800 rounded-lg overflow-hidden">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedDeliveryCardIds((prev) => ({
+                                ...prev,
+                                [item.id]: !prev[item.id],
+                              }))
+                            }
+                            className="w-full px-3 py-2 bg-stone-50 dark:bg-[#0B0D10] flex items-center justify-between text-[11px] font-medium text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-900"
+                          >
+                            <span className="inline-flex items-center gap-1.5">
+                              <Truck className="w-3.5 h-3.5 text-[#B88B1E] dark:text-[#D4AF37]" />
+                              Delivery Service ({matchingProviders.length} matching{' '}
+                              {matchingProviders.length === 1 ? 'provider' : 'providers'})
+                            </span>
+                            {isDeliveryExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5 text-stone-500" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5 text-stone-500" />
+                            )}
+                          </button>
+                          {isDeliveryExpanded && (
+                            <div className="p-3 bg-white dark:bg-[#12151B] border-t border-stone-200 dark:border-stone-800 space-y-2 text-[11px]">
+                              <p className="text-stone-500 dark:text-stone-400">
+                                Delivery settlement: select a provider at checkout · Buyer pays fee on delivery (`Paid On Delivery`) · Logistics Provider confirms completion.
+                              </p>
+                              {matchingProviders.length === 0 ? (
+                                <p className="text-stone-500">
+                                  No active Logistics Association covers {area.city || area.country || item.category} yet. Register one in Logistics &amp; Delivery.
+                                </p>
+                              ) : (
+                                matchingProviders.map((lp) => (
+                                  <div
+                                    key={lp.id}
+                                    className="p-2 rounded border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] flex items-center justify-between gap-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="font-semibold text-stone-900 dark:text-stone-100 truncate">
+                                        {lp.provider_name} ({lp.provider_mode})
+                                      </p>
+                                      <p className="text-stone-500 dark:text-stone-400 truncate">
+                                        {lp.coverage_scope}: {lp.coverage_areas.join(', ') || lp.city || lp.country || 'Global'} · {lp.vehicle_or_method}
+                                      </p>
+                                    </div>
+                                    <div className="text-right shrink-0">
+                                      <span className="block font-mono-tabular font-semibold text-[#B88B1E] dark:text-[#D4AF37]">
+                                        {lp.fee_points} KRM
+                                      </span>
+                                      {!isOwn && !isControllerBlocked && !isDeactivated && (
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            if (!isLiveFirestore) {
+                                              setAuthModalOpen(true);
+                                              pushToast('warning', 'Please sign in with a verified email account to place an order.');
+                                              return;
+                                            }
+                                            setOrderQty(1);
+                                            setOrderMap('');
+                                            setOrderNotes('');
+                                            setOrderDeliveryOption('Delivery Service');
+                                            setOrderLogisticsProviderId(lp.id);
+                                            setOrderModalListing(item);
+                                          }}
+                                          className="text-[10px] font-semibold text-[#B88B1E] dark:text-[#D4AF37] hover:underline whitespace-nowrap"
+                                        >
+                                          Order w/ Provider →
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                ))
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
 
                       {/* All Issued Transactions & Fulfillment Controls Under This Listing Card */}
                       {(() => {
@@ -885,6 +1166,21 @@ export const MarketplaceView: React.FC = () => {
                                 ord.order_status !== 'Cancelled';
                               const isBuyer = ord.buyer_uid === currentProfile.universal_id;
                               const isSeller = ord.seller_uid === currentProfile.universal_id;
+                              const isAssignedLogistics =
+                                ord.logistics_provider_uid === currentProfile.universal_id;
+                              const canPayDeliveryFee =
+                                isAwaiting &&
+                                isBuyer &&
+                                ord.delivery_option === 'Delivery Service' &&
+                                Boolean(ord.logistics_provider_id) &&
+                                ord.delivery_payment_status === 'Pending On Delivery';
+                              const canLogisticsConfirm =
+                                isAwaiting &&
+                                (isAssignedLogistics || isAdmin) &&
+                                ord.delivery_option === 'Delivery Service' &&
+                                ord.delivery_payment_status === 'Paid On Delivery' &&
+                                ord.buyer_uid !== ord.logistics_provider_uid;
+
                               return (
                                 <div
                                   key={ord.id}
@@ -910,6 +1206,15 @@ export const MarketplaceView: React.FC = () => {
                                     {ord.buyer_uid} → {ord.seller_uid} · {ord.total_points} KRM ($
                                     {karamToUsd(ord.total_points, systemConfig).toFixed(2)} USD)
                                   </p>
+                                  {ord.delivery_option === 'Delivery Service' && (
+                                    <p className="text-stone-600 dark:text-stone-300">
+                                      Delivery: {ord.logistics_provider_name || 'Unassigned'} · Fee:{' '}
+                                      {ord.delivery_fee_points ?? 0} KRM ·{' '}
+                                      <span className="font-semibold">
+                                        {ord.delivery_payment_status || 'Pending On Delivery'}
+                                      </span>
+                                    </p>
+                                  )}
                                   {isAwaiting && (
                                     <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
                                       {isBuyer && ord.buyer_uid !== ord.seller_uid && (
@@ -919,6 +1224,24 @@ export const MarketplaceView: React.FC = () => {
                                           className="px-2 py-0.5 rounded bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold"
                                         >
                                           Confirm / Reject
+                                        </button>
+                                      )}
+                                      {canPayDeliveryFee && (
+                                        <button
+                                          type="button"
+                                          onClick={() => payLogisticsFeeOnDelivery(ord.id)}
+                                          className="px-2 py-0.5 rounded bg-emerald-700 text-white font-semibold"
+                                        >
+                                          Paid On Delivery
+                                        </button>
+                                      )}
+                                      {canLogisticsConfirm && (
+                                        <button
+                                          type="button"
+                                          onClick={() => confirmLogisticsDeliveryCompletion(ord.id)}
+                                          className="px-2 py-0.5 rounded bg-emerald-600 text-white font-semibold"
+                                        >
+                                          Confirm Logistics Delivered
                                         </button>
                                       )}
                                       {(isBuyer || isSeller || isAdmin) && (
@@ -1005,6 +1328,38 @@ export const MarketplaceView: React.FC = () => {
                           <MapPin className="w-4 h-4" />
                         </a>
                       )}
+                      {!isOwn && !isControllerBlocked && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!isLiveFirestore) {
+                              setAuthModalOpen(true);
+                              pushToast('warning', 'Please sign in to manage your Demand List.');
+                              return;
+                            }
+                            if (myDemandItem) {
+                              removeFromDemandList(myDemandItem.id);
+                            } else {
+                              addToDemandList({
+                                target_type: 'Listing',
+                                target_id: item.id,
+                                target_title: item.title,
+                                provider_uid: item.owner_uid,
+                                category: item.category,
+                              });
+                            }
+                          }}
+                          className={`px-2 py-1 text-[11px] font-medium rounded-md border inline-flex items-center gap-1 whitespace-nowrap ${
+                            myDemandItem
+                              ? 'border-[#B88B1E] dark:border-[#D4AF37] bg-[#B88B1E]/10 dark:bg-[#D4AF37]/10 text-[#B88B1E] dark:text-[#D4AF37]'
+                              : 'border-stone-300 dark:border-stone-700 text-stone-600 dark:text-stone-300 hover:border-[#B88B1E]'
+                          }`}
+                          title="Add or remove from your Karam Demand List"
+                        >
+                          <Heart className="w-3 h-3" />
+                          {myDemandItem ? 'In Demand' : '+ Demand List'}
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setReportModalTarget({ type: 'Listing', id: item.listing_code })}
@@ -1065,6 +1420,8 @@ export const MarketplaceView: React.FC = () => {
                           setOrderQty(1);
                           setOrderMap('');
                           setOrderNotes('');
+                          setOrderDeliveryOption('On Location');
+                          setOrderLogisticsProviderId('');
                           setOrderModalListing(item);
                         }}
                         title={
@@ -1100,21 +1457,28 @@ export const MarketplaceView: React.FC = () => {
 
       {subTab === 'orders' && (
         <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
-          <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
-            Orders, C2P Payment Links & Delivery Settlement
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
+                Orders, C2P Payment Links &amp; Delivery Settlement
+              </h2>
+              <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                Expand &quot;Delivery Service&quot; on any order to assign a Logistics Provider, mark Paid On Delivery (Buyer), or confirm completion (Logistics Provider).
+              </p>
+            </div>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-stone-200 dark:border-stone-800 text-stone-500 dark:text-stone-400">
                   <th className="py-2 pr-3 font-medium">Order &amp; Receipt #</th>
                   <th className="py-2 pr-3 font-medium">Listing</th>
-                  <th className="py-2 pr-3 font-medium">C2P Ref & Pay Link</th>
+                  <th className="py-2 pr-3 font-medium">C2P Ref &amp; Delivery Service</th>
                   <th className="py-2 pr-3 font-medium">Buyer</th>
                   <th className="py-2 pr-3 font-medium">Seller</th>
                   <th className="py-2 pr-3 text-right font-medium">Total</th>
                   <th className="py-2 pr-3 font-medium">Delivery Status</th>
-                  <th className="py-2 text-right font-medium">Receiver Actions</th>
+                  <th className="py-2 text-right font-medium">Receiver &amp; Logistics Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-100 dark:divide-stone-800/70">
@@ -1124,18 +1488,34 @@ export const MarketplaceView: React.FC = () => {
                     ord.order_status !== 'Completed' &&
                     ord.order_status !== 'Rejected' &&
                     ord.order_status !== 'Cancelled';
+                  const isBuyer = ord.buyer_uid === currentProfile.universal_id;
+                  const isSeller = ord.seller_uid === currentProfile.universal_id;
+                  const isAssignedLogistics =
+                    ord.logistics_provider_uid === currentProfile.universal_id;
                   const canConfirmDelivery =
-                    isAwaiting &&
-                    ord.buyer_uid === currentProfile.universal_id &&
-                    ord.buyer_uid !== ord.seller_uid;
+                    isAwaiting && isBuyer && ord.buyer_uid !== ord.seller_uid;
                   const canCancelOrder =
+                    isAwaiting && (isBuyer || isSeller || isAdmin);
+                  const canPayDeliveryFee =
                     isAwaiting &&
-                    (ord.buyer_uid === currentProfile.universal_id ||
-                      ord.seller_uid === currentProfile.universal_id ||
-                      isAdmin);
+                    isBuyer &&
+                    ord.delivery_option === 'Delivery Service' &&
+                    Boolean(ord.logistics_provider_id) &&
+                    ord.delivery_payment_status === 'Pending On Delivery';
+                  const canConfirmLogistics =
+                    isAwaiting &&
+                    (isAssignedLogistics || isAdmin) &&
+                    ord.delivery_option === 'Delivery Service' &&
+                    ord.delivery_payment_status === 'Paid On Delivery' &&
+                    ord.buyer_uid !== ord.logistics_provider_uid;
                   const receiptNo = resolveReceiptNumber(ord.receipt_number, ord.order_number);
                   const linkedDelivery = deliveries.find((d) => d.order_id === ord.id);
                   const listingExists = listings.some((l) => l.id === ord.listing_id);
+                  const isOrderDeliveryOpen = Boolean(expandedOrderDeliveryIds[ord.id]);
+                  const eligibleProvidersForOrder = logisticsProviders.filter(
+                    (lp) => lp.active && lp.provider_uid !== ord.buyer_uid
+                  );
+
                   return (
                     <tr key={ord.id}>
                       <td className="py-3 pr-3 font-mono-tabular">
@@ -1158,35 +1538,106 @@ export const MarketplaceView: React.FC = () => {
                         )}
                       </td>
                       <td className="py-3 pr-3">
-                        {ord.c2p_ref_code ? (
-                          <div className="space-y-0.5">
-                            <span className="block font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
-                              {ord.c2p_ref_code}
-                            </span>
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => setActiveCheckoutRefCode(ord.c2p_ref_code!)}
-                                className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] hover:underline inline-flex items-center gap-1"
-                              >
-                                Open Pay Card
-                              </button>
-                              {ord.c2p_payment_link && (
-                                <a
-                                  href={ord.c2p_payment_link}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="text-[11px] text-stone-500 hover:text-stone-900 dark:hover:text-stone-100 inline-flex items-center gap-0.5"
-                                  title={ord.c2p_payment_link}
+                        <div className="space-y-1.5">
+                          {ord.c2p_ref_code ? (
+                            <div className="space-y-0.5">
+                              <span className="block font-mono-tabular font-semibold text-stone-900 dark:text-stone-100">
+                                {ord.c2p_ref_code}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveCheckoutRefCode(ord.c2p_ref_code!)}
+                                  className="text-[11px] text-[#B88B1E] dark:text-[#D4AF37] hover:underline inline-flex items-center gap-1"
                                 >
-                                  Link <ExternalLink className="w-3 h-3" />
-                                </a>
-                              )}
+                                  Open Pay Card
+                                </button>
+                                {ord.c2p_payment_link && (
+                                  <a
+                                    href={ord.c2p_payment_link}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-[11px] text-stone-500 hover:text-stone-900 dark:hover:text-stone-100 inline-flex items-center gap-0.5"
+                                    title={ord.c2p_payment_link}
+                                  >
+                                    Link <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                )}
+                              </div>
                             </div>
+                          ) : (
+                            <span className="text-stone-400">Direct Order</span>
+                          )}
+
+                          {/* Collapsible Delivery Service Panel */}
+                          <div className="border border-stone-200 dark:border-stone-800 rounded-md overflow-hidden max-w-xs">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedOrderDeliveryIds((prev) => ({
+                                  ...prev,
+                                  [ord.id]: !prev[ord.id],
+                                }))
+                              }
+                              className="w-full px-2 py-1 bg-stone-50 dark:bg-[#0B0D10] flex items-center justify-between gap-2 text-[11px] font-medium text-stone-700 dark:text-stone-200"
+                            >
+                              <span className="inline-flex items-center gap-1 truncate">
+                                <Truck className="w-3 h-3 text-[#B88B1E] dark:text-[#D4AF37] shrink-0" />
+                                Delivery Service: {ord.delivery_option || 'On Location'}
+                              </span>
+                              {isOrderDeliveryOpen ? (
+                                <ChevronUp className="w-3 h-3 shrink-0" />
+                              ) : (
+                                <ChevronDown className="w-3 h-3 shrink-0" />
+                              )}
+                            </button>
+                            {isOrderDeliveryOpen && (
+                              <div className="p-2 bg-white dark:bg-[#12151B] border-t border-stone-200 dark:border-stone-800 space-y-1.5 text-[11px]">
+                                <p>
+                                  Provider:{' '}
+                                  <strong>{ord.logistics_provider_name || 'None assigned'}</strong>
+                                  {ord.logistics_provider_uid ? ` (${ord.logistics_provider_uid})` : ''}
+                                </p>
+                                <p className="font-mono-tabular">
+                                  Delivery Fee: {ord.delivery_fee_points ?? 0} KRM · Payment:{' '}
+                                  <strong>{ord.delivery_payment_status || 'None'}</strong>
+                                </p>
+                                {isAwaiting && (isBuyer || isSeller || isAdmin) && !ord.logistics_provider_id && (
+                                  <div className="flex items-center gap-1 pt-0.5">
+                                    <select
+                                      value={orderAssignProviderMap[ord.id] || ''}
+                                      onChange={(e) =>
+                                        setOrderAssignProviderMap((prev) => ({
+                                          ...prev,
+                                          [ord.id]: e.target.value,
+                                        }))
+                                      }
+                                      className="flex-1 px-1.5 py-1 rounded border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10] text-[10px]"
+                                    >
+                                      <option value="">Assign Logistics Provider...</option>
+                                      {eligibleProvidersForOrder.map((lp) => (
+                                        <option key={lp.id} value={lp.id}>
+                                          {lp.provider_name} ({lp.fee_points} KRM · {lp.coverage_scope})
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <button
+                                      type="button"
+                                      disabled={!orderAssignProviderMap[ord.id]}
+                                      onClick={() => {
+                                        const lpId = orderAssignProviderMap[ord.id];
+                                        if (lpId) assignOrderLogistics(ord.id, lpId);
+                                      }}
+                                      className="px-2 py-1 rounded bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 font-semibold text-[10px] disabled:opacity-40 whitespace-nowrap"
+                                    >
+                                      Assign
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
-                        ) : (
-                          <span className="text-stone-400">Direct Order</span>
-                        )}
+                        </div>
                       </td>
                       <td className="py-3 pr-3">
                         <UserAvatar universalId={ord.buyer_uid} showUid />
@@ -1195,7 +1646,12 @@ export const MarketplaceView: React.FC = () => {
                         <UserAvatar universalId={ord.seller_uid} showUid />
                       </td>
                       <td className="py-3 pr-3 text-right font-mono-tabular font-semibold">
-                        {ord.total_points} KRM
+                        <span>{ord.total_points} KRM</span>
+                        {(ord.delivery_fee_points ?? 0) > 0 && (
+                          <span className="block text-[10px] text-stone-500">
+                            +{ord.delivery_fee_points} KRM deliv.
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 pr-3">
                         <span
@@ -1224,20 +1680,38 @@ export const MarketplaceView: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => setDeliveryModalOrder(ord)}
-                              className="px-2.5 py-1 text-xs font-medium rounded-md bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950"
+                              className="px-2.5 py-1 text-xs font-medium rounded-md bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 whitespace-nowrap"
                             >
                               Confirm / Reject
                             </button>
                           ) : isAwaiting ? (
                             <span className="text-[11px] text-stone-400">Buyer ({ord.buyer_uid}) confirms</span>
                           ) : null}
+                          {canPayDeliveryFee && (
+                            <button
+                              type="button"
+                              onClick={() => payLogisticsFeeOnDelivery(ord.id)}
+                              className="px-2 py-1 text-[11px] font-semibold rounded-md bg-emerald-700 text-white whitespace-nowrap"
+                            >
+                              Paid On Delivery
+                            </button>
+                          )}
+                          {canConfirmLogistics && (
+                            <button
+                              type="button"
+                              onClick={() => confirmLogisticsDeliveryCompletion(ord.id)}
+                              className="px-2 py-1 text-[11px] font-semibold rounded-md bg-emerald-600 text-white whitespace-nowrap"
+                            >
+                              Confirm Logistics Done
+                            </button>
+                          )}
                           {canCancelOrder && (
                             <button
                               type="button"
                               onClick={() =>
                                 cancelPendingOrder(ord.id, `Cancelled from Orders table (${ord.order_number})`)
                               }
-                              className="px-2 py-1 text-[11px] font-medium rounded-md border border-rose-400/60 text-rose-700 dark:text-rose-400"
+                              className="px-2 py-1 text-[11px] font-medium rounded-md border border-rose-400/60 text-rose-700 dark:text-rose-400 whitespace-nowrap"
                             >
                               Cancel
                             </button>
@@ -1253,7 +1727,7 @@ export const MarketplaceView: React.FC = () => {
                                   `Admin fulfilled ${ord.order_number}`
                                 )
                               }
-                              className="px-2 py-1 text-[11px] font-medium rounded-md bg-emerald-700 text-white"
+                              className="px-2 py-1 text-[11px] font-medium rounded-md bg-emerald-700 text-white whitespace-nowrap"
                             >
                               Admin Fulfill
                             </button>
@@ -1273,6 +1747,364 @@ export const MarketplaceView: React.FC = () => {
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'logistics' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+          {/* Register / Edit Logistics Association or Individual Provider */}
+          <form
+            onSubmit={handleSaveLogistics}
+            className="lg:col-span-5 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4 text-xs"
+          >
+            <div className="flex items-center justify-between border-b border-stone-200 dark:border-stone-800 pb-3">
+              <div>
+                <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100 inline-flex items-center gap-2">
+                  <Truck className="w-4 h-4 text-[#B88B1E] dark:text-[#D4AF37]" />
+                  {editingLogisticsId ? 'Edit Logistics Provider' : 'Register Delivery Association / Courier'}
+                </h2>
+                <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                  Set area coverage scope, fee in Karam, and supported Level-1 service categories.
+                </p>
+              </div>
+              {editingLogisticsId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingLogisticsId(null);
+                    setLpName('');
+                    setLpVehicle('');
+                    setLpNotes('');
+                    setLpAreasRaw('');
+                  }}
+                  className="text-[11px] text-stone-500 hover:text-stone-900 dark:hover:text-stone-100"
+                >
+                  Cancel Edit
+                </button>
+              )}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-medium mb-1">Provider Mode</label>
+                <select
+                  value={lpMode}
+                  onChange={(e) => setLpMode(e.target.value as 'Individual' | 'Association')}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                >
+                  <option value="Individual">Individual Courier</option>
+                  <option value="Association">Cooperative Association</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Coverage Scope</label>
+                <select
+                  value={lpScope}
+                  onChange={(e) => setLpScope(e.target.value as DeliveryCoverageScope)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                >
+                  <option value="District">District</option>
+                  <option value="City">City</option>
+                  <option value="Country">Country</option>
+                  <option value="Global">Global</option>
+                </select>
+              </div>
+            </div>
+
+            {lpMode === 'Association' && (
+              <div>
+                <label className="block font-medium mb-1">Cooperative Entity (Optional)</label>
+                <select
+                  value={lpEntityId}
+                  onChange={(e) => setLpEntityId(e.target.value)}
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                >
+                  <option value="">Independent Association</option>
+                  {controlledEntities.map((ent) => (
+                    <option key={ent.id} value={ent.id}>
+                      {ent.entity_code} — {ent.name} ({ent.entity_type})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div>
+              <label className="block font-medium mb-1">Association / Courier Name</label>
+              <input
+                type="text"
+                required
+                value={lpName}
+                onChange={(e) => setLpName(e.target.value)}
+                placeholder="e.g. Amman Rapid Cooperative Logistics"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2">
+              <div>
+                <label className="block font-medium mb-1">Country</label>
+                <input
+                  type="text"
+                  value={lpCountry}
+                  onChange={(e) => setLpCountry(e.target.value)}
+                  className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">City</label>
+                <input
+                  type="text"
+                  value={lpCity}
+                  onChange={(e) => setLpCity(e.target.value)}
+                  className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+              <div>
+                <label className="block font-medium mb-1">District</label>
+                <input
+                  type="text"
+                  value={lpDistrict}
+                  onChange={(e) => setLpDistrict(e.target.value)}
+                  className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-medium mb-1">
+                Covered Areas (comma-separated neighborhoods, cities, or countries)
+              </label>
+              <input
+                type="text"
+                value={lpAreasRaw}
+                onChange={(e) => setLpAreasRaw(e.target.value)}
+                placeholder="e.g. Amman, Abdoun, Zarqa"
+                className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-medium mb-1">Delivery Fee (KRM)</label>
+                <input
+                  type="number"
+                  min={0.1}
+                  step={0.1}
+                  required
+                  value={lpFeePoints}
+                  onChange={(e) => setLpFeePoints(Number(e.target.value))}
+                  className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+                <p className="text-[11px] font-mono-tabular text-stone-500 mt-1">
+                  ≈ ${karamToUsd(Number(lpFeePoints) || 0, systemConfig).toFixed(2)} USD
+                </p>
+              </div>
+              <div>
+                <label className="block font-medium mb-1">Vehicle / Delivery Method</label>
+                <input
+                  type="text"
+                  required
+                  value={lpVehicle}
+                  onChange={(e) => setLpVehicle(e.target.value)}
+                  placeholder="e.g. Refrigerated Van / E-Bike"
+                  className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-medium mb-1">
+                Delivered Service Categories ({lpCategories.length} selected)
+              </label>
+              <div className="max-h-40 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-2.5 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10]">
+                {EXACT_22_SERVICE_CATEGORIES.map((cat) => {
+                  const checked = lpCategories.includes(cat);
+                  return (
+                    <label
+                      key={cat}
+                      className="flex items-center gap-1.5 text-[11px] cursor-pointer text-stone-700 dark:text-stone-200"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setLpCategories((prev) =>
+                            prev.includes(cat)
+                              ? prev.filter((c) => c !== cat)
+                              : [...prev, cat]
+                          )
+                        }
+                      />
+                      <span className="truncate">{cat}</span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block font-medium mb-1">Service Notes (Optional)</label>
+              <textarea
+                rows={2}
+                value={lpNotes}
+                onChange={(e) => setLpNotes(e.target.value)}
+                className="w-full px-3 py-2 text-sm rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={lpActive}
+                onChange={(e) => setLpActive(e.target.checked)}
+              />
+              <span>Online &amp; Active for Marketplace Delivery Selection</span>
+            </label>
+
+            <button
+              type="submit"
+              disabled={submittingLogistics}
+              className="w-full py-2.5 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-50"
+            >
+              {submittingLogistics
+                ? 'Saving Provider...'
+                : editingLogisticsId
+                  ? 'Update Logistics Provider'
+                  : 'Register Logistics Provider'}
+            </button>
+          </form>
+
+          {/* Directory of Logistics Associations & Individual Couriers */}
+          <div className="lg:col-span-7 bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 dark:border-stone-800 pb-3">
+              <div>
+                <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
+                  Registered Logistics Associations &amp; Couriers ({logisticsProviders.length})
+                </h2>
+                <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                  Buyers mark Paid On Delivery; assigned Logistics Providers confirm completion to settle delivery fees.
+                </p>
+              </div>
+            </div>
+
+            {logisticsProviders.length === 0 ? (
+              <p className="text-xs text-stone-500 py-8 text-center">
+                No logistics providers registered yet. Create your courier profile or cooperative logistics association on the left.
+              </p>
+            ) : (
+              <div className="space-y-3">
+                {logisticsProviders.map((lp) => {
+                  const isOwnProvider =
+                    lp.provider_uid === currentProfile.universal_id ||
+                    lp.provider_auth_uid === currentProfile.id;
+                  return (
+                    <div
+                      key={lp.id}
+                      className="p-4 rounded-xl border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] space-y-2 text-xs"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-sm font-semibold text-stone-900 dark:text-stone-100">
+                              {lp.provider_name}
+                            </span>
+                            <span className="font-mono-tabular text-[11px] text-stone-500">
+                              {lp.provider_code} · {lp.provider_mode}
+                            </span>
+                            <span
+                              className={
+                                lp.active
+                                  ? 'text-emerald-700 dark:text-emerald-400 font-semibold'
+                                  : 'text-rose-700 dark:text-rose-400 font-semibold'
+                              }
+                            >
+                              {lp.active ? 'Active' : 'Paused'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-0.5">
+                            Owner: {lp.provider_uid}
+                            {lp.entity_name ? ` · Entity: ${lp.entity_name}` : ''} · Vehicle: {lp.vehicle_or_method}
+                          </p>
+                        </div>
+
+                        <div className="text-right">
+                          <p className="text-base font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37]">
+                            {lp.fee_points} KRM
+                          </p>
+                          <p className="text-[11px] font-mono-tabular text-stone-500">
+                            ${karamToUsd(lp.fee_points, systemConfig).toFixed(2)} USD fee
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-stone-600 dark:text-stone-300">
+                        <span>
+                          <strong>Scope:</strong> {lp.coverage_scope} (
+                          {lp.coverage_areas.join(', ') ||
+                            [lp.district, lp.city, lp.country].filter(Boolean).join(', ') ||
+                            'All Regions'}
+                          )
+                        </span>
+                        <span>
+                          <strong>Categories:</strong>{' '}
+                          {lp.delivered_categories.slice(0, 4).join(', ')}
+                          {lp.delivered_categories.length > 4
+                            ? ` +${lp.delivered_categories.length - 4} more`
+                            : ''}
+                        </span>
+                      </div>
+
+                      {lp.notes && (
+                        <p className="text-[11px] text-stone-500 dark:text-stone-400">{lp.notes}</p>
+                      )}
+
+                      {(isOwnProvider || isAdmin) && (
+                        <div className="flex items-center gap-2 pt-1">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingLogisticsId(lp.id);
+                              setLpName(lp.provider_name);
+                              setLpMode(lp.provider_mode);
+                              setLpEntityId(lp.entity_id || '');
+                              setLpScope(lp.coverage_scope);
+                              setLpAreasRaw(lp.coverage_areas.join(', '));
+                              setLpCountry(lp.country || '');
+                              setLpCity(lp.city || '');
+                              setLpDistrict(lp.district || '');
+                              setLpFeePoints(lp.fee_points);
+                              setLpCategories(lp.delivered_categories);
+                              setLpVehicle(lp.vehicle_or_method);
+                              setLpNotes(lp.notes || '');
+                              setLpActive(lp.active);
+                            }}
+                            className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200 font-medium"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => toggleLogisticsProviderActive(lp.id, !lp.active)}
+                            className="px-2.5 py-1 rounded border border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200 font-medium"
+                          >
+                            {lp.active ? 'Pause' : 'Activate'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteLogisticsProvider(lp.id)}
+                            className="px-2.5 py-1 rounded border border-rose-400/60 text-rose-700 dark:text-rose-400 font-medium"
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1446,6 +2278,102 @@ export const MarketplaceView: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {/* Fulfillment, 12h Daily Service Limit & Delivery Service Options */}
+              <div className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newOnLocationAvailable}
+                        onChange={(e) => setNewOnLocationAvailable(e.target.checked)}
+                      />
+                      <span className="font-medium">On Location Available</span>
+                    </label>
+                    <label className="flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newDeliveryAvailable}
+                        onChange={(e) => setNewDeliveryAvailable(e.target.checked)}
+                      />
+                      <span className="font-medium">Delivery Service Available</span>
+                    </label>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <label className="font-medium text-stone-600 dark:text-stone-300">
+                      Daily Hours Limit (≤12h)
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={12}
+                      value={newServiceHoursLimit}
+                      onChange={(e) =>
+                        setNewServiceHoursLimit(Math.min(12, Math.max(1, Number(e.target.value) || 8)))
+                      }
+                      className="w-16 px-2 py-1 text-xs font-mono-tabular rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+                    />
+                  </div>
+                </div>
+
+                {newDeliveryAvailable && (
+                  <div className="space-y-1">
+                    <label className="block font-medium text-stone-600 dark:text-stone-300">
+                      Delivery Categories Covered
+                    </label>
+                    <div className="max-h-28 overflow-y-auto grid grid-cols-2 gap-1 p-2 rounded border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#12151B]">
+                      {EXACT_22_SERVICE_CATEGORIES.map((cat) => {
+                        const checked = newDeliveryCategories.includes(cat);
+                        return (
+                          <label key={cat} className="flex items-center gap-1.5 text-[11px] cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setNewDeliveryCategories((prev) =>
+                                  prev.includes(cat)
+                                    ? prev.filter((c) => c !== cat)
+                                    : [...prev, cat]
+                                )
+                              }
+                            />
+                            <span className="truncate">{cat}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="block font-medium text-stone-600 dark:text-stone-300 mb-0.5">
+                      Latitude (Optional Map Pin)
+                    </label>
+                    <input
+                      type="text"
+                      value={newLat}
+                      onChange={(e) => setNewLat(e.target.value)}
+                      placeholder="e.g. 31.9539"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono-tabular rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-medium text-stone-600 dark:text-stone-300 mb-0.5">
+                      Longitude (Optional Map Pin)
+                    </label>
+                    <input
+                      type="text"
+                      value={newLng}
+                      onChange={(e) => setNewLng(e.target.value)}
+                      placeholder="e.g. 35.9106"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono-tabular rounded border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div>
                 <label className="block font-medium text-stone-600 dark:text-stone-300 mb-1">
                   Image URLs (comma-separated, Imgur/Drive supported)
@@ -1512,7 +2440,7 @@ export const MarketplaceView: React.FC = () => {
       {/* Order Confirmation Modal */}
       {orderModalListing && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 backdrop-blur-sm p-4">
-          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl max-w-md w-full p-6 space-y-4">
+          <div className="bg-white dark:bg-[#12151B] border border-stone-200 dark:border-stone-800 rounded-xl max-w-md w-full max-h-[90vh] overflow-y-auto p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-stone-200 dark:border-stone-800 pb-3">
               <h3 className="font-cinzel text-lg font-bold text-stone-900 dark:text-stone-100">
                 Confirm Order
@@ -1558,6 +2486,23 @@ export const MarketplaceView: React.FC = () => {
                 ) ||
                 isControllerOfProjectOrEntity(currentProfile, linkedPrj, linkedEnt);
 
+              const listingArea = extractListingArea(
+                orderModalListing,
+                profileByUid.get(orderModalListing.owner_uid)
+              );
+              const eligibleProviders = logisticsProviders.filter(
+                (lp) =>
+                  lp.provider_uid !== currentProfile.universal_id &&
+                  matchesLogisticsForListing(lp, orderModalListing, listingArea)
+              );
+              const selectedLogistics =
+                orderDeliveryOption === 'Delivery Service'
+                  ? eligibleProviders.find((lp) => lp.id === orderLogisticsProviderId) || null
+                  : null;
+              const subtotalKaram = Number((orderModalListing.price_points * orderQty).toFixed(2));
+              const deliveryFeeKaram = selectedLogistics ? selectedLogistics.fee_points : 0;
+              const totalWithDelivery = Number((subtotalKaram + deliveryFeeKaram).toFixed(2));
+
               return (
                 <form onSubmit={handleOrderSubmit} className="space-y-3 text-xs">
                   {isControllerBlocked && (
@@ -1576,6 +2521,64 @@ export const MarketplaceView: React.FC = () => {
                       className="w-full px-3 py-2 text-sm font-mono-tabular rounded-lg border border-stone-300 dark:border-stone-700 bg-stone-50 dark:bg-[#0B0D10]"
                     />
                   </div>
+
+                  {/* Collapsible / Interactive Fulfillment & Delivery Service Option */}
+                  <div className="p-3 rounded-lg border border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-[#0B0D10] space-y-2">
+                    <label className="block font-medium text-stone-800 dark:text-stone-200">
+                      Delivery Service Option
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(['On Location', 'Delivery Service'] as const).map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => {
+                            setOrderDeliveryOption(opt);
+                            if (opt === 'On Location') setOrderLogisticsProviderId('');
+                          }}
+                          className={`py-2 px-2.5 rounded-md font-medium border text-xs transition-colors ${
+                            orderDeliveryOption === opt
+                              ? 'bg-[#B88B1E] dark:bg-[#D4AF37] border-[#B88B1E] dark:border-[#D4AF37] text-white dark:text-stone-950 font-semibold'
+                              : 'bg-white dark:bg-[#12151B] border-stone-300 dark:border-stone-700 text-stone-700 dark:text-stone-200'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+
+                    {orderDeliveryOption === 'Delivery Service' && (
+                      <div className="space-y-1.5 pt-1">
+                        <label className="block font-medium text-stone-700 dark:text-stone-300">
+                          Select Logistics Association / Courier
+                        </label>
+                        {eligibleProviders.length === 0 ? (
+                          <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                            No third-party Logistics Provider matches this category/region yet. Register one under Logistics &amp; Delivery or pick On Location.
+                          </p>
+                        ) : (
+                          <select
+                            required
+                            value={orderLogisticsProviderId}
+                            onChange={(e) => setOrderLogisticsProviderId(e.target.value)}
+                            className="w-full px-2.5 py-2 text-xs rounded-lg border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#12151B]"
+                          >
+                            <option value="">Choose active Logistics Provider...</option>
+                            {eligibleProviders.map((lp) => (
+                              <option key={lp.id} value={lp.id}>
+                                {lp.provider_name} ({lp.coverage_scope}) · {lp.fee_points} KRM ($
+                                {karamToUsd(lp.fee_points, systemConfig).toFixed(2)} USD)
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <p className="text-[10px] text-stone-500">
+                          Fee is held Pending On Delivery until you click Paid On Delivery and the Logistics Provider confirms completion.
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
                   <div>
                     <label className="block font-medium mb-1">Delivery Google Map Link (Optional)</label>
                     <input
@@ -1605,8 +2608,7 @@ export const MarketplaceView: React.FC = () => {
                         Active Recurring: {myObligationBoundary.activeRecurringKaram} KRM · Remaining:{' '}
                         {myObligationBoundary.remainingRecurringKaram} KRM
                       </p>
-                      {orderModalListing.price_points * orderQty >
-                        myObligationBoundary.remainingRecurringKaram && (
+                      {subtotalKaram > myObligationBoundary.remainingRecurringKaram && (
                         <p className="text-rose-700 dark:text-rose-400 font-medium">
                           Exceeds your remaining recurring obligation boundary. Only One-Time payment listings are allowed above {myObligationBoundary.cycleCapKaram} KRM.
                         </p>
@@ -1616,10 +2618,11 @@ export const MarketplaceView: React.FC = () => {
                   <div className="flex items-center justify-between pt-2 border-t border-stone-200 dark:border-stone-800">
                     <div>
                       <span className="text-sm font-mono-tabular font-bold text-[#B88B1E] dark:text-[#D4AF37] block">
-                        Total: {(orderModalListing.price_points * orderQty).toFixed(2)} KRM
+                        Total: {totalWithDelivery.toFixed(2)} KRM
                       </span>
                       <span className="text-[11px] font-mono-tabular text-stone-500">
-                        ${karamToUsd(orderModalListing.price_points * orderQty, systemConfig).toFixed(2)} USD Anchor
+                        ${karamToUsd(totalWithDelivery, systemConfig).toFixed(2)} USD Anchor
+                        {deliveryFeeKaram > 0 ? ` (incl. ${deliveryFeeKaram} KRM delivery)` : ''}
                       </span>
                     </div>
                     <button
@@ -1627,9 +2630,9 @@ export const MarketplaceView: React.FC = () => {
                       disabled={
                         isControllerBlocked ||
                         submittingOrder ||
+                        (orderDeliveryOption === 'Delivery Service' && !selectedLogistics) ||
                         (orderModalListing.payment_model !== 'One-Time' &&
-                          orderModalListing.price_points * orderQty >
-                            myObligationBoundary.remainingRecurringKaram)
+                          subtotalKaram > myObligationBoundary.remainingRecurringKaram)
                       }
                       className="px-4 py-2 text-sm font-semibold rounded-lg bg-[#B88B1E] dark:bg-[#D4AF37] text-white dark:text-stone-950 disabled:opacity-50"
                     >
