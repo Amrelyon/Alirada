@@ -763,6 +763,7 @@ export const FrontPageMap: React.FC = () => {
             <div className="w-full h-[460px] rounded-xl overflow-hidden border border-stone-200 dark:border-stone-800 bg-stone-100 dark:bg-[#0B0D10]">
               <APIProvider apiKey={apiKey} libraries={['marker']}>
                 <GoogleMap
+                  className="w-full h-full"
                   mapId="DEMO_MAP_ID"
                   internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
                   defaultCenter={{ lat: 34, lng: 14 }}
