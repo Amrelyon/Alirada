@@ -294,6 +294,7 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: '1 Month to 30 Years',
     paymentType: 'Rent, Installment, Purchase',
     samplePrices: 'Basic Studio / Room Share: 150.00 K (1,200 SAR / $320)',
+    sampleItems: [{ label: 'Basic Studio / Room Share', karamPrice: 150 }],
   },
   {
     category: 'Food & Agriculture',
@@ -307,6 +308,12 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Daily',
     paymentType: 'One-Time Purchase',
     samplePrices: 'Bread Loaf: 0.25 K (2 SAR / $0.53); Chicken: 2.38 K (19 SAR / $5.07); Casual Meal: 3.50 K (28 SAR / $7.47); 5 kg Rice: 4.75 K (38 SAR / $10.13)',
+    sampleItems: [
+      { label: 'Bread Loaf', karamPrice: 0.25 },
+      { label: 'Chicken', karamPrice: 2.375 },
+      { label: 'Casual Meal', karamPrice: 3.5 },
+      { label: '5 kg Rice', karamPrice: 4.75 },
+    ],
   },
   {
     category: 'Beverages',
@@ -320,6 +327,11 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Daily',
     paymentType: 'One-Time Purchase',
     samplePrices: 'Milk (1 L): 0.88 K (7 SAR / $1.87); Water Carton (12-pk): 1.88 K (15 SAR / $4.00); Espresso: 2.25 K (18 SAR / $4.80)',
+    sampleItems: [
+      { label: 'Milk (1 L)', karamPrice: 0.875 },
+      { label: 'Water Carton (12-pk)', karamPrice: 1.875 },
+      { label: 'Espresso', karamPrice: 2.25 },
+    ],
   },
   {
     category: 'Health & Medical',
@@ -333,6 +345,7 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'As Needed',
     paymentType: 'One-Time, Subscription, Insurance',
     samplePrices: 'General Clinic Doctor Visit: 12.50 K (100 SAR / $26.67)',
+    sampleItems: [{ label: 'General Clinic Doctor Visit', karamPrice: 12.5 }],
   },
   {
     category: 'Education & Training',
@@ -346,6 +359,7 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Monthly to Years',
     paymentType: 'Course Fee, Subscription, Installment',
     samplePrices: '1-on-1 Tutoring / Tech Coaching (1 hr): 15.00 K (120 SAR / $32.00)',
+    sampleItems: [{ label: '1-on-1 Tutoring / Tech Coaching (1 hr)', karamPrice: 15 }],
   },
   {
     category: 'Technology & AI',
@@ -359,6 +373,10 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Monthly',
     paymentType: 'Subscription',
     samplePrices: 'AI / Cloud Subscription (Monthly): 9.38 K (75 SAR / $20.00); Mobile Data Plan: 13.75 K (110 SAR / $29.33)',
+    sampleItems: [
+      { label: 'AI / Cloud Subscription (Monthly)', karamPrice: 9.375 },
+      { label: 'Mobile Data Plan', karamPrice: 13.75 },
+    ],
   },
   {
     category: 'Manufacturing & Industry',
@@ -372,6 +390,7 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Years',
     paymentType: 'One-Time Purchase',
     samplePrices: 'Home AC Cleaning / Minor Hardware Repair: 18.75 K (150 SAR / $40.00)',
+    sampleItems: [{ label: 'Home AC Cleaning / Minor Hardware Repair', karamPrice: 18.75 }],
   },
   {
     category: 'Transportation & Logistics',
@@ -385,6 +404,7 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Daily to Monthly',
     paymentType: 'One-Time, Subscription, Installment',
     samplePrices: 'City Taxi / Ride-Hailing Trip: 3.13 K (25 SAR / $6.67)',
+    sampleItems: [{ label: 'City Taxi / Ride-Hailing Trip', karamPrice: 3.125 }],
   },
   {
     category: 'Energy & Utilities',
@@ -398,6 +418,10 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Monthly',
     paymentType: 'Subscription',
     samplePrices: 'Home Fiber Internet: 36.25 K (290 SAR / $77.33); Electricity & Water Share: 43.75 K (350 SAR / $93.33)',
+    sampleItems: [
+      { label: 'Home Fiber Internet', karamPrice: 36.25 },
+      { label: 'Electricity & Water Share', karamPrice: 43.75 },
+    ],
   },
   {
     category: 'Investment & Business',
@@ -411,6 +435,7 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Long Term',
     paymentType: 'Investment',
     samplePrices: 'Micro-Business / Fractional Equity Stake: 80.00 K (640 SAR / $171)',
+    sampleItems: [{ label: 'Micro-Business / Fractional Equity Stake', karamPrice: 80 }],
   },
   {
     category: 'Finance & Debt Services',
@@ -424,6 +449,7 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Monthly to Years',
     paymentType: 'Installment',
     samplePrices: 'Monthly Installment / Payment Plan Fee: 30.00 K (240 SAR / $64)',
+    sampleItems: [{ label: 'Monthly Installment / Payment Plan Fee', karamPrice: 30 }],
   },
   {
     category: 'Savings & Wealth Preservation',
@@ -437,6 +463,7 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Long Term',
     paymentType: 'Savings Deposit',
     samplePrices: 'Monthly Savings Deposit: 80.00 K (640 SAR / $171)',
+    sampleItems: [{ label: 'Monthly Savings Deposit', karamPrice: 80 }],
   },
   {
     category: 'Entertainment & Recreation',
@@ -450,6 +477,10 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Daily to Monthly',
     paymentType: 'One-Time, Subscription',
     samplePrices: "Men's Haircut / Barber: 3.75 K (30 SAR / $8.00); Gym Membership (Monthly): 31.25 K (250 SAR / $66.67)",
+    sampleItems: [
+      { label: "Men's Haircut / Barber", karamPrice: 3.75 },
+      { label: 'Gym Membership (Monthly)', karamPrice: 31.25 },
+    ],
   },
   {
     category: 'Charity & Social Services',
@@ -463,6 +494,7 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Monthly',
     paymentType: 'Donation',
     samplePrices: 'Community Food / Aid Contribution: 30.00 K (240 SAR / $64)',
+    sampleItems: [{ label: 'Community Food / Aid Contribution', karamPrice: 30 }],
   },
   {
     category: 'Emergency & Safety',
@@ -476,6 +508,7 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Reserved Until Needed',
     paymentType: 'Emergency Fund',
     samplePrices: 'Emergency Reserve Allocation: 20.00 K (160 SAR / $43)',
+    sampleItems: [{ label: 'Emergency Reserve Allocation', karamPrice: 20 }],
   },
   {
     category: 'Government & Governance',
@@ -489,6 +522,7 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Monthly / Yearly',
     paymentType: 'Taxes & Fees',
     samplePrices: 'Civic / Municipal Service & Licensing Share: 50.00 K (400 SAR / $107)',
+    sampleItems: [{ label: 'Civic / Municipal Service & Licensing Share', karamPrice: 50 }],
   },
   {
     category: 'Science & Research',
@@ -502,6 +536,7 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Long Term',
     paymentType: 'Investment, Donation, Grant',
     samplePrices: 'R&D / Open-Source Research Micro-Grant: 30.00 K (240 SAR / $64)',
+    sampleItems: [{ label: 'R&D / Open-Source Research Micro-Grant', karamPrice: 30 }],
   },
   {
     category: 'Environment & Sustainability',
@@ -515,6 +550,7 @@ export const LIVING_BASKET_1000_KRM: LivingBasketCategoryRow[] = [
     typicalTimeCovered: 'Long Term',
     paymentType: 'Donation, Tax, Service Fee',
     samplePrices: 'Recycling / Green Offset Fee: 20.00 K (160 SAR / $43)',
+    sampleItems: [{ label: 'Recycling / Green Offset Fee', karamPrice: 20 }],
   },
 ];
 

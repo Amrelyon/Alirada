@@ -141,6 +141,11 @@ export interface KaramScaleItem {
   description: string;
 }
 
+export interface LivingBasketSampleItem {
+  label: string;
+  karamPrice: number;
+}
+
 export interface LivingBasketCategoryRow {
   category: string;
   pct: number;
@@ -153,6 +158,7 @@ export interface LivingBasketCategoryRow {
   typicalTimeCovered: string;
   paymentType: string;
   samplePrices: string;
+  sampleItems?: LivingBasketSampleItem[];
 }
 
 export interface RecognitionTrustSummary {
